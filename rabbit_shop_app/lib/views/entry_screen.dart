@@ -76,7 +76,7 @@ class _EntryScreenState extends State<EntryScreen> {
     final pages = <Widget>[
       DashBoardScreen(setTab: setTab),
       UpcomingAndCompletedJobsScreen(setTab: setTab),
-      ProfileScreen(),
+      const ProfileScreen(),
     ];
 
     return Scaffold(

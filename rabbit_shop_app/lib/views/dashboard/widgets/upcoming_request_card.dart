@@ -15,6 +15,8 @@ import 'package:regal_shop_app/widgets/rating_box.dart';
 import '../../../utils/app_styles.dart';
 import '../../../utils/constants.dart';
 import '../../../utils/show_toast_msg.dart';
+import '../../../services/job_workflow.dart';
+import 'job_action_panel.dart';
 
 class UpcomingRequestCard extends StatefulWidget {
   const UpcomingRequestCard({
@@ -54,6 +56,8 @@ class UpcomingRequestCard extends StatefulWidget {
     required this.description,
     this.perHourCharges = "",
     required this.orderDate,
+    this.jobData,
+    this.viewerUid = "",
   });
 
   final String userName;
@@ -91,6 +95,11 @@ class UpcomingRequestCard extends StatefulWidget {
   final String description;
   final String perHourCharges;
   final Timestamp orderDate;
+
+  /// Raw job document. When provided for a dispatched job (status 2-4) the card
+  /// renders the role/phase-driven [JobActionPanel] instead of the legacy buttons.
+  final Map<String, dynamic>? jobData;
+  final String viewerUid;
 
   @override
   State<UpcomingRequestCard> createState() => _UpcomingRequestCardState();
@@ -524,7 +533,11 @@ class _UpcomingRequestCardState extends State<UpcomingRequestCard> {
 
                 SizedBox(height: 10.h),
                 //Interested Button
-                widget.currentStatus == 0
+                // Dispatched jobs: role + phase driven field actions
+                (widget.jobData != null &&
+                        isActiveExecutionStatus(asInt(widget.jobData!['status'])))
+                    ? JobActionPanel(job: widget.jobData!, uid: widget.viewerUid)
+                    : widget.currentStatus == 0
                     ? Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [

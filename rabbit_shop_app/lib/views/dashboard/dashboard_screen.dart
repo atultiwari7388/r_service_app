@@ -11,11 +11,14 @@ import 'package:regal_shop_app/utils/constants.dart';
 import 'package:regal_shop_app/views/dashboard/widgets/upcoming_request_card.dart';
 import 'package:regal_shop_app/views/profile/profile_screen.dart';
 import 'package:regal_shop_app/views/yourServices/add_your_service.dart';
+import '../membership/membership_plans_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/calculate_distance.dart';
 import '../../services/collection_references.dart';
 import '../../services/get_month_string.dart';
 import '../../widgets/reusable_text.dart';
+import '../../services/job_workflow.dart';
+import 'widgets/job_action_panel.dart';
 import 'package:location/location.dart' as loc;
 
 class DashBoardScreen extends StatefulWidget {
@@ -30,6 +33,13 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
   List<String> selectedServices = [];
   bool isStatusUpdating = false;
   bool isServicesLoading = false;
+
+  /// Team members never see open requests or quote buttons; they only work
+  /// jobs their workshop owner dispatches to them (Jobs tab).
+  bool _isTeamMember = false;
+
+  /// Who the owner picked for the quote being submitted (Self or a team member).
+  TeamAssignee _pendingAssignee = const TeamAssignee.self();
 
   @override
   void initState() {
@@ -49,6 +59,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
               .get();
 
       if (mechanicSnapshot.exists) {
+        _isTeamMember = isTeamMemberProfile(mechanicSnapshot.data());
         List<dynamic> services =
             mechanicSnapshot.data()?['selected_services'] ?? [];
         selectedServices = List<String>.from(services);
@@ -85,6 +96,139 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           SizedBox(height: 15.h),
+                          // Workshop Subscription Upgrade Banner
+                          StreamBuilder<DocumentSnapshot>(
+                            stream: FirebaseFirestore.instance
+                                .collection('Mechanics')
+                                .doc(currentUId)
+                                .snapshots(),
+                            builder: (context, snap) {
+                              if (!snap.hasData || !snap.data!.exists) {
+                                return const SizedBox.shrink();
+                              }
+                              final mData =
+                                  snap.data!.data() as Map<String, dynamic>? ??
+                                      {};
+                              final isSubscribed =
+                                  mData['isSubscriptionPurchase'] == true;
+                              final isMember = mData['role'] == 'member' ||
+                                  mData['isTeamMember'] == true;
+
+                              if (isSubscribed || isMember) {
+                                return const SizedBox.shrink();
+                              }
+
+                              return Container(
+                                margin: EdgeInsets.only(bottom: 16.h),
+                                padding: EdgeInsets.all(14.w),
+                                decoration: BoxDecoration(
+                                  color: kWhite,
+                                  borderRadius: BorderRadius.circular(14.r),
+                                  border: Border.all(
+                                    color: Colors.amber.shade600,
+                                    width: 1.2,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.amber.withOpacity(0.08),
+                                      blurRadius: 10,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: EdgeInsets.symmetric(
+                                              horizontal: 8.w, vertical: 3.h),
+                                          decoration: BoxDecoration(
+                                            color: Colors.amber.shade100,
+                                            borderRadius:
+                                                BorderRadius.circular(6.r),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.warning_amber_rounded,
+                                                color: Colors.amber.shade900,
+                                                size: 13.sp,
+                                              ),
+                                              SizedBox(width: 4.w),
+                                              Text(
+                                                "ACCOUNT INACTIVE • PLAN REQUIRED",
+                                                style: appStyle(
+                                                    10,
+                                                    Colors.amber.shade900,
+                                                    FontWeight.bold),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const Spacer(),
+                                        Icon(
+                                          Icons.lock_rounded,
+                                          size: 16.sp,
+                                          color: Colors.amber.shade800,
+                                        ),
+                                      ],
+                                    ),
+                                    SizedBox(height: 10.h),
+                                    Text(
+                                      "Membership Plan Required",
+                                      style:
+                                          appStyle(15, kDark, FontWeight.bold),
+                                    ),
+                                    SizedBox(height: 4.h),
+                                    Text(
+                                      "Subscribe to a workshop plan to activate your account, go online, receive incoming roadside leads, and manage your team & vehicles.",
+                                      style: appStyle(
+                                          12, kDarkGray, FontWeight.normal),
+                                    ),
+                                    SizedBox(height: 12.h),
+                                    SizedBox(
+                                      width: double.maxFinite,
+                                      height: 38.h,
+                                      child: ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: kPrimary,
+                                          elevation: 0,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(8.r),
+                                          ),
+                                        ),
+                                        onPressed: () {
+                                          Get.to(() =>
+                                              const MembershipPlansScreen());
+                                        },
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Text(
+                                              "Subscribe & Activate Account",
+                                              style: appStyle(
+                                                  13, kWhite, FontWeight.bold),
+                                            ),
+                                            SizedBox(width: 6.w),
+                                            Icon(
+                                              Icons.arrow_forward_rounded,
+                                              color: kWhite,
+                                              size: 16.sp,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
                           // Total jobs and Ongoing jobs section
                           if (selectedServices.isEmpty)
                             Center(
@@ -98,6 +242,12 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                                   SizedBox(height: 10.h),
                                   ElevatedButton(
                                     onPressed: () async {
+                                      if (!controller.isSubscribed) {
+                                        controller
+                                            .showSubscriptionRequiredDialog(
+                                                context);
+                                        return;
+                                      }
                                       final result =
                                           await Get.to(() => AddYourServices());
                                       // If result is true, refresh the dashboard services
@@ -206,7 +356,18 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                                       ],
                                     ),
                                     SizedBox(height: 10.h),
-                                    isStatusUpdating
+                                    _isTeamMember
+                                        ? Padding(
+                                            padding: EdgeInsets.all(16.w),
+                                            child: Text(
+                                              "Jobs are dispatched to you by your workshop owner. "
+                                              "Open the Jobs tab to see your assigned jobs.",
+                                              textAlign: TextAlign.center,
+                                              style: appStyle(
+                                                  14, kGray, FontWeight.w500),
+                                            ),
+                                          )
+                                        : isStatusUpdating
                                         ? Center(
                                             child: CircularProgressIndicator())
                                         : StreamBuilder<QuerySnapshot>(
@@ -511,7 +672,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                                     SizedBox(height: 70.h),
                                   ],
                                 )
-                              : buildInactiveMechanicScreen()
+                              : buildInactiveMechanicScreen(controller)
                         ],
                       ),
                     ),
@@ -585,7 +746,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
         Switch(
           value: controller.online,
           onChanged: (value) {
-            controller.toggleActive(value);
+            controller.toggleActive(value, context);
           },
           activeColor: kSuccess,
         ),
@@ -649,23 +810,69 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
     );
   }
 
-  Widget buildInactiveMechanicScreen() {
+  Widget buildInactiveMechanicScreen(DashboardController controller) {
+    final bool isLocked = !controller.isSubscribed;
     return Padding(
       padding: EdgeInsets.all(28.sp),
       child: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(
-              Icons.warning,
-              size: 100,
-              color: kPrimary,
+            Container(
+              padding: EdgeInsets.all(20.w),
+              decoration: BoxDecoration(
+                color: isLocked
+                    ? Colors.amber.shade50
+                    : kPrimary.withOpacity(0.08),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                isLocked
+                    ? Icons.lock_person_rounded
+                    : Icons.power_settings_new_rounded,
+                size: 70.sp,
+                color: isLocked ? Colors.amber.shade800 : kPrimary,
+              ),
             ),
-            const SizedBox(height: 20),
-            ReusableText(
-              text: "Please activate the online button.",
-              style: appStyle(17, kSecondary, FontWeight.normal),
+            SizedBox(height: 20.h),
+            Text(
+              isLocked
+                  ? "Workshop Membership Required"
+                  : "You are currently Offline",
+              textAlign: TextAlign.center,
+              style: appStyle(18, kDark, FontWeight.bold),
             ),
+            SizedBox(height: 8.h),
+            Text(
+              isLocked
+                  ? "You need an active subscription plan to activate your account and start accepting customer requests."
+                  : "Please turn on the online switch in the top bar to receive new incoming roadside repair jobs.",
+              textAlign: TextAlign.center,
+              style: appStyle(13, kDarkGray, FontWeight.normal),
+            ),
+            if (isLocked) ...[
+              SizedBox(height: 18.h),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: kPrimary,
+                  padding:
+                      EdgeInsets.symmetric(horizontal: 20.w, vertical: 10.h),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8.r),
+                  ),
+                  elevation: 0,
+                ),
+                onPressed: () {
+                  Get.to(() => const MembershipPlansScreen());
+                },
+                icon: const Icon(Icons.workspace_premium_rounded,
+                    color: kWhite, size: 18),
+                label: Text(
+                  "View Subscription Plans",
+                  style: appStyle(13, kWhite, FontWeight.bold),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -702,6 +909,18 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
       bool isShowImage,
       bool isPriceTypeEnable,
       DashboardController controller) async {
+    if (_isTeamMember) {
+      Get.snackbar("Not available",
+          "Team members don't quote on jobs. Your workshop owner dispatches jobs to you.");
+      return;
+    }
+    // Delegation choice: the owner can do the job himself or dispatch a team
+    // member (only asked when the workshop has team members).
+    final assignee = await showTeamMemberPicker(context,
+        ownerUid: currentUId, skipWhenNoTeam: true);
+    if (assignee == null) return; // dismissed
+    _pendingAssignee = assignee;
+
     if (isShowImage && isPriceTypeEnable) {
       showAddArrivalChargesDialog2(userId, jobId, controller);
     } else if (isPriceTypeEnable) {
@@ -739,7 +958,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
               controller: timeController,
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
-                labelText: "Arrival Time",
+                labelText: "Estimated Arrival Times in minutes",
                 border: OutlineInputBorder(),
               ),
             ),
@@ -768,8 +987,10 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
               onPressed: isSubmitting
                   ? null
                   : () async {
-                      final arrivalCharges = arrivalChargesController.text.trim();
-                      final perHourCharges = perHourChargesController.text.trim();
+                      final arrivalCharges =
+                          arrivalChargesController.text.trim();
+                      final perHourCharges =
+                          perHourChargesController.text.trim();
                       final time = timeController.text.trim();
 
                       if (arrivalCharges.isEmpty || perHourCharges.isEmpty) {
@@ -814,6 +1035,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                           "mechanicAddress": controller.appbarTitle,
                           "offerAcceptedDate": DateTime.now(),
                         };
+                        mechanicOffer.addAll(_pendingAssignee.toOfferFields());
 
                         // Update the Firestore `jobs` collection
                         await FirebaseFirestore.instance
@@ -858,13 +1080,23 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
 
                         // Also sync with fleet owner / creator history if different from userId
                         try {
-                          final jobDocSnap = await FirebaseFirestore.instance.collection('jobs').doc(jobId).get();
-                          final jobDataMap = jobDocSnap.data() as Map<String, dynamic>?;
+                          final jobDocSnap = await FirebaseFirestore.instance
+                              .collection('jobs')
+                              .doc(jobId)
+                              .get();
+                          final jobDataMap =
+                              jobDocSnap.data() as Map<String, dynamic>?;
                           final ownerId = jobDataMap?['ownerId']?.toString();
-                          final createdBy = jobDataMap?['createdBy']?.toString();
-                          final creatorId = jobDataMap?['creatorId']?.toString();
-                          final otherIds = {ownerId, createdBy, creatorId}
-                            ..removeWhere((id) => id == null || id.isEmpty || id == userId);
+                          final createdBy =
+                              jobDataMap?['createdBy']?.toString();
+                          final creatorId =
+                              jobDataMap?['creatorId']?.toString();
+                          final otherIds = {
+                            ownerId,
+                            createdBy,
+                            creatorId
+                          }..removeWhere(
+                              (id) => id == null || id.isEmpty || id == userId);
                           for (final otherId in otherIds) {
                             final otherHistoryRef = FirebaseFirestore.instance
                                 .collection('Users')
@@ -874,7 +1106,8 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                             final otherSnap = await otherHistoryRef.get();
                             if (otherSnap.exists) {
                               await otherHistoryRef.update({
-                                "mechanicsOffer": FieldValue.arrayUnion([mechanicOffer]),
+                                "mechanicsOffer":
+                                    FieldValue.arrayUnion([mechanicOffer]),
                               });
                             } else if (jobDataMap != null) {
                               await otherHistoryRef.set({
@@ -936,7 +1169,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
               controller: timeController,
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
-                labelText: "Arrival Time",
+                labelText: "Estimated Arrival Times in minutes",
                 border: OutlineInputBorder(),
               ),
             ),
@@ -965,8 +1198,10 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
               onPressed: isSubmitting
                   ? null
                   : () async {
-                      final arrivalCharges = arrivalChargesController.text.trim();
-                      final perHourCharges = perHourChargesController.text.trim();
+                      final arrivalCharges =
+                          arrivalChargesController.text.trim();
+                      final perHourCharges =
+                          perHourChargesController.text.trim();
                       final time = timeController.text.trim();
 
                       if (arrivalCharges.isEmpty || perHourCharges.isEmpty) {
@@ -1011,6 +1246,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                           "mechanicAddress": controller.appbarTitle,
                           "offerAcceptedDate": DateTime.now(),
                         };
+                        mechanicOffer.addAll(_pendingAssignee.toOfferFields());
 
                         // Update the Firestore `jobs` collection
                         await FirebaseFirestore.instance
@@ -1055,13 +1291,23 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
 
                         // Also sync with fleet owner / creator history if different from userId
                         try {
-                          final jobDocSnap = await FirebaseFirestore.instance.collection('jobs').doc(jobId).get();
-                          final jobDataMap = jobDocSnap.data() as Map<String, dynamic>?;
+                          final jobDocSnap = await FirebaseFirestore.instance
+                              .collection('jobs')
+                              .doc(jobId)
+                              .get();
+                          final jobDataMap =
+                              jobDocSnap.data() as Map<String, dynamic>?;
                           final ownerId = jobDataMap?['ownerId']?.toString();
-                          final createdBy = jobDataMap?['createdBy']?.toString();
-                          final creatorId = jobDataMap?['creatorId']?.toString();
-                          final otherIds = {ownerId, createdBy, creatorId}
-                            ..removeWhere((id) => id == null || id.isEmpty || id == userId);
+                          final createdBy =
+                              jobDataMap?['createdBy']?.toString();
+                          final creatorId =
+                              jobDataMap?['creatorId']?.toString();
+                          final otherIds = {
+                            ownerId,
+                            createdBy,
+                            creatorId
+                          }..removeWhere(
+                              (id) => id == null || id.isEmpty || id == userId);
                           for (final otherId in otherIds) {
                             final otherHistoryRef = FirebaseFirestore.instance
                                 .collection('Users')
@@ -1071,7 +1317,8 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                             final otherSnap = await otherHistoryRef.get();
                             if (otherSnap.exists) {
                               await otherHistoryRef.update({
-                                "mechanicsOffer": FieldValue.arrayUnion([mechanicOffer]),
+                                "mechanicsOffer":
+                                    FieldValue.arrayUnion([mechanicOffer]),
                               });
                             } else if (jobDataMap != null) {
                               await otherHistoryRef.set({
@@ -1200,6 +1447,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                         "latitude": locationData.latitude,
                         "longitude": locationData.longitude,
                       };
+                      jobData.addAll(_pendingAssignee.toOfferFields());
 
                       // Update the Firestore `jobs` collection
                       await FirebaseFirestore.instance
@@ -1241,13 +1489,18 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
 
                       // Also sync with fleet owner / creator history if different from userId
                       try {
-                        final jobDocSnap = await FirebaseFirestore.instance.collection('jobs').doc(jobId).get();
-                        final jobDataMap = jobDocSnap.data() as Map<String, dynamic>?;
+                        final jobDocSnap = await FirebaseFirestore.instance
+                            .collection('jobs')
+                            .doc(jobId)
+                            .get();
+                        final jobDataMap =
+                            jobDocSnap.data() as Map<String, dynamic>?;
                         final ownerId = jobDataMap?['ownerId']?.toString();
                         final createdBy = jobDataMap?['createdBy']?.toString();
                         final creatorId = jobDataMap?['creatorId']?.toString();
                         final otherIds = {ownerId, createdBy, creatorId}
-                          ..removeWhere((id) => id == null || id.isEmpty || id == userId);
+                          ..removeWhere(
+                              (id) => id == null || id.isEmpty || id == userId);
                         for (final otherId in otherIds) {
                           final otherHistoryRef = FirebaseFirestore.instance
                               .collection('Users')
@@ -1257,7 +1510,8 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                           final otherSnap = await otherHistoryRef.get();
                           if (otherSnap.exists) {
                             await otherHistoryRef.update({
-                              "mechanicsOffer": FieldValue.arrayUnion([jobData]),
+                              "mechanicsOffer":
+                                  FieldValue.arrayUnion([jobData]),
                             });
                           } else if (jobDataMap != null) {
                             await otherHistoryRef.set({

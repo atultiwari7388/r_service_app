@@ -44,7 +44,7 @@ class PushNotification {
       if (Platform.isIOS) {
         String? apnsToken = await _firebaseMessaging.getAPNSToken();
         int attempts = 0;
-        while (apnsToken == null && attempts < 5) {
+        while (apnsToken == null && attempts < 10) {
           await Future.delayed(const Duration(seconds: 1));
           apnsToken = await _firebaseMessaging.getAPNSToken();
           attempts++;
@@ -52,14 +52,17 @@ class PushNotification {
 
         if (apnsToken == null) {
           log("APNs token is not set yet. Skipping getToken (iOS Simulator or APNs pending).");
+          print("⚠️ APNs token is null after $attempts attempts!");
           return null;
         }
       }
 
       final fcmToken = await _firebaseMessaging.getToken();
+      print("🔥 Mechanic FCM Token: $fcmToken");
       return fcmToken;
     } catch (e) {
       log("Error fetching FCM token: $e");
+      print("❌ Error fetching FCM token: $e");
       return null;
     }
   }
@@ -256,6 +259,9 @@ class PushNotification {
     final DarwinNotificationDetails iOSNotificationDetails =
         DarwinNotificationDetails(
       sound: 'new_job_sound.mp3', // Include extension for iOS
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
     );
 
     // Combined Notification Details
@@ -298,6 +304,9 @@ class PushNotification {
     final DarwinNotificationDetails iOSNotificationDetails =
         DarwinNotificationDetails(
       sound: 'offer_accepted_sound.mp3', // Include extension for iOS
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
     );
 
     // Combined Notification Details
@@ -340,6 +349,9 @@ class PushNotification {
     final DarwinNotificationDetails iOSNotificationDetails =
         DarwinNotificationDetails(
       sound: 'default_sound.mp3', // Include extension for iOS
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
     );
 
     // Combined Notification Details

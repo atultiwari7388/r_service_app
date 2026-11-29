@@ -26,19 +26,44 @@ class DatabaseServices {
     String experience,
     String description,
     num perHourCharge,
-    Map<String, dynamic> languages,
-  ) async {
-    return fireStoreDatabase.doc(uid!).set({
+    Map<String, dynamic> languages, {
+    String companyName = "",
+    String dot = "",
+    String mc = "",
+    String nsc = "",
+    String cvor = "",
+    String nir = "",
+    String cbsa = "",
+    String rfc = "",
+    String ftp = "",
+    String voln = "",
+    String abn = "",
+    String hva = "",
+  }) async {
+    final now = DateTime.now();
+    await fireStoreDatabase.doc(uid!).set({
       "uid": uid,
       "email": emailAddress,
       "userName": userName,
       "workshopName": workshopName,
+      "companyName": companyName,
       "cellPhone": cellPhone,
       "telephone": telephone,
       "address": address,
       "city": city,
       "state": state,
       "country": country,
+      "dot": dot,
+      "mc": mc,
+      "nsc": nsc,
+      "cvor": cvor,
+      "nir": nir,
+      "cbsa": cbsa,
+      "rfc": rfc,
+      "ftp": ftp,
+      "voln": voln,
+      "abn": abn,
+      "hva": hva,
       "location": {
         'latitude': 0,
         'longitude': 0,
@@ -54,14 +79,47 @@ class DatabaseServices {
           "https://firebasestorage.googleapis.com/v0/b/rabbit-service-d3d90.appspot.com/o/profile.png?alt=media&token=43b149e9-b4ee-458f-8271-5946b77ff658",
       "isNotificationOn": true,
       "wallet": 0,
-      "active": true,
-      "isEnabled": true,
+      "active": false,
+      "isEnabled": false,
       "isMultiDeEnable": false,
       "fcmToken": null,
       "selected_services": [],
-      "created_at": DateTime.now(),
-      "updated_at": DateTime.now(),
+      "role": "Owner",
+      "teamMembers": [],
+      "isSubscriptionPurchase": false,
+      "created_at": now,
+      "updated_at": now,
     });
+
+    // Save initial company in Mechanics/{uid}/myCompanies subcollection
+    final effectiveCompanyName = companyName.trim().isNotEmpty
+        ? companyName.trim()
+        : workshopName.trim();
+    if (effectiveCompanyName.isNotEmpty) {
+      await fireStoreDatabase.doc(uid!).collection("myCompanies").add({
+        "companyName": effectiveCompanyName,
+        "dot": dot.trim(),
+        "mc": mc.trim(),
+        "nsc": nsc.trim(),
+        "cvor": cvor.trim(),
+        "nir": nir.trim(),
+        "cbsa": cbsa.trim(),
+        "rfc": rfc.trim(),
+        "ftp": ftp.trim(),
+        "voln": voln.trim(),
+        "abn": abn.trim(),
+        "hva": hva.trim(),
+        "address": address.trim(),
+        "city": city.trim(),
+        "state": state.trim(),
+        "country": country.trim(),
+        "postalCode": postalCode.trim(),
+        "isDefault": true,
+        "isActive": true,
+        "created_at": now,
+        "updated_at": now,
+      });
+    }
   }
 
   // You might also want to add an update method for when users edit their profile

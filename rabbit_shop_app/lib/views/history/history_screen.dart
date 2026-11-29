@@ -9,6 +9,8 @@ import 'package:regal_shop_app/views/dashboard/widgets/upcoming_request_card.dar
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/calculate_distance.dart';
 import '../../services/collection_references.dart';
+import '../../services/job_actions_service.dart';
+import '../../services/job_workflow.dart';
 import '../../services/get_month_string.dart';
 import '../../utils/app_styles.dart';
 import '../../utils/constants.dart';
@@ -48,14 +50,11 @@ class _UpcomingAndCompletedJobsScreenState
         .orderBy("orderDate", descending: true)
         .snapshots()
         .map((snapshot) {
-      // Filter out the documents where mechanicsOffer exists and contains mId matching currentUId
+      // Jobs this mechanic relates to: executing technician (team member or
+      // self-assigned owner), supervising owner, or an owner's pending quote.
+      // Losing bids drop out once the customer accepts another workshop.
       final filteredDocs = snapshot.docs.where((doc) {
-        // Check if the mechanicsOffer field exists
-        if (doc.data().containsKey('mechanicsOffer')) {
-          List mechanicsOffers = doc['mechanicsOffer'] ?? [];
-          return mechanicsOffers.any((offer) => offer['mId'] == currentUId);
-        }
-        return false; // If mechanicsOffer doesn't exist, exclude this document
+        return jobRelation(doc.data(), currentUId).relation != JobRelation.none;
       }).toList();
       // Return the filtered list of documents
       return filteredDocs;
@@ -114,14 +113,27 @@ class _UpcomingAndCompletedJobsScreenState
         List<Map<String, dynamic>> orders =
             snapshot.data!.map((doc) => doc.data()).toList();
 
-        // Filter orders based on status
-        List<Map<String, dynamic>> ongoingOrders = orders
-            .where((order) => order['status'] >= 0 && order['status'] <= 4)
-            .toList();
+        // Ongoing: dispatched work (status 2-4) or a quote still awaiting the driver
+        List<Map<String, dynamic>> ongoingOrders = orders.where((order) {
+          final rel = jobRelation(order, currentUId);
+          final status = asInt(order['status']);
+          if (rel.relation == JobRelation.bidder) {
+            return status == JobStatus.open &&
+                asInt(rel.offer?['status']) == JobStatus.quoted;
+          }
+          return isActiveExecutionStatus(status);
+        }).toList();
 
-        List<Map<String, dynamic>> completedAndCancelOrders = orders
-            .where((order) => order['status'] == 5 || order['status'] == -1)
-            .toList();
+        // Completed / cancelled, including withdrawn quotes
+        List<Map<String, dynamic>> completedAndCancelOrders = orders.where((order) {
+          final rel = jobRelation(order, currentUId);
+          final status = asInt(order['status']);
+          if (rel.relation == JobRelation.bidder) {
+            return status == JobStatus.cancelled ||
+                asInt(rel.offer?['status']) == JobStatus.cancelled;
+          }
+          return status == JobStatus.completed || status == JobStatus.cancelled;
+        }).toList();
 
         return DefaultTabController(
           length: 2,
@@ -142,7 +154,7 @@ class _UpcomingAndCompletedJobsScreenState
                 ),
                 tabs: const [
                   Tab(text: "Ongoing"),
-                  Tab(text: "Complete/Cancel"),
+                  Tab(text: "Completed/Cancelled"),
                 ],
               ),
               Expanded(
@@ -243,21 +255,20 @@ class _UpcomingAndCompletedJobsScreenState
               final mechanicsOffer =
                   jobs["mechanicsOffer"] as List<dynamic>? ?? [];
 
-              // Check if mechanicsOffer exists and is a list
-              // Find the mechanic whose mId matches currentUId
-              final mechanic =
-                  (jobs['mechanicsOffer'] as List<dynamic>).firstWhere(
-                (offer) => offer['mId'] == currentUId,
-                orElse: () => null, // Return null if not found
-              );
-              final hasAcceptedOffer = mechanicsOffer
-                  .any((offer) => offer['status'] >= 2 && offer['status'] <= 5);
+              // The offer that ties this mechanic to the job: the ACCEPTED offer
+              // (executor / supervisor) or the owner's own pending quote.
+              final relation = jobRelation(jobs, currentUId);
+              final mechanic = relation.offer;
+              final hasAcceptedOffer = mechanicsOffer.isNotEmpty &&
+                  acceptedOfferIndex(jobs) >= 0;
 
               if (mechanic != null) {
-                mecLatitude = (mechanic['latitude'] as num?)?.toDouble() ?? 0.0;
-                mecLongitude =
-                    (mechanic['longitude'] as num?)?.toDouble() ?? 0.0;
-                mechanicStatus = mechanic["status"];
+                mecLatitude = asDouble(mechanic['latitude']);
+                mecLongitude = asDouble(mechanic['longitude']);
+                // Dispatched jobs follow the job status; quotes follow the offer
+                mechanicStatus = relation.relation == JobRelation.bidder
+                    ? asInt(mechanic["status"])
+                    : asInt(jobs["status"]);
                 arrivalCharges = mechanic["arrivalCharges"].toString();
                 fixCharges = mechanic["fixPrice"].toString();
                 perHourCharges = mechanic["perHourCharges"].toString();
@@ -276,9 +287,8 @@ class _UpcomingAndCompletedJobsScreenState
                 distance = 1;
               }
 
-              // If there's an accepted offer, only display the accepted mechanic
-              if (hasAcceptedOffer &&
-                  !(mechanicStatus >= 2 && mechanicStatus <= 5)) {
+              // Accepted jobs are only shown to the executing / supervising side
+              if (hasAcceptedOffer && relation.relation == JobRelation.bidder) {
                 return SizedBox.shrink();
               }
 
@@ -294,7 +304,8 @@ class _UpcomingAndCompletedJobsScreenState
                     ? "https://firebasestorage.googleapis.com/v0/b/rabbit-service-d3d90.appspot.com/o/profile.png?alt=media&token=43b149e9-b4ee-458f-8271-5946b77ff658"
                     : imagePath,
                 date: dateString,
-                buttonName: "Start",
+                // buttonName: "Start ",
+                buttonName: "Start Job",
                 onButtonTap: _showStartDialog,
                 onCancelBtnTap: () {
                   showDialog(
@@ -380,6 +391,8 @@ class _UpcomingAndCompletedJobsScreenState
                 description: jobs["description"].toString(),
                 perHourCharges: perHourCharges,
                 orderDate: jobs['orderDate'] as Timestamp,
+                jobData: jobs,
+                viewerUid: currentUId,
               );
             },
           ),
@@ -468,55 +481,16 @@ class _UpcomingAndCompletedJobsScreenState
   }
 
   void _updateJobStatus(String orderId, String userId, String reason) async {
+    // Open request → withdraws only this workshop's quote (the driver's request
+    // stays open for other workshops). Accepted job → owner cancels before payment.
     try {
-      // Update the job document in Firestore with the new status and reason
-      final data = {
-        'status': -1, // Update status to cancelled
-        'cancelReason': reason, // Store the selected reason
-        'cancelBy': 'Mechanic',
-      };
-
-      // Update the job in the 'jobs' collection
-      await FirebaseFirestore.instance
-          .collection('jobs')
-          .doc(orderId)
-          .update(data);
-
-      // Update the job in the user's 'history' subcollection
-      await FirebaseFirestore.instance
-          .collection('Users')
-          .doc(userId)
-          .collection('history')
-          .doc(orderId)
-          .update(data);
-
-      // Retrieve the job document to get the mechanicsOffer array
-      DocumentSnapshot jobDoc = await FirebaseFirestore.instance
-          .collection('jobs')
-          .doc(orderId)
-          .get();
-      List<dynamic> mechanicsOffer = jobDoc['mechanicsOffer'] ?? [];
-
-      // Check if there is a matching mechanic offer and update its status
-      for (int i = 0; i < mechanicsOffer.length; i++) {
-        if (mechanicsOffer[i]['mId'] == currentUId) {
-          mechanicsOffer[i]['status'] = -1; // Set status to cancelled
-        }
-      }
-
-      // Update the mechanicsOffer array in the job document
-      await FirebaseFirestore.instance.collection('jobs').doc(orderId).update({
-        'mechanicsOffer': mechanicsOffer,
-      });
-
-      // Show a success message
-      Get.snackbar("Job Cancelled", "The job was cancelled due to: $reason",
+      await JobActionsService.cancelOrWithdraw(orderId, currentUId, reason);
+      Get.snackbar("Cancelled", "Reason: $reason",
           snackPosition: SnackPosition.BOTTOM,
           backgroundColor: Colors.green,
           colorText: Colors.white);
     } catch (error) {
-      // Handle any errors
-      Get.snackbar("Error", "Failed to cancel job: $error",
+      Get.snackbar("Error", error.toString(),
           snackPosition: SnackPosition.BOTTOM,
           backgroundColor: Colors.red,
           colorText: Colors.white);

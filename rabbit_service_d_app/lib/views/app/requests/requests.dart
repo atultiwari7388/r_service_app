@@ -11,6 +11,7 @@ import '../../../utils/app_styles.dart';
 import '../../../utils/constants.dart';
 import '../../../widgets/reusable_text.dart';
 import '../profile/profile_screen.dart';
+import '../../../services/job_workflow.dart';
 
 class RequestsScreen extends StatefulWidget {
   const RequestsScreen({
@@ -207,15 +208,6 @@ class _RequestsScreenState extends State<RequestsScreen> {
                   final mechanicsOffer =
                       job["mechanicsOffer"] as List<dynamic>? ?? [];
 
-                  // Check if any mechanic has an accepted offer (status between 2 and 5)
-                  final hasAcceptedOffer = mechanicsOffer.any((offer) {
-                    if (offer is! Map) return false;
-                    final st = (offer['status'] is num)
-                        ? (offer['status'] as num).toInt()
-                        : (int.tryParse(offer['status']?.toString() ?? '') ?? 0);
-                    return st >= 2 && st <= 5;
-                  });
-
                   // Show "No Mechanic Found" if no offers exist
                   if (mechanicsOffer.isEmpty) {
                     return Center(child: Text("No Mechanic Found"));
@@ -256,8 +248,13 @@ class _RequestsScreenState extends State<RequestsScreen> {
                           userLat, userLng, mecLatitude, mecLongitude);
                       distance = distance < 1 ? 1 : distance;
 
-                      // If there's an accepted offer, only display the accepted mechanic
-                      if (hasAcceptedOffer && !(mStatus >= 2 && mStatus <= 5)) {
+                      // Before acceptance: live quotes only (withdrawn quotes hidden).
+                      // After acceptance: only the accepted work order.
+                      final acceptedIdx = acceptedOfferIndex(job);
+                      if (acceptedIdx >= 0 && mecIndex != acceptedIdx) {
+                        return const SizedBox.shrink();
+                      }
+                      if (acceptedIdx < 0 && mStatus != JobStatus.quoted) {
                         return const SizedBox.shrink();
                       }
 
@@ -312,7 +309,8 @@ class _RequestsScreenState extends State<RequestsScreen> {
                               print('Error launching maps: $e');
                             }
                           },
-                          description: (job["description"] ?? "").toString());
+                          description: (job["description"] ?? "").toString(),
+                          jobData: job);
                     },
                   );
                 },

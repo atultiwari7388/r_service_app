@@ -19,8 +19,14 @@ import '../../utils/show_toast_msg.dart';
 import '../../widgets/dashed_divider.dart';
 import '../../widgets/reusable_text.dart';
 import '../auth/login_screen.dart';
+import '../companies/my_companies_screen.dart';
+import '../vehicles/my_vehicles_screen.dart';
+import '../team/team_management_screen.dart';
+import '../membership/membership_plans_screen.dart';
 import '../history/completed_history_screen.dart';
 import '../ratings/ratings_screen.dart';
+import '../earnings/earnings_screen.dart';
+import '../../services/job_workflow.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -52,45 +58,148 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   onTap: () => Get.to(() => ProfileDetailsScreen()),
                   child: buildTopProfileSection()),
               SizedBox(height: 10.h),
-              Container(
-                width: double.maxFinite,
-                // margin: EdgeInsets.symmetric(horizontal: 12.w),
-                padding: EdgeInsets.all(12.w),
-                decoration: BoxDecoration(
-                  color: kLightWhite,
-                  borderRadius: BorderRadius.circular(12.r),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          "My Details",
-                          style: appStyle(18, kPrimary, FontWeight.normal),
+              StreamBuilder<DocumentSnapshot>(
+                stream: FirebaseFirestore.instance
+                    .collection('Mechanics')
+                    .doc(currentUId)
+                    .snapshots(),
+                builder: (context, snap) {
+                  final mData =
+                      snap.data?.data() as Map<String, dynamic>? ?? {};
+                  final isSubscribed = (mData['isSubscriptionPurchase'] == true) ||
+                      (mData['role'] == 'member') ||
+                      (mData['isTeamMember'] == true);
+
+                  return Column(
+                    children: [
+                      // 1. My Details Container
+                      Container(
+                        width: double.maxFinite,
+                        padding: EdgeInsets.all(12.w),
+                        decoration: BoxDecoration(
+                          color: kLightWhite,
+                          borderRadius: BorderRadius.circular(12.r),
                         ),
-                        SizedBox(width: 5.w),
-                        Container(width: 30.w, height: 3.h, color: kSecondary),
-                      ],
-                    ),
-                    SizedBox(height: 15.h),
-                    const DashedDivider(color: kGrayLight),
-                    SizedBox(height: 10.h),
-                    buildListTile("assets/bookings_bw.png", "My History", () {
-                      Get.to(() => CompletedJobsHistoryScreen());
-                    }),
-                    buildListTile("assets/services_your.png", "My Services",
-                        () {
-                      Get.to(() => AddYourServices());
-                    }),
-                    buildListTile("assets/rating_bw.png", "My Ratings", () {
-                      Get.to(() => RatingsScreen());
-                    }),
-                    buildListTile("assets/profile_bw.png", "My Profile", () {
-                      Get.to(() => ProfileDetailsScreen());
-                    }),
-                  ],
-                ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  "My Details",
+                                  style: appStyle(18, kPrimary, FontWeight.normal),
+                                ),
+                                SizedBox(width: 5.w),
+                                Container(width: 30.w, height: 3.h, color: kSecondary),
+                              ],
+                            ),
+                            SizedBox(height: 15.h),
+                            const DashedDivider(color: kGrayLight),
+                            SizedBox(height: 10.h),
+                            buildListTile("assets/bookings_bw.png", "My History", () {
+                              Get.to(() => CompletedJobsHistoryScreen());
+                            }),
+                            // Commission ledger: workshop owners only (members are paid by their owner)
+                            if (!isTeamMemberProfile(mData))
+                              buildListTile("assets/money.png", "Earnings & Settlements", () {
+                                Get.to(() => const EarningsScreen());
+                              }),
+                            buildListTile(
+                              "assets/services_your.png",
+                              "My Services",
+                              () {
+                                if (!isSubscribed) {
+                                  _showFeatureLockedDialog(context, "My Services");
+                                } else {
+                                  Get.to(() => AddYourServices());
+                                }
+                              },
+                              isLocked: !isSubscribed,
+                            ),
+                            buildListTile("assets/rating_bw.png", "My Ratings", () {
+                              Get.to(() => RatingsScreen());
+                            }),
+                            buildListTile("assets/profile_bw.png", "My Profile", () {
+                              Get.to(() => ProfileDetailsScreen());
+                            }),
+                          ],
+                        ),
+                      ),
+                      SizedBox(height: 18.h),
+                      // 2. Workshop Management Container
+                      Container(
+                        width: double.maxFinite,
+                        padding: EdgeInsets.all(12.w),
+                        decoration: BoxDecoration(
+                          color: kLightWhite,
+                          borderRadius: BorderRadius.circular(12.r),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  "Workshop Management",
+                                  style: appStyle(18, kPrimary, FontWeight.normal),
+                                ),
+                                SizedBox(width: 5.w),
+                                Container(width: 30.w, height: 3.h, color: kSecondary),
+                              ],
+                            ),
+                            SizedBox(height: 15.h),
+                            const DashedDivider(color: kGrayLight),
+                            SizedBox(height: 10.h),
+                            buildIconListTile(
+                              Icons.workspace_premium_rounded,
+                              "Membership & Plans",
+                              () {
+                                Get.to(() => const MembershipPlansScreen());
+                              },
+                              isLocked: false,
+                            ),
+                            buildIconListTile(
+                              Icons.apartment_rounded,
+                              "My Companies",
+                              () {
+                                if (!isSubscribed) {
+                                  _showFeatureLockedDialog(context, "My Companies");
+                                } else {
+                                  Get.to(() => const MyCompaniesScreen());
+                                }
+                              },
+                              isLocked: !isSubscribed,
+                            ),
+                            buildIconListTile(
+                              Icons.local_shipping_rounded,
+                              "My Vehicles",
+                              () {
+                                if (!isSubscribed) {
+                                  _showFeatureLockedDialog(context, "My Vehicles");
+                                } else {
+                                  Get.to(() => const MyVehiclesScreen());
+                                }
+                              },
+                              isLocked: !isSubscribed,
+                            ),
+                            buildIconListTile(
+                              Icons.groups_rounded,
+                              "Team Management",
+                              () {
+                                if (!isSubscribed) {
+                                  _showFeatureLockedDialog(context, "Team Management");
+                                } else {
+                                  Get.to(() => const TeamManagementScreen());
+                                }
+                              },
+                              isLocked: !isSubscribed,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
               SizedBox(height: 18.h),
               Container(
@@ -130,56 +239,50 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     buildListTile("assets/out_bw.png", "Logout",
                         () => _showLogoutConfirmationDialog(context)),
 
-                    buildListTile(
-                      "assets/delete.png",
-                      "Delete Account",
-                      () {
-                        showDialog(
-                          context: context,
-                          builder: (_) {
-                            return AlertDialog(
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12)),
-                              title: const Text(
-                                'Delete Your Account',
-                                style: TextStyle(fontWeight: FontWeight.bold),
+                    buildListTile("assets/delete_n.png", "Delete Account", () {
+                      showDialog(
+                        context: context,
+                        builder: (_) {
+                          return AlertDialog(
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                            title: const Text(
+                              'Delete Your Account',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            content: const Text(
+                              'Do you want to permanently delete your account or temporarily deactivate it?\n\n'
+                              '• Permanent deletion will remove all your data forever.\n'
+                              '• Temporary deactivation will hide your account but you can reactivate later.',
+                              style: TextStyle(height: 1.4),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text("CANCEL",
+                                    style: TextStyle(color: Colors.grey)),
                               ),
-                              content: const Text(
-                                'Do you want to permanently delete your account or temporarily deactivate it?\n\n'
-                                '• Permanent deletion will remove all your data forever.\n'
-                                '• Temporary deactivation will hide your account but you can reactivate later.',
-                                style: TextStyle(height: 1.4),
+                              TextButton(
+                                onPressed: () {
+                                  Navigator.pop(context); // Close first dialog
+                                  _showTemporaryDeleteConfirmation(context);
+                                },
+                                child: const Text("TEMPORARY",
+                                    style: TextStyle(color: kSecondary)),
                               ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(context),
-                                  child: const Text("CANCEL",
-                                      style: TextStyle(color: Colors.grey)),
-                                ),
-                                TextButton(
-                                  onPressed: () {
-                                    Navigator.pop(
-                                        context); // Close first dialog
-                                    _showTemporaryDeleteConfirmation(context);
-                                  },
-                                  child: const Text("TEMPORARY",
-                                      style: TextStyle(color: Colors.blue)),
-                                ),
-                                TextButton(
-                                  onPressed: () {
-                                    Navigator.pop(
-                                        context); // Close first dialog
-                                    _showPermanentDeleteConfirmation();
-                                  },
-                                  child: const Text("PERMANENT",
-                                      style: TextStyle(color: Colors.red)),
-                                ),
-                              ],
-                            );
-                          },
-                        );
-                      },
-                    ),
+                              TextButton(
+                                onPressed: () {
+                                  Navigator.pop(context); // Close first dialog
+                                  _showPermanentDeleteConfirmation();
+                                },
+                                child: const Text("PERMANENT",
+                                    style: TextStyle(color: Colors.red)),
+                              ),
+                            ],
+                          );
+                        },
+                      );
+                    }, isColor: false),
                     SizedBox(height: 50.h),
                   ],
                 ),
@@ -322,7 +425,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 }
               },
               child: const Text("DEACTIVATE",
-                  style: TextStyle(color: Colors.blue)),
+                  style: TextStyle(color: kSecondary)),
             ),
           ],
         );
@@ -375,16 +478,148 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Widget buildListTile(String iconName, String title, void Function() onTap) {
+  Widget buildListTile(String iconName, String title, void Function() onTap,
+      {bool isColor = true, bool isLocked = false}) {
     return GestureDetector(
       onTap: onTap,
       child: ListTile(
-        leading:
-            Image.asset(iconName, height: 20.h, width: 20.w, color: kPrimary),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 18, color: kGray),
-        title: Text(title, style: appStyle(13, kDark, FontWeight.normal)),
+        leading: Image.asset(iconName,
+            height: 20.h,
+            width: 20.w,
+            color: isLocked ? kGray : (isColor ? kPrimary : kPrimary)),
+        trailing: isLocked
+            ? Container(
+                padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade100,
+                  borderRadius: BorderRadius.circular(6.r),
+                  border: Border.all(color: Colors.amber.shade700, width: 0.8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.lock_rounded,
+                        size: 12.sp, color: Colors.amber.shade900),
+                    SizedBox(width: 4.w),
+                    Text(
+                      "LOCKED",
+                      style:
+                          appStyle(10, Colors.amber.shade900, FontWeight.bold),
+                    ),
+                  ],
+                ),
+              )
+            : const Icon(Icons.arrow_forward_ios, size: 18, color: kGray),
+        title: Text(title,
+            style: appStyle(
+                13, isLocked ? kDarkGray : kDark,
+                isLocked ? FontWeight.w500 : FontWeight.normal)),
         // onTap: onTap,
       ),
+    );
+  }
+
+  Widget buildIconListTile(
+      IconData iconData, String title, void Function() onTap,
+      {bool isLocked = false}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: ListTile(
+        leading: Icon(iconData, size: 22.sp, color: isLocked ? kGray : kPrimary),
+        trailing: isLocked
+            ? Container(
+                padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade100,
+                  borderRadius: BorderRadius.circular(6.r),
+                  border: Border.all(color: Colors.amber.shade700, width: 0.8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.lock_rounded,
+                        size: 12.sp, color: Colors.amber.shade900),
+                    SizedBox(width: 4.w),
+                    Text(
+                      "LOCKED",
+                      style:
+                          appStyle(10, Colors.amber.shade900, FontWeight.bold),
+                    ),
+                  ],
+                ),
+              )
+            : const Icon(Icons.arrow_forward_ios, size: 18, color: kGray),
+        title: Text(title,
+            style: appStyle(13, isLocked ? kDarkGray : kDark,
+                isLocked ? FontWeight.w500 : FontWeight.normal)),
+      ),
+    );
+  }
+
+  void _showFeatureLockedDialog(BuildContext context, String featureName) {
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          backgroundColor: kLightWhite,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16.r),
+          ),
+          title: Row(
+            children: [
+              Container(
+                padding: EdgeInsets.all(8.w),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade100,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.lock_outline_rounded,
+                  color: Colors.amber.shade900,
+                  size: 24.sp,
+                ),
+              ),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Text(
+                  "Workshop Plan Required",
+                  style: appStyle(16, kDark, FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            "Access to $featureName is locked for unsubscribed accounts. Please activate a workshop subscription plan to manage companies, fleet vehicles, and team technicians.",
+            style: appStyle(13, kDarkGray, FontWeight.normal),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                "Cancel",
+                style: appStyle(14, kGray, FontWeight.w600),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kPrimary,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8.r),
+                ),
+                elevation: 0,
+              ),
+              onPressed: () {
+                Navigator.pop(context);
+                Get.to(() => const MembershipPlansScreen());
+              },
+              child: Text(
+                "View Plans",
+                style: appStyle(14, kWhite, FontWeight.w600),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:regal_shop_app/services/push_notification.dart';
+import 'package:regal_shop_app/services/stripe_payment_service.dart';
 import 'package:regal_shop_app/views/entry_screen.dart';
 import 'package:regal_shop_app/utils/constants.dart';
 import 'package:regal_shop_app/views/splash/splash_screen.dart';
@@ -40,6 +41,9 @@ Future<void> updateLastActive() async {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
+
+  // Initialize Native Stripe SDK
+  await StripePaymentService.initialize();
 
   // Initialize Push Notifications
   PushNotification pushNotification = PushNotification();

@@ -9,6 +9,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
+import '../services/job_customer_service.dart';
+import '../services/job_workflow.dart';
+import 'customer_job_panel.dart';
 
 class RequestAcceptHistoryCard extends StatefulWidget {
   const RequestAcceptHistoryCard({
@@ -34,6 +37,7 @@ class RequestAcceptHistoryCard extends StatefulWidget {
     required this.reviewSubmitted,
     this.onDirectionTapButton,
     required this.description,
+    this.jobData,
   });
 
   final String shopName;
@@ -58,6 +62,9 @@ class RequestAcceptHistoryCard extends StatefulWidget {
   final Future<void> Function()? onDirectionTapButton;
   final String description;
 
+  /// Raw jobs document; drives the phase panel for accepted jobs (status 2-4).
+  final Map<String, dynamic>? jobData;
+
   @override
   State<RequestAcceptHistoryCard> createState() =>
       _RequestAcceptHistoryCardState();
@@ -69,8 +76,6 @@ class _RequestAcceptHistoryCardState extends State<RequestAcceptHistoryCard> {
   @override
   Widget build(BuildContext context) {
     if (widget.isHidden) return SizedBox.shrink();
-
-    String? _selectedPaymentMode;
 
     return isStatusUpdating
         ? SizedBox(
@@ -354,59 +359,11 @@ class _RequestAcceptHistoryCardState extends State<RequestAcceptHistoryCard> {
                             : MainAxisAlignment.spaceEvenly,
                         children: [
                           // Accept Button (only if mStatus == 1)
-                          if (widget.mStatus == 1)
-                            buildButton(kSuccess, "Accept", () {
+                          if (widget.mStatus == 1 && widget.jobStatus == 0)
+                            buildButton(kSuccess, "Accept & Dispatch", () {
                               _showConfirmDialog(widget.mId);
                             }),
 
-                          // Pay Button (only if mStatus == 2)
-                          if (widget.jobStatus == 2)
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                buildButton(
-                                    kPrimary, "Need to talk", widget.onCallTap),
-                                SizedBox(width: 10.w),
-                                buildButton(
-                                  kSecondary,
-                                  widget.isImage
-                                      ? "Pay \$${widget.fixCharges}"
-                                      : "Pay \$${widget.arrivalCharges}",
-                                  () {
-                                    _showPayDialog(
-                                      context,
-                                      "${widget.fixCharges}",
-                                      widget.isImage,
-                                      _selectedPaymentMode,
-                                      setState,
-                                      widget.mId,
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          // Ongoing Status (only if mStatus == 4)
-                          if (widget.jobStatus == 4)
-                            Container(
-                              height: 40.h,
-                              width: 220.w,
-                              decoration: BoxDecoration(
-                                color: kSecondary.withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(12.r),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  "Ongoing",
-                                  textAlign: TextAlign.center,
-                                  style: kIsWeb
-                                      ? TextStyle(color: kSecondary)
-                                      : TextStyle(
-                                          color: kSecondary,
-                                          fontSize: 16.sp,
-                                          fontWeight: FontWeight.w500),
-                                ),
-                              ),
-                            ),
 
                           if (widget.jobStatus == 5)
                             Row(
@@ -451,54 +408,26 @@ class _RequestAcceptHistoryCardState extends State<RequestAcceptHistoryCard> {
                             ),
                         ],
                       ),
-                      // Confirm to Start Button (only if mStatus == 3)
-                      if (widget.jobStatus == 3)
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            buildButton(
-                                kPrimary, "Need to talk", widget.onCallTap),
-                            SizedBox(width: 20.w),
-                            GestureDetector(
-                                onTap: widget.onDirectionTapButton,
-                                child: CircleAvatar(
-                                    radius: 25.r,
-                                    backgroundColor: kSuccess,
-                                    child:
-                                        Icon(Icons.directions, color: kWhite))),
-                          ],
+                      // Accepted job: phase-driven dispatch / payment / sign-off panel
+                      if (isActiveExecutionStatus(widget.jobStatus))
+                        Padding(
+                          padding: EdgeInsets.only(top: 10.h),
+                          child: CustomerJobPanel(
+                            job: widget.jobData ??
+                                <String, dynamic>{
+                                  'status': widget.jobStatus,
+                                  'orderId': widget.jobId,
+                                },
+                            jobId: widget.jobId,
+                            mechanicId: widget.mId,
+                            onCallTap: widget.onCallTap,
+                            onDirectionTap: widget.onDirectionTapButton,
+                          ),
                         ),
                     ],
                   ),
                 ),
-                if (widget.jobStatus == 3)
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: Size(double.maxFinite, 45),
-                      backgroundColor: kSecondary,
-                      foregroundColor: kWhite,
-                    ),
-                    onPressed: () {
-                      _showConfirmStartDialog(widget.mId);
-                    },
-                    child: Text("Confirm to Start Job"),
-                  ),
                 SizedBox(height: 10.h),
-                if (widget.jobStatus == 3)
-                  Container(
-                    padding:
-                        EdgeInsets.only(left: 8, right: 8, top: 5, bottom: 5),
-                    margin: EdgeInsets.only(left: 5, right: 5),
-                    decoration: BoxDecoration(
-                        color: kPrimary.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(12.r)),
-                    child: Center(
-                      child: Text(
-                        "*Mechanic accepted your Job. Wait for Mechanic*",
-                        style: appStyle(11, kSecondary, FontWeight.normal),
-                      ),
-                    ),
-                  )
               ],
             ),
           );
@@ -526,7 +455,8 @@ class _RequestAcceptHistoryCardState extends State<RequestAcceptHistoryCard> {
   void _showConfirmDialog(String mId) {
     Get.defaultDialog(
       title: "Confirm",
-      middleText: "Are you sure you want to accept this offer?",
+      middleText:
+          "Accept this offer and dispatch the technician? You will pay after the on-site inspection.",
       textCancel: "No",
       textConfirm: "Yes",
       cancel: OutlinedButton(
@@ -539,9 +469,15 @@ class _RequestAcceptHistoryCardState extends State<RequestAcceptHistoryCard> {
         ),
       ),
       confirm: ElevatedButton(
-        onPressed: () {
-          updateStatus(2, mId);
+        onPressed: () async {
           Get.back();
+          try {
+            await JobCustomerService.acceptOffer(widget.jobId, mId);
+            showToastMessage("Technician dispatched",
+                "Payment unlocks after the on-site inspection.", kSecondary);
+          } catch (e) {
+            showToastMessage("Error", e.toString(), kRed);
+          }
         },
         style: ElevatedButton.styleFrom(
           backgroundColor: Colors.green, // Custom color for "Yes" button
@@ -554,71 +490,7 @@ class _RequestAcceptHistoryCardState extends State<RequestAcceptHistoryCard> {
     );
   }
 
-  // void _showPayDialog(String payCharges, bool isShowImage) {
-  void _showPayDialog(BuildContext context, String payCharges, bool isShowImage,
-      _selectedPaymentMode, setState, String mId) {
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Text("Select Payment Mode"),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              RadioListTile<String>(
-                title: const Text('Online'),
-                value: 'Online',
-                groupValue: _selectedPaymentMode,
-                onChanged: (String? value) {
-                  setState(() {
-                    _selectedPaymentMode = value;
-                  });
-                  Navigator.pop(context); // Close dialog after selection
-                  updatePaymentAndStatus(3, _selectedPaymentMode,
-                      mId); // Save selected payment mode to Firebase
-                  // Save selected payment mode to Firebase
-                },
-              ),
-              RadioListTile<String>(
-                title: const Text('COD'),
-                value: 'COD',
-                groupValue: _selectedPaymentMode,
-                onChanged: (String? value) {
-                  setState(() {
-                    _selectedPaymentMode = value;
-                  });
-                  Navigator.pop(context); // Close dialog after selection
-                  updatePaymentAndStatus(3, _selectedPaymentMode,
-                      mId); // Save selected payment mode to Firebase
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
 
-  void _showConfirmStartDialog(String mId) {
-    Get.defaultDialog(
-      title: "Start Job Confirmation ",
-      middleText:
-          "Are you sure the Mechanic has arrived and you want to start this job?",
-      confirm: ElevatedButton(
-        onPressed: () {
-          updateStatus(4, mId);
-          Get.back(); // Close the pay dialog
-        },
-        style: ElevatedButton.styleFrom(
-          backgroundColor: kPrimary, // Custom color for "Pay" button
-        ),
-        child: Text(
-          "Confirm",
-          style: TextStyle(color: Colors.white),
-        ),
-      ),
-    );
-  }
 
   Future<void> updateStatus(int status, String mechanicId) async {
     setState(() {

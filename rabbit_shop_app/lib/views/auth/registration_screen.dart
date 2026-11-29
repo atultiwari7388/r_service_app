@@ -114,6 +114,15 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                             ),
                             SizedBox(height: 15.h),
 
+                            // Company Name Field
+                            buildTextFieldInputWidget(
+                              "Registered Company Name (Optional)",
+                              TextInputType.text,
+                              controller.companyNameController,
+                              MaterialCommunityIcons.domain,
+                            ),
+                            SizedBox(height: 15.h),
+
                             // Cell Phone Field
                             buildTextFieldInputWidget(
                               "Cell Phone*",
@@ -198,19 +207,150 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                             ),
                             SizedBox(height: 15.h),
 
-                            // Country Field
-                            buildTextFieldInputWidget(
-                              "Country*",
-                              TextInputType.text,
-                              controller.countryController,
-                              MaterialCommunityIcons.earth,
-                              validator: (value) {
-                                if (value == null || value.isEmpty) {
-                                  return "Please enter your country";
-                                }
-                                return null;
-                              },
+                            // Country Selection Dropdown
+                            Container(
+                              padding: EdgeInsets.symmetric(
+                                  horizontal: 14.w, vertical: 4.h),
+                              decoration: BoxDecoration(
+                                color: kOffWhite,
+                                borderRadius: BorderRadius.circular(12.r),
+                                border: Border.all(color: kGrayLight),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(MaterialCommunityIcons.earth,
+                                      color: kGray, size: 22.sp),
+                                  SizedBox(width: 12.w),
+                                  Expanded(
+                                    child: DropdownButtonHideUnderline(
+                                      child: DropdownButton<String>(
+                                        value: [
+                                          'United States',
+                                          'Canada',
+                                          'Mexico',
+                                          'Australia',
+                                          'Other'
+                                        ].contains(controller.selectedCountry)
+                                            ? controller.selectedCountry
+                                            : 'United States',
+                                        isExpanded: true,
+                                        icon: const Icon(Icons.arrow_drop_down,
+                                            color: kDark),
+                                        style: appStyle(
+                                            14, kDark, FontWeight.w500),
+                                        dropdownColor: kWhite,
+                                        items: const [
+                                          DropdownMenuItem(
+                                              value: 'United States',
+                                              child: Text('United States (US)')),
+                                          DropdownMenuItem(
+                                              value: 'Canada',
+                                              child: Text('Canada (CA)')),
+                                          DropdownMenuItem(
+                                              value: 'Mexico',
+                                              child: Text('Mexico (MX)')),
+                                          DropdownMenuItem(
+                                              value: 'Australia',
+                                              child: Text('Australia (AU)')),
+                                          DropdownMenuItem(
+                                              value: 'Other',
+                                              child:
+                                                  Text('Other International')),
+                                        ],
+                                        onChanged: (val) {
+                                          if (val != null) {
+                                            controller.setCountry(val);
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
+                            SizedBox(height: 15.h),
+
+                            // Dynamic Country Authority Fields Section
+                            if (controller.selectedCountry ==
+                                'United States') ...[
+                              buildTextFieldInputWidget(
+                                "USDOT Number (Optional)",
+                                TextInputType.text,
+                                controller.dotController,
+                                MaterialCommunityIcons.card_text_outline,
+                              ),
+                              SizedBox(height: 15.h),
+                              buildTextFieldInputWidget(
+                                "MC / FF / MX Number (Optional)",
+                                TextInputType.text,
+                                controller.mcController,
+                                MaterialCommunityIcons.identifier,
+                              ),
+                              SizedBox(height: 15.h),
+                            ] else if (controller.selectedCountry ==
+                                'Canada') ...[
+                              buildTextFieldInputWidget(
+                                "National Safety Code (NSC)",
+                                TextInputType.text,
+                                controller.nscController,
+                                MaterialCommunityIcons.card_bulleted_outline,
+                              ),
+                              SizedBox(height: 15.h),
+                              buildTextFieldInputWidget(
+                                "CVOR Number (Ontario)",
+                                TextInputType.text,
+                                controller.cvorController,
+                                MaterialCommunityIcons.file_document_outline,
+                              ),
+                              SizedBox(height: 15.h),
+                              buildTextFieldInputWidget(
+                                "NIR Number (Quebec)",
+                                TextInputType.text,
+                                controller.nirController,
+                                MaterialCommunityIcons.shield_check_outline,
+                              ),
+                              SizedBox(height: 15.h),
+                              buildTextFieldInputWidget(
+                                "CBSA Carrier Code",
+                                TextInputType.text,
+                                controller.cbsaController,
+                                MaterialCommunityIcons.barcode_scan,
+                              ),
+                              SizedBox(height: 15.h),
+                            ] else if (controller.selectedCountry ==
+                                'Mexico') ...[
+                              buildTextFieldInputWidget(
+                                "RFC Number (Tax ID)",
+                                TextInputType.text,
+                                controller.rfcController,
+                                MaterialCommunityIcons
+                                    .card_account_details_outline,
+                              ),
+                              SizedBox(height: 15.h),
+                              buildTextFieldInputWidget(
+                                "Federal Transport License (FTP)",
+                                TextInputType.text,
+                                controller.ftpController,
+                                MaterialCommunityIcons.truck_outline,
+                              ),
+                              SizedBox(height: 15.h),
+                            ] else if (controller.selectedCountry ==
+                                'Australia') ...[
+                              buildTextFieldInputWidget(
+                                "Australian Business Number (ABN)",
+                                TextInputType.text,
+                                controller.abnController,
+                                MaterialCommunityIcons.numeric,
+                              ),
+                              SizedBox(height: 15.h),
+                              buildTextFieldInputWidget(
+                                "Heavy Vehicle Accreditation (HVA)",
+                                TextInputType.text,
+                                controller.hvaController,
+                                MaterialCommunityIcons.certificate_outline,
+                              ),
+                              SizedBox(height: 15.h),
+                            ],
                             SizedBox(height: 15.h),
 
                             // Postal Code Field

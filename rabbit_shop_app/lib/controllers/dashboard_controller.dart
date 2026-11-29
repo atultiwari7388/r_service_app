@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'dart:developer';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -5,9 +7,15 @@ import 'package:location/location.dart' as loc;
 import 'package:location/location.dart';
 import '../../services/collection_references.dart';
 import '../../services/latlng_converter.dart';
+import '../../services/push_notification.dart';
+import 'package:regal_shop_app/services/job_workflow.dart';
+import '../../utils/app_styles.dart';
+import '../../utils/constants.dart';
+import '../views/membership/membership_plans_screen.dart';
 
 class DashboardController extends GetxController {
-  bool online = true;
+  bool online = false;
+  bool isSubscribed = false;
   String appbarTitle = "";
   int totalJobs = 0;
   int ongoingJobs = 0;
@@ -89,22 +97,25 @@ class DashboardController extends GetxController {
         // Retrieve all job documents
         var allJobs = jobSnapshot.docs;
 
-        // Total Jobs where mechanicsOffer contains currentUId and status is 5
-        var totalJobsCount = allJobs.where((job) {
-          List<dynamic> mechanicsOffer = job['mechanicsOffer'] ?? [];
-          return mechanicsOffer.any(
-              (offer) => offer['mId'] == currentUId && offer['status'] == 5);
+        // Completed: signed-off jobs this mechanic executed or supervised
+        totalJobs = allJobs.where((job) {
+          final data = job.data();
+          final rel = jobRelation(data, currentUId).relation;
+          return (rel == JobRelation.executor || rel == JobRelation.supervisor) &&
+              asInt(data['status']) == JobStatus.completed;
         }).length;
-        totalJobs = totalJobsCount;
 
-        // Ongoing Jobs where mechanicsOffer contains currentUId and status is 1 to 4
-        var ongoingJobsCount = allJobs.where((job) {
-          List<dynamic> mechanicsOffer = job['mechanicsOffer'] ?? [];
-          return mechanicsOffer.any((offer) =>
-              offer['mId'] == currentUId &&
-              [1, 2, 3, 4].contains(offer['status']));
+        // Ongoing: dispatched work (2-4) or the owner's quote awaiting the driver
+        ongoingJobs = allJobs.where((job) {
+          final data = job.data();
+          final rel = jobRelation(data, currentUId);
+          final status = asInt(data['status']);
+          if (rel.relation == JobRelation.bidder) {
+            return status == JobStatus.open &&
+                asInt(rel.offer?['status']) == JobStatus.quoted;
+          }
+          return rel.relation != JobRelation.none && isActiveExecutionStatus(status);
         }).length;
-        ongoingJobs = ongoingJobsCount;
 
         // Update the UI
         update();
@@ -115,13 +126,29 @@ class DashboardController extends GetxController {
   }
 
   void fetchOnlineStatus() async {
-    DocumentSnapshot snapshot = await FirebaseFirestore.instance
-        .collection('Mechanics')
-        .doc(currentUId)
-        .get();
+    try {
+      DocumentSnapshot snapshot = await FirebaseFirestore.instance
+          .collection('Mechanics')
+          .doc(currentUId)
+          .get();
 
-    online = snapshot['active'] ?? false;
-    update();
+      if (snapshot.exists) {
+        final data = snapshot.data() as Map<String, dynamic>? ?? {};
+        final role = data['role'] ?? 'Owner';
+        final isMember = role == 'member' || data['isTeamMember'] == true;
+        isSubscribed = data['isSubscriptionPurchase'] == true || isMember;
+
+        if (!isSubscribed) {
+          online = false;
+          saveUserStatus(false);
+        } else {
+          online = data['active'] ?? false;
+        }
+        update();
+      }
+    } catch (e) {
+      log("Error fetching online status: $e");
+    }
   }
 
   void fetchUserCurrentLocationAndUpdateToFirebase() async {
@@ -184,11 +211,78 @@ class DashboardController extends GetxController {
     });
   }
 
-  // Toggle active status
-  void toggleActive(bool value) {
+  // Toggle active status with subscription gate
+  void toggleActive(bool value, [BuildContext? context]) {
+    if (value && !isSubscribed) {
+      online = false;
+      saveUserStatus(false);
+      update();
+      if (context != null) {
+        showSubscriptionRequiredDialog(context);
+      } else {
+        Get.dialog(_buildSubscriptionDialog());
+      }
+      return;
+    }
+
     online = value;
     saveUserStatus(value);
     update();
+  }
+
+  void showSubscriptionRequiredDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (context) => _buildSubscriptionDialog(),
+    );
+  }
+
+  Widget _buildSubscriptionDialog() {
+    return AlertDialog(
+      backgroundColor: kLightWhite,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r)),
+      title: Row(
+        children: [
+          Container(
+            padding: EdgeInsets.all(8.w),
+            decoration: BoxDecoration(
+              color: kPrimary.withOpacity(0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.lock_rounded, color: kPrimary, size: 22.sp),
+          ),
+          SizedBox(width: 10.w),
+          Expanded(
+            child: Text(
+              "Subscription Required",
+              style: appStyle(17, kDark, FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+      content: Text(
+        "You must have an active workshop subscription to go online, accept highway repair requests, and dispatch fleet units.",
+        style: appStyle(13, kDark, FontWeight.normal),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Get.back(),
+          child: Text("Not Now", style: appStyle(13, kGray, FontWeight.w600)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: kPrimary,
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.r)),
+          ),
+          onPressed: () {
+            Get.back();
+            Get.to(() => const MembershipPlansScreen());
+          },
+          child: Text("View Plans", style: appStyle(13, kWhite, FontWeight.bold)),
+        ),
+      ],
+    );
   }
 
   // Save active status in Firestore
@@ -198,9 +292,24 @@ class DashboardController extends GetxController {
     });
   }
 
+  void syncFCMToken() async {
+    try {
+      final token = await PushNotification.getDeviceToken();
+      if (token != null && token.isNotEmpty && currentUId.isNotEmpty) {
+        await FirebaseFirestore.instance.collection('Mechanics').doc(currentUId).update({
+          'fcmToken': token,
+        });
+        print("🔥 Synced Mechanic FCM Token in Dashboard: $token");
+      }
+    } catch (e) {
+      print("Error syncing FCM token: $e");
+    }
+  }
+
   @override
   void onInit() {
     super.onInit();
+    syncFCMToken();
     fetchOnlineStatus();
     fetchUserCurrentLocationAndUpdateToFirebase();
     fetchJobData();

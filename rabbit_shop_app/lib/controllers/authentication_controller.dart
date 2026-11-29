@@ -2,7 +2,6 @@ import 'dart:developer';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../services/database_services.dart';
@@ -19,19 +18,35 @@ class AuthController extends GetxController {
   final _formKey = GlobalKey<FormState>();
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _workshopNameController = TextEditingController();
+  final TextEditingController _companyNameController = TextEditingController();
   final TextEditingController _cellPhoneController = TextEditingController();
   final TextEditingController _telephoneController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
   final TextEditingController _cityController = TextEditingController();
   final TextEditingController _stateController = TextEditingController();
-  final TextEditingController _countryController = TextEditingController();
+  final TextEditingController _countryController = TextEditingController(text: "United States");
   final TextEditingController _postalCodeController = TextEditingController();
   final TextEditingController _dateOfBirthController = TextEditingController();
   final TextEditingController _experienceController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
   final TextEditingController _perHourCharge = TextEditingController();
   final TextEditingController _passController = TextEditingController();
+
+  // Country-specific Compliance / Authority Controllers
+  final TextEditingController _dotController = TextEditingController();
+  final TextEditingController _mcController = TextEditingController();
+  final TextEditingController _nscController = TextEditingController();
+  final TextEditingController _cvorController = TextEditingController();
+  final TextEditingController _nirController = TextEditingController();
+  final TextEditingController _cbsaController = TextEditingController();
+  final TextEditingController _rfcController = TextEditingController();
+  final TextEditingController _ftpController = TextEditingController();
+  final TextEditingController _volnController = TextEditingController();
+  final TextEditingController _abnController = TextEditingController();
+  final TextEditingController _hvaController = TextEditingController();
+
+  String selectedCountry = "United States";
 
   ScrollController scrollController = ScrollController();
   var isUserSign = false;
@@ -54,6 +69,7 @@ class AuthController extends GetxController {
 
   TextEditingController get nameController => _nameController;
   TextEditingController get workshopNameController => _workshopNameController;
+  TextEditingController get companyNameController => _companyNameController;
   TextEditingController get cellPhoneController => _cellPhoneController;
   TextEditingController get telephoneController => _telephoneController;
   TextEditingController get emailController => _emailController;
@@ -67,6 +83,25 @@ class AuthController extends GetxController {
   TextEditingController get descriptionController => _descriptionController;
   TextEditingController get perHourCharge => _perHourCharge;
   TextEditingController get passController => _passController;
+
+  // Compliance Getters
+  TextEditingController get dotController => _dotController;
+  TextEditingController get mcController => _mcController;
+  TextEditingController get nscController => _nscController;
+  TextEditingController get cvorController => _cvorController;
+  TextEditingController get nirController => _nirController;
+  TextEditingController get cbsaController => _cbsaController;
+  TextEditingController get rfcController => _rfcController;
+  TextEditingController get ftpController => _ftpController;
+  TextEditingController get volnController => _volnController;
+  TextEditingController get abnController => _abnController;
+  TextEditingController get hvaController => _hvaController;
+
+  void setCountry(String country) {
+    selectedCountry = country;
+    _countryController.text = country;
+    update();
+  }
 
 //========================== Create account with email and password =================
 
@@ -86,13 +121,27 @@ class AuthController extends GetxController {
         _addressController.text,
         _cityController.text,
         _stateController.text,
-        _countryController.text,
+        selectedCountry.isNotEmpty ? selectedCountry : _countryController.text,
         _postalCodeController.text,
         _dateOfBirthController.text,
         _experienceController.text,
         _descriptionController.text,
         0, // Per hour charge default to 0
         selectedLanguages,
+        companyName: _companyNameController.text.trim().isNotEmpty
+            ? _companyNameController.text.trim()
+            : _workshopNameController.text.trim(),
+        dot: _dotController.text.trim(),
+        mc: _mcController.text.trim(),
+        nsc: _nscController.text.trim(),
+        cvor: _cvorController.text.trim(),
+        nir: _nirController.text.trim(),
+        cbsa: _cbsaController.text.trim(),
+        rfc: _rfcController.text.trim(),
+        ftp: _ftpController.text.trim(),
+        voln: _volnController.text.trim(),
+        abn: _abnController.text.trim(),
+        hva: _hvaController.text.trim(),
       );
 
       // Send email verification
@@ -202,38 +251,23 @@ class AuthController extends GetxController {
         } else if (mechanicDoc['uid'] == user.uid) {
           // Check if the mechanic's account is enabled
           if (mechanicDoc['isEnabled'] == true) {
-            final data = mechanicDoc.data();
-            final String storedFcmToken = (data?['fcmToken'] ?? '').toString();
-            final bool isMultiDeEnable = data?['isMultiDeEnable'] == true;
-
-            // Restrict login if already logged in on another device (fcmToken exists, not null/empty and differs) and multi-device access is disabled
-            if (storedFcmToken.trim().isNotEmpty &&
-                storedFcmToken != 'null' &&
-                !isMultiDeEnable) {
-              final currentToken = await PushNotification.getDeviceToken();
-              if (currentToken != null && storedFcmToken != currentToken) {
-                await _auth.signOut();
-                isUserSign = false;
-                update();
-                showToastMessage(
-                  "Access Restricted",
-                  "You are not enabled for multiple device login. Please log out from your active device or contact admin.",
-                  Colors.red,
-                );
-                return;
+            // Fetch FCM token and update Firestore for this active device on login
+            try {
+              final String? token = await PushNotification.getDeviceToken();
+              if (token != null && token.isNotEmpty) {
+                await FirebaseFirestore.instance
+                    .collection('Mechanics')
+                    .doc(user.uid)
+                    .update({
+                  'fcmToken': token,
+                  'active': true,
+                });
+                print("🔥 Successfully saved FCM token in Firestore on login: $token");
+              } else {
+                print("⚠️ FCM token was null during login, will be synced by Dashboard");
               }
-            }
-
-            // If user UID exists, isEnabled is true, and passes multi-device check:
-            final String? token = await PushNotification.getDeviceToken();
-            if (token != null && token.isNotEmpty) {
-              await FirebaseFirestore.instance
-                  .collection('Mechanics')
-                  .doc(user.uid)
-                  .update({
-                'fcmToken': token,
-                'active': true,
-              });
+            } catch (e) {
+              print("❌ Error updating token on login: $e");
             }
 
             isUserSign = false;
@@ -294,19 +328,33 @@ class AuthController extends GetxController {
   void clearAllControllers() {
     _nameController.clear();
     _workshopNameController.clear();
+    _companyNameController.clear();
     _cellPhoneController.clear();
     _telephoneController.clear();
     _emailController.clear();
     _addressController.clear();
     _cityController.clear();
     _stateController.clear();
-    _countryController.clear();
+    _countryController.text = "United States";
+    selectedCountry = "United States";
     _postalCodeController.clear();
     _dateOfBirthController.clear();
     _experienceController.clear();
     _descriptionController.clear();
     _perHourCharge.clear();
     _passController.clear();
+
+    _dotController.clear();
+    _mcController.clear();
+    _nscController.clear();
+    _cvorController.clear();
+    _nirController.clear();
+    _cbsaController.clear();
+    _rfcController.clear();
+    _ftpController.clear();
+    _volnController.clear();
+    _abnController.clear();
+    _hvaController.clear();
 
     // Reset language selections
     for (var language in languages) {

@@ -6,6 +6,7 @@ import 'package:regal_shop_app/views/dashboard/widgets/upcoming_request_card.dar
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/calculate_distance.dart';
 import '../../services/collection_references.dart';
+import '../../services/job_workflow.dart';
 import '../../services/get_month_string.dart';
 import '../../utils/app_styles.dart';
 import '../../utils/constants.dart';
@@ -34,13 +35,10 @@ class _CompletedJobsHistoryScreenState extends State<CompletedJobsHistoryScreen>
         .orderBy("orderDate", descending: true)
         .snapshots()
         .map((snapshot) {
+      // Executed / supervised work orders + this workshop's own quotes
+      // (team members see the jobs they executed)
       final filteredDocs = snapshot.docs.where((doc) {
-        // Check if the mechanicsOffer field exists
-        if (doc.data().containsKey('mechanicsOffer')) {
-          List mechanicsOffers = doc['mechanicsOffer'] ?? [];
-          return mechanicsOffers.any((offer) => offer['mId'] == currentUId);
-        }
-        return false;
+        return jobRelation(doc.data(), currentUId).relation != JobRelation.none;
       }).toList();
       return filteredDocs;
     });
@@ -161,20 +159,14 @@ class _CompletedJobsHistoryScreenState extends State<CompletedJobsHistoryScreen>
               double mecLongitude = 0.0;
               int mechanicStatus = 0;
 
-              if (jobs['mechanicsOffer'] is List) {
-                final mechanic =
-                    (jobs['mechanicsOffer'] as List<dynamic>).firstWhere(
-                  (offer) => offer['mId'] == currentUId,
-                  orElse: () => null,
-                );
-
-                if (mechanic != null) {
-                  mecLatitude =
-                      (mechanic['latitude'] as num?)?.toDouble() ?? 0.0;
-                  mecLongitude =
-                      (mechanic['longitude'] as num?)?.toDouble() ?? 0.0;
-                  mechanicStatus = mechanic["status"];
-                }
+              final relation = jobRelation(jobs, currentUId);
+              final mechanic = relation.offer;
+              if (mechanic != null) {
+                mecLatitude = asDouble(mechanic['latitude']);
+                mecLongitude = asDouble(mechanic['longitude']);
+                mechanicStatus = relation.relation == JobRelation.bidder
+                    ? asInt(mechanic["status"])
+                    : asInt(jobs["status"]);
               }
 
               double distance = calculateDistance(
@@ -184,11 +176,10 @@ class _CompletedJobsHistoryScreenState extends State<CompletedJobsHistoryScreen>
                 distance = 1;
               }
 
-              final hasAcceptedOffer = mechanicsOffer
-                  .any((offer) => offer['status'] >= 2 && offer['status'] <= 5);
-
-              if (hasAcceptedOffer &&
-                  !(mechanicStatus >= 2 && mechanicStatus <= 5)) {
+              // Losing bids on accepted jobs are not this workshop's history
+              if (mechanicsOffer.isNotEmpty &&
+                  acceptedOfferIndex(jobs) >= 0 &&
+                  relation.relation == JobRelation.bidder) {
                 return SizedBox.shrink();
               }
 
