@@ -90,30 +90,28 @@ class ReportsController extends GetxController {
           .whereType<String>()
           .toSet();
       final assignedNumbers = assignedVehicles
-          .map((v) =>
-              (v['vehicleNumber'] ?? '').toString().toLowerCase().trim())
+          .map(
+              (v) => (v['vehicleNumber'] ?? '').toString().toLowerCase().trim())
           .where((s) => s.isNotEmpty)
           .toSet();
 
       final matched = vehicles.where((v) {
         final id = v['id']?.toString() ?? '';
-        final num =
-            (v['vehicleNumber'] ?? '').toString().toLowerCase().trim();
+        final num = (v['vehicleNumber'] ?? '').toString().toLowerCase().trim();
         return assignedIds.contains(id) || assignedNumbers.contains(num);
       }).toList();
 
       final matchedIds =
           matched.map((v) => v['id']?.toString()).whereType<String>().toSet();
       final matchedNumbers = matched
-          .map((v) =>
-              (v['vehicleNumber'] ?? '').toString().toLowerCase().trim())
+          .map(
+              (v) => (v['vehicleNumber'] ?? '').toString().toLowerCase().trim())
           .where((s) => s.isNotEmpty)
           .toSet();
 
       final extras = assignedVehicles.where((v) {
         final id = v['id']?.toString() ?? '';
-        final num =
-            (v['vehicleNumber'] ?? '').toString().toLowerCase().trim();
+        final num = (v['vehicleNumber'] ?? '').toString().toLowerCase().trim();
         return !matchedIds.contains(id) && !matchedNumbers.contains(num);
       }).toList();
 
@@ -349,10 +347,11 @@ class ReportsController extends GetxController {
             : (userData['isDelete'] ?? false);
 
         final String? createdBy = userData['createdBy']?.toString();
-        final String targetOwnerId =
-            (userRole == 'SubOwner' && createdBy != null && createdBy.isNotEmpty)
-                ? createdBy
-                : currentUId;
+        final String targetOwnerId = (userRole == 'SubOwner' &&
+                createdBy != null &&
+                createdBy.isNotEmpty)
+            ? createdBy
+            : currentUId;
 
         final bool ownerChanged = (_effectiveUserId != targetOwnerId);
         _effectiveUserId = targetOwnerId;
@@ -543,8 +542,8 @@ class ReportsController extends GetxController {
         .listen((snapshot) {
       vehicles.clear();
       if (snapshot.docs.isNotEmpty) {
-        vehicles.addAll(
-            snapshot.docs.map((doc) => {...doc.data(), 'id': doc.id}));
+        vehicles
+            .addAll(snapshot.docs.map((doc) => {...doc.data(), 'id': doc.id}));
       }
       update();
       debugPrint(
@@ -704,8 +703,9 @@ class ReportsController extends GetxController {
             .toString()
             .toLowerCase()
             .trim();
-        final isAssigned = (recVehId.isNotEmpty && assignedIds.contains(recVehId)) ||
-            (recVehNum.isNotEmpty && assignedNumbers.contains(recVehNum));
+        final isAssigned =
+            (recVehId.isNotEmpty && assignedIds.contains(recVehId)) ||
+                (recVehNum.isNotEmpty && assignedNumbers.contains(recVehNum));
         if (!isAssigned) return false;
       }
 
@@ -922,10 +922,15 @@ class ReportsController extends GetxController {
     selectedVehicleType = selectedVehicleData?['vehicleType'] ?? '';
 
     // Autofill miles (Truck) or hours (Trailer) when not in edit mode
-    if (selectedVehicleData != null && selectedVehicleData!.isNotEmpty && !isEditing) {
+    if (selectedVehicleData != null &&
+        selectedVehicleData!.isNotEmpty &&
+        !isEditing) {
       if (selectedVehicleType == 'Truck') {
-        final currentMiles = selectedVehicleData!['currentMiles']?.toString().trim();
-        if (currentMiles != null && currentMiles.isNotEmpty && currentMiles != '0') {
+        final currentMiles =
+            selectedVehicleData!['currentMiles']?.toString().trim();
+        if (currentMiles != null &&
+            currentMiles.isNotEmpty &&
+            currentMiles != '0') {
           milesController.text = currentMiles;
           todayMilesController.text = currentMiles;
         } else {
@@ -933,8 +938,11 @@ class ReportsController extends GetxController {
           todayMilesController.text = '25000';
         }
       } else if (selectedVehicleType == 'Trailer') {
-        final hoursReading = selectedVehicleData!['hoursReading']?.toString().trim();
-        if (hoursReading != null && hoursReading.isNotEmpty && hoursReading != '0') {
+        final hoursReading =
+            selectedVehicleData!['hoursReading']?.toString().trim();
+        if (hoursReading != null &&
+            hoursReading.isNotEmpty &&
+            hoursReading != '0') {
           hoursController.text = hoursReading;
         } else {
           hoursController.text = '2500';
@@ -1336,13 +1344,15 @@ class ReportsController extends GetxController {
 
       final vData = vehicleDoc.data() ?? {};
       final rawMiles = vData['currentMiles'] ?? vData['miles'] ?? '0';
-      final cleanMilesStr = rawMiles.toString().replaceAll(',', '').replaceAll(' ', '').trim();
+      final cleanMilesStr =
+          rawMiles.toString().replaceAll(',', '').replaceAll(' ', '').trim();
       final existingVehicleMiles = int.tryParse(cleanMilesStr) ??
           double.tryParse(cleanMilesStr)?.toInt() ??
           0;
 
       final rawHours = vData['hoursReading'] ?? vData['hours'] ?? '0';
-      final cleanHoursStr = rawHours.toString().replaceAll(',', '').replaceAll(' ', '').trim();
+      final cleanHoursStr =
+          rawHours.toString().replaceAll(',', '').replaceAll(' ', '').trim();
       final existingVehicleHours = int.tryParse(cleanHoursStr) ??
           double.tryParse(cleanHoursStr)?.toInt() ??
           0;
@@ -1573,8 +1583,17 @@ class ReportsController extends GetxController {
             ? currentMiles
             : selectedVehicleData?['vehicleType'] == "Truck" &&
                     selectedServiceData.any((s) => s['vType'] == "Truck")
-                ? (int.tryParse(currentMiles.toString().replaceAll(',', '').replaceAll(' ', '').trim()) ??
-                    double.tryParse(currentMiles.toString().replaceAll(',', '').replaceAll(' ', '').trim())?.toInt() ??
+                ? (int.tryParse(currentMiles
+                        .toString()
+                        .replaceAll(',', '')
+                        .replaceAll(' ', '')
+                        .trim()) ??
+                    double.tryParse(currentMiles
+                            .toString()
+                            .replaceAll(',', '')
+                            .replaceAll(' ', '')
+                            .trim())
+                        ?.toInt() ??
                     0)
                 : 0,
         "hours": isEditing
@@ -1785,43 +1804,44 @@ class ReportsController extends GetxController {
 
       await batch.commit();
 
-      // Invoke cloud function to evaluate service intervals and record audit to TrackDataNotifications
-      try {
-        final HttpsCallable recordTrackingCallable = FirebaseFunctions.instance
-            .httpsCallable('checkDataServicesAndNotify');
-        await recordTrackingCallable.call({
-          'userId': currentUId,
-          'vehicleId': selectedVehicle,
-          'actionType': 'record',
-          'source': Platform.isAndroid
-              ? 'Android'
-              : (Platform.isIOS ? 'iOS' : 'App'),
-          'recordId': docId,
-          'invoice': invoiceController.text.trim(),
-          'invoiceAmount': invoiceAmountController.text.trim(),
-          'workshopName': workshopController.text.trim(),
-          'recordDate': formattedDate,
-          'enteredMiles': enteredMiles ?? currentMiles,
-          'previousMiles': existingVehicleMiles,
-          'enteredHours': enteredHours ?? currentHours,
-          'previousHours': existingVehicleHours,
-          'servicesSelected': selectedServices.toList(),
-          'previousServices': vehicleServices
-              .map((vs) => {
-                    'serviceId': vs['serviceId'],
-                    'serviceName': vs['serviceName'],
-                    'type': vs['type'],
-                    'nextNotificationValue': vs['nextNotificationValue'],
-                    'defaultValue': vs['defaultNotificationValue'],
-                  })
-              .toList(),
-        });
-        log('checkDataServicesAndNotify record audit logged successfully');
-      } catch (cfErr) {
-        log('Error triggering checkDataServicesAndNotify for record: $cfErr');
-      }
+      // Temporarily commented out Cloud Function calls when adding/updating records
+      // // Invoke cloud function to evaluate service intervals and record audit to TrackDataNotifications
+      // try {
+      //   final HttpsCallable recordTrackingCallable = FirebaseFunctions.instance
+      //       .httpsCallable('checkDataServicesAndNotify');
+      //   await recordTrackingCallable.call({
+      //     'userId': currentUId,
+      //     'vehicleId': selectedVehicle,
+      //     'actionType': 'record',
+      //     'source': Platform.isAndroid
+      //         ? 'Android'
+      //         : (Platform.isIOS ? 'iOS' : 'App'),
+      //     'recordId': docId,
+      //     'invoice': invoiceController.text.trim(),
+      //     'invoiceAmount': invoiceAmountController.text.trim(),
+      //     'workshopName': workshopController.text.trim(),
+      //     'recordDate': formattedDate,
+      //     'enteredMiles': enteredMiles ?? currentMiles,
+      //     'previousMiles': existingVehicleMiles,
+      //     'enteredHours': enteredHours ?? currentHours,
+      //     'previousHours': existingVehicleHours,
+      //     'servicesSelected': selectedServices.toList(),
+      //     'previousServices': vehicleServices
+      //         .map((vs) => {
+      //               'serviceId': vs['serviceId'],
+      //               'serviceName': vs['serviceName'],
+      //               'type': vs['type'],
+      //               'nextNotificationValue': vs['nextNotificationValue'],
+      //               'defaultValue': vs['defaultNotificationValue'],
+      //             })
+      //         .toList(),
+      //   });
+      //   log('checkDataServicesAndNotify record audit logged successfully');
+      // } catch (cfErr) {
+      //   log('Error triggering checkDataServicesAndNotify for record: $cfErr');
+      // }
 
-      await triggerDailyDayCheck(ownerUid, selectedVehicle!);
+      // await triggerDailyDayCheck(ownerUid, selectedVehicle!);
       resetForm();
 
       showToastMessage(
@@ -1842,21 +1862,22 @@ class ReportsController extends GetxController {
     }
   }
 
+  // Temporarily commented out Cloud Function inside triggerDailyDayCheck
   Future<void> triggerDailyDayCheck(String ownerId, String vehicleId) async {
-    try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'startDailyDayCheckForUser',
-      );
+    // try {
+    //   final callable = FirebaseFunctions.instance.httpsCallable(
+    //     'startDailyDayCheckForUser',
+    //   );
 
-      await callable.call({
-        'ownerId': ownerId,
-        'vehicleId': vehicleId,
-      });
+    //   await callable.call({
+    //     'ownerId': ownerId,
+    //     'vehicleId': vehicleId,
+    //   });
 
-      print('Daily day check started for owner: $ownerId, vehicle: $vehicleId');
-    } catch (e) {
-      print('Error triggering daily day check: $e');
-    }
+    //   print('Daily day check started for owner: $ownerId, vehicle: $vehicleId');
+    // } catch (e) {
+    //   print('Error triggering daily day check: $e');
+    // }
   }
 
   Map<String, dynamic>? _findMatchingService(

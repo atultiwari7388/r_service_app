@@ -1378,14 +1378,15 @@ class _ReportsScreenState extends State<ReportsScreen>
                                     (isTruck ? 'Truck' : 'Trailer'))
                                 .toString();
 
-                            // Check if DataServices subcollection exists and is not empty
-                            final dataServicesSnapshot = await FirebaseFirestore
-                                .instance
-                                .collection("Users")
-                                .doc(reController.effectiveUserId)
-                                .collection("DataServices")
-                                .where("vehicleId", isEqualTo: vehicleId)
-                                .get();
+                            // Temporarily commented out DataServices query used for cloud function checks
+                            // // Check if DataServices subcollection exists and is not empty
+                            // final dataServicesSnapshot = await FirebaseFirestore
+                            //     .instance
+                            //     .collection("Users")
+                            //     .doc(reController.effectiveUserId)
+                            //     .collection("DataServices")
+                            //     .where("vehicleId", isEqualTo: vehicleId)
+                            //     .get();
 
                             // Fetch current reading (Miles/Hours) for the selected vehicle
                             final vehicleDoc = await FirebaseFirestore.instance
@@ -1522,95 +1523,96 @@ class _ReportsScreenState extends State<ReportsScreen>
                             debugPrint(
                                 '${isTruck ? 'Miles' : 'Hours'} updated successfully in Firestore!');
 
-                            // Call the appropriate cloud function to evaluate service intervals
-                            bool hasNotifications = false;
-                            bool isFirstTime = false;
-                            List<dynamic> serviceNotifications = [];
-                            String functionMessage = '';
+                            // Temporarily commented out Cloud Function calls on miles/hours update
+                            // // Call the appropriate cloud function to evaluate service intervals
+                            // bool hasNotifications = false;
+                            // bool isFirstTime = false;
+                            // List<dynamic> serviceNotifications = [];
+                            // String functionMessage = '';
 
-                            try {
-                              final Map<String, dynamic> milesCallPayload = {
-                                'userId': reController.currentUId,
-                                'vehicleId': vehicleId,
-                                'actionType': 'miles',
-                                'source': kIsWeb
-                                    ? 'Web'
-                                    : (Platform.isAndroid ? 'Android' : 'iOS'),
-                                'enteredMiles': isTruck ? enteredValue : null,
-                                'previousMiles': isTruck ? currentReading : null,
-                                'enteredHours': !isTruck ? enteredValue : null,
-                                'previousHours': !isTruck ? currentReading : null,
-                              };
+                            // try {
+                            //   final Map<String, dynamic> milesCallPayload = {
+                            //     'userId': reController.currentUId,
+                            //     'vehicleId': vehicleId,
+                            //     'actionType': 'miles',
+                            //     'source': kIsWeb
+                            //         ? 'Web'
+                            //         : (Platform.isAndroid ? 'Android' : 'iOS'),
+                            //     'enteredMiles': isTruck ? enteredValue : null,
+                            //     'previousMiles': isTruck ? currentReading : null,
+                            //     'enteredHours': !isTruck ? enteredValue : null,
+                            //     'previousHours': !isTruck ? currentReading : null,
+                            //   };
 
-                              if (dataServicesSnapshot.docs.isEmpty) {
-                                final HttpsCallable callable =
-                                    FirebaseFunctions.instance.httpsCallable(
-                                        'checkAndNotifyUserForVehicleService');
+                            //   if (dataServicesSnapshot.docs.isEmpty) {
+                            //     final HttpsCallable callable =
+                            //         FirebaseFunctions.instance.httpsCallable(
+                            //             'checkAndNotifyUserForVehicleService');
 
-                                final result =
-                                    await callable.call(milesCallPayload);
+                            //     final result =
+                            //         await callable.call(milesCallPayload);
 
-                                log('checkAndNotifyUserForVehicleService result: ${result.data}');
-                                if (result.data is Map) {
-                                  final resMap = Map<String, dynamic>.from(
-                                      result.data as Map);
-                                  if (resMap.containsKey('hasNotifications')) {
-                                    hasNotifications =
-                                        resMap['hasNotifications'] == true;
-                                  } else if (resMap['message'] != null) {
-                                    final msg = resMap['message']
-                                        .toString()
-                                        .toLowerCase();
-                                    hasNotifications =
-                                        msg.contains('notifications sent to') ||
-                                            msg.contains('service reminder') ||
-                                            msg.contains('needs attention');
-                                  }
-                                  isFirstTime = resMap['isFirstTime'] == true;
-                                  if (resMap['serviceNotifications'] is List) {
-                                    serviceNotifications = List.from(
-                                        resMap['serviceNotifications']);
-                                  }
-                                  functionMessage =
-                                      resMap['message']?.toString() ?? '';
-                                }
-                              } else {
-                                final HttpsCallable callable =
-                                    FirebaseFunctions.instance.httpsCallable(
-                                        'checkDataServicesAndNotify');
+                            //     log('checkAndNotifyUserForVehicleService result: ${result.data}');
+                            //     if (result.data is Map) {
+                            //       final resMap = Map<String, dynamic>.from(
+                            //           result.data as Map);
+                            //       if (resMap.containsKey('hasNotifications')) {
+                            //         hasNotifications =
+                            //             resMap['hasNotifications'] == true;
+                            //       } else if (resMap['message'] != null) {
+                            //         final msg = resMap['message']
+                            //             .toString()
+                            //             .toLowerCase();
+                            //         hasNotifications =
+                            //             msg.contains('notifications sent to') ||
+                            //                 msg.contains('service reminder') ||
+                            //                 msg.contains('needs attention');
+                            //       }
+                            //       isFirstTime = resMap['isFirstTime'] == true;
+                            //       if (resMap['serviceNotifications'] is List) {
+                            //         serviceNotifications = List.from(
+                            //             resMap['serviceNotifications']);
+                            //       }
+                            //       functionMessage =
+                            //           resMap['message']?.toString() ?? '';
+                            //     }
+                            //   } else {
+                            //     final HttpsCallable callable =
+                            //         FirebaseFunctions.instance.httpsCallable(
+                            //             'checkDataServicesAndNotify');
 
-                                final result =
-                                    await callable.call(milesCallPayload);
+                            //     final result =
+                            //         await callable.call(milesCallPayload);
 
-                                log('checkDataServicesAndNotify result: ${result.data}');
-                                if (result.data is Map) {
-                                  final resMap = Map<String, dynamic>.from(
-                                      result.data as Map);
-                                  if (resMap.containsKey('hasNotifications')) {
-                                    hasNotifications =
-                                        resMap['hasNotifications'] == true;
-                                  } else if (resMap['message'] != null) {
-                                    final msg = resMap['message']
-                                        .toString()
-                                        .toLowerCase();
-                                    hasNotifications =
-                                        msg.contains('notifications sent to') ||
-                                            msg.contains('service reminder') ||
-                                            msg.contains('needs attention');
-                                  }
-                                  isFirstTime = resMap['isFirstTime'] == true;
-                                  if (resMap['serviceNotifications'] is List) {
-                                    serviceNotifications = List.from(
-                                        resMap['serviceNotifications']);
-                                  }
-                                  functionMessage =
-                                      resMap['message']?.toString() ?? '';
-                                }
-                              }
-                            } catch (cfErr) {
-                              debugPrint(
-                                  'Cloud Function execution note: $cfErr');
-                            }
+                            //     log('checkDataServicesAndNotify result: ${result.data}');
+                            //     if (result.data is Map) {
+                            //       final resMap = Map<String, dynamic>.from(
+                            //           result.data as Map);
+                            //       if (resMap.containsKey('hasNotifications')) {
+                            //         hasNotifications =
+                            //             resMap['hasNotifications'] == true;
+                            //       } else if (resMap['message'] != null) {
+                            //         final msg = resMap['message']
+                            //             .toString()
+                            //             .toLowerCase();
+                            //         hasNotifications =
+                            //             msg.contains('notifications sent to') ||
+                            //                 msg.contains('service reminder') ||
+                            //                 msg.contains('needs attention');
+                            //       }
+                            //       isFirstTime = resMap['isFirstTime'] == true;
+                            //       if (resMap['serviceNotifications'] is List) {
+                            //         serviceNotifications = List.from(
+                            //             resMap['serviceNotifications']);
+                            //       }
+                            //       functionMessage =
+                            //           resMap['message']?.toString() ?? '';
+                            //     }
+                            //   }
+                            // } catch (cfErr) {
+                            //   debugPrint(
+                            //       'Cloud Function execution note: $cfErr');
+                            // }
 
                             // Update local vehicle data so old vehicles immediately reflect the updated reading
                             for (var v in reController.vehicles) {
@@ -1640,15 +1642,21 @@ class _ReportsScreenState extends State<ReportsScreen>
                               reController.selectedVehicleType = '';
                             });
 
-                            if (!hasNotifications) {
-                              _showNoServiceDueDialog();
-                            } else {
-                              showToastMessage(
-                                "Success",
-                                "${isTruck ? 'Miles' : 'Hours'} saved successfully",
-                                kPrimary,
-                              );
-                            }
+                            // Temporarily commented out notification check dialog while cloud functions are disabled
+                            // if (!hasNotifications) {
+                            //   _showNoServiceDueDialog();
+                            // } else {
+                            //   showToastMessage(
+                            //     "Success",
+                            //     "${isTruck ? 'Miles' : 'Hours'} saved successfully",
+                            //     kPrimary,
+                            //   );
+                            // }
+                            showToastMessage(
+                              "Success",
+                              "${isTruck ? 'Miles' : 'Hours'} saved successfully",
+                              kPrimary,
+                            );
                           } catch (e) {
                             setState(() {
                               _isSavingMiles = false;
