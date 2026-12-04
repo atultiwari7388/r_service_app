@@ -55,45 +55,83 @@ import TestimonialsList from "./components/TestimonalList";
 import CustomCarousel from "./components/CustomCarosuel";
 import WhyTrenoops from "./components/WhyTrenoops";
 
+// export const metadata: Metadata = {
+//   title: "Fleet Management Software for Trucking | TrenoOps",
+
+//   description:
+//     "Manage truck dispatch, fleet maintenance, compliance reminders and roadside assistance with TrenoOps. Simplify trucking operations across the USA and Canada.",
+
+//   alternates: {
+//     canonical: "https://www.trenoops.com/",
+//   },
+
+//   robots: {
+//     index: true,
+//     follow: true,
+//   },
+
+//   openGraph: {
+//     title: "Fleet Management Software for Trucking | TrenoOps",
+//     description:
+//       "Manage truck dispatch, fleet maintenance, compliance reminders and roadside assistance with TrenoOps. Simplify trucking operations across America, Canada & Mexico.",
+//     url: "https://www.trenoops.com/",
+//     siteName: "TrenoOps",
+//     images: [
+//       {
+//         url: "https://www.trenoops.com/images/home.jpg",
+//         width: 1200,
+//         height: 630,
+//         alt: "TrenoOps fleet management software for trucking companies",
+//       },
+//     ],
+//     locale: "en_US",
+//     type: "website",
+//   },
+
+//   twitter: {
+//     card: "summary_large_image",
+//     title: "Fleet Management Software for Trucking | TrenoOps",
+//     description:
+//       "Manage truck dispatch, fleet maintenance, compliance reminders and roadside assistance with TrenoOps.",
+//     images: ["https://www.trenoops.com/images/home.jpg"],
+//   },
+// };
+
 export const metadata: Metadata = {
   title: "Fleet Management Software for Trucking | TrenoOps",
 
   description:
-    "Manage truck dispatch, fleet maintenance, compliance reminders and roadside assistance with TrenoOps. Simplify trucking operations across the USA and Canada.",
+    "Simplify trucking operations with TrenoOps fleet management software. Manage fleet maintenance, truck dispatch, vehicle tracking, compliance and roadside assistance in one platform.",
+
+  keywords: [
+    "fleet management software",
+    "fleet management software for trucking",
+    "trucking fleet management software",
+    "truck fleet management software",
+    "fleet maintenance software",
+    "truck maintenance software",
+    "fleet tracking software",
+    "truck dispatch software",
+    "fleet management platform",
+    "fleet operations software",
+    "fleet maintenance management software",
+    "fleet compliance software",
+    "truck fleet maintenance software",
+    "commercial fleet management software",
+    "trucking management software",
+  ],
 
   alternates: {
     canonical: "https://www.trenoops.com/",
   },
 
-  robots: {
-    index: true,
-    follow: true,
-  },
-
   openGraph: {
     title: "Fleet Management Software for Trucking | TrenoOps",
     description:
-      "Manage truck dispatch, fleet maintenance, compliance reminders and roadside assistance with TrenoOps. Simplify trucking operations across America, Canada & Mexico.",
+      "Manage trucking operations, fleet maintenance, dispatch and compliance with TrenoOps.",
     url: "https://www.trenoops.com/",
     siteName: "TrenoOps",
-    images: [
-      {
-        url: "https://www.trenoops.com/images/home.jpg",
-        width: 1200,
-        height: 630,
-        alt: "TrenoOps fleet management software for trucking companies",
-      },
-    ],
-    locale: "en_US",
     type: "website",
-  },
-
-  twitter: {
-    card: "summary_large_image",
-    title: "Fleet Management Software for Trucking | TrenoOps",
-    description:
-      "Manage truck dispatch, fleet maintenance, compliance reminders and roadside assistance with TrenoOps.",
-    images: ["https://www.trenoops.com/images/home.jpg"],
   },
 };
 
