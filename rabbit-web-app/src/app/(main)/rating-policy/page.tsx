@@ -1,3 +1,24 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Rating Policy | TrenoOps",
+  description:
+    "Read TrenoOps's dual-rating policy governing fair and transparent feedback between fleets, drivers, and service providers.",
+  alternates: {
+    canonical: "https://www.trenoops.com/rating-policy",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
+  openGraph: {
+    title: "Rating Policy | TrenoOps",
+    url: "https://www.trenoops.com/rating-policy",
+    siteName: "TrenoOps",
+    type: "website",
+  },
+};
+
 export default function RatingPolicy() {
   return (
     <div className="max-w-4xl mx-auto p-6">

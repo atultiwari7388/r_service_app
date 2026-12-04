@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Treenoops | Truck and Vehicle Repair",
+  metadataBase: new URL("https://www.trenoops.com"),
+  title: "TrenoOps | Truck and Vehicle Repair",
   description:
     "Treenoops provides expert truck and vehicle repair services. Reliable, professional, and near you.",
   keywords:
