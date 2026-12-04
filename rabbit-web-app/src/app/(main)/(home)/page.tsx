@@ -118,6 +118,8 @@ export const metadata: Metadata = {
     "fleet compliance software",
     "truck fleet maintenance software",
     "commercial fleet management software",
+    "nearest mechanic to me",
+    "mechanic near me",
     "trucking management software",
   ],
 
