@@ -22,6 +22,7 @@ import {
   Inbox,
   Percent,
   Tag,
+  BadgeDollarSign,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContexts";
 
@@ -98,6 +99,12 @@ const navItems: NavItem[] = [
     description: "Plan commissions & settlements",
   },
   {
+    name: "Admin Charges",
+    href: "/admin/admin-charges",
+    icon: BadgeDollarSign,
+    description: "Two-stage charges, labour & ledger",
+  },
+  {
     name: "Coupons",
     href: "/admin/coupons",
     icon: Tag,
@@ -144,6 +151,9 @@ export default function AdminSidebar() {
       return true;
     }
     if (href === "/admin/commissions" && pathname?.startsWith("/admin/commissions")) {
+      return true;
+    }
+    if (href === "/admin/admin-charges" && pathname?.startsWith("/admin/admin-charges")) {
       return true;
     }
     if (href === "/admin/subscribers" && pathname?.startsWith("/admin/subscribers")) {
