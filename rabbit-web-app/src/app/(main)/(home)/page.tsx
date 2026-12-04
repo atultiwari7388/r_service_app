@@ -1,3 +1,53 @@
+// import ServiceComponent from "./components/ServiceComponent";
+// import AboutSection from "./components/AboutComp";
+// import BookingSection from "./components/BookService";
+// import TestimonialsList from "./components/TestimonalList";
+// import CustomCarousel from "./components/CustomCarosuel";
+// import WhyTrenoops from "./components/WhyTrenoops";
+
+// export const metadata = {
+//   title: "Home - Trenoops",
+//   description:
+//     "Welcome to Treenoops, your trusted partner for automotive services. Explore our services, book an appointment, and read testimonials from satisfied customers.",
+//   keywords:
+//     "Home, Treenoops, Automotive Services, Car Repair, Truck Services, Customer Testimonials, Book Service",
+//   robots: "index, follow",
+//   openGraph: {
+//     title: "Home - Treenoops",
+//     description:
+//       "Discover Treenoops, your go-to destination for reliable automotive services. Book your service today!",
+//     url: "https://www.trenoops.com",
+//     image: "https://www.trenoops.com/images/home.jpg",
+//     type: "website",
+//   },
+//   twitter: {
+//     card: "summary_large_image",
+//     title: "Home - Treenoops",
+//     description:
+//       "Welcome to Treenoops, your trusted partner for automotive services. Explore our services and book an appointment today!",
+//     image: "https://www.trenoops.com/images/home.jpg",
+//   },
+// };
+
+// export default function Home() {
+//   return (
+//     <div className="flex flex-col min-h-screen">
+//       <main className="flex-grow">
+//         <BookingSection />
+//       </main>
+//       {/* <TestimonialsList /> */}
+//       <ServiceComponent />
+//       <WhyTrenoops />
+//       <AboutSection />
+//       <TestimonialsList />
+//       <CustomCarousel />
+//     </div>
+//   );
+// }
+
+// 4_december_3:40
+import type { Metadata } from "next";
+
 import ServiceComponent from "./components/ServiceComponent";
 import AboutSection from "./components/AboutComp";
 import BookingSection from "./components/BookService";
@@ -5,27 +55,45 @@ import TestimonialsList from "./components/TestimonalList";
 import CustomCarousel from "./components/CustomCarosuel";
 import WhyTrenoops from "./components/WhyTrenoops";
 
-export const metadata = {
-  title: "Home - Trenoops",
+export const metadata: Metadata = {
+  title: "Fleet Management Software for Trucking | TrenoOps",
+
   description:
-    "Welcome to Treenoops, your trusted partner for automotive services. Explore our services, book an appointment, and read testimonials from satisfied customers.",
-  keywords:
-    "Home, Treenoops, Automotive Services, Car Repair, Truck Services, Customer Testimonials, Book Service",
-  robots: "index, follow",
+    "Manage truck dispatch, fleet maintenance, compliance reminders and roadside assistance with TrenoOps. Simplify trucking operations across the USA and Canada.",
+
+  alternates: {
+    canonical: "https://www.trenoops.com/",
+  },
+
+  robots: {
+    index: true,
+    follow: true,
+  },
+
   openGraph: {
-    title: "Home - Treenoops",
+    title: "Fleet Management Software for Trucking | TrenoOps",
     description:
-      "Discover Treenoops, your go-to destination for reliable automotive services. Book your service today!",
-    url: "https://www.trenoops.com",
-    image: "https://www.trenoops.com/images/home.jpg",
+      "Manage truck dispatch, fleet maintenance, compliance reminders and roadside assistance with TrenoOps. Simplify trucking operations across America, Canada & Mexico.",
+    url: "https://www.trenoops.com/",
+    siteName: "TrenoOps",
+    images: [
+      {
+        url: "https://www.trenoops.com/images/home.jpg",
+        width: 1200,
+        height: 630,
+        alt: "TrenoOps fleet management software for trucking companies",
+      },
+    ],
+    locale: "en_US",
     type: "website",
   },
+
   twitter: {
     card: "summary_large_image",
-    title: "Home - Treenoops",
+    title: "Fleet Management Software for Trucking | TrenoOps",
     description:
-      "Welcome to Treenoops, your trusted partner for automotive services. Explore our services and book an appointment today!",
-    image: "https://www.trenoops.com/images/home.jpg",
+      "Manage truck dispatch, fleet maintenance, compliance reminders and roadside assistance with TrenoOps.",
+    images: ["https://www.trenoops.com/images/home.jpg"],
   },
 };
 
@@ -35,7 +103,9 @@ export default function Home() {
       <main className="flex-grow">
         <BookingSection />
       </main>
+
       {/* <TestimonialsList /> */}
+
       <ServiceComponent />
       <WhyTrenoops />
       <AboutSection />

@@ -1,0 +1,28 @@
+User-agent: *
+Allow: /
+
+# Disallow admin, API, and authenticated workspace routes
+Disallow: /admin
+Disallow: /account
+Disallow: /api
+Disallow: /records
+Disallow: /my-jobs
+Disallow: /my-companies
+Disallow: /other-expenses
+Disallow: /fleet-sharing
+Disallow: /history
+Disallow: /add-vehicle
+Disallow: /add-location
+Disallow: /add-service-data
+Disallow: /import-record
+Disallow: /import-vehicle
+Disallow: /dispatch-settings
+Disallow: /dispatch-reports
+Disallow: /truck-dispatch
+Disallow: /carriers
+Disallow: /create-new-load
+Disallow: /view-load-info
+Disallow: /choose-plan/success
+Disallow: /forgot-password
+
+Sitemap: https://www.trenoops.com/sitemap.xml
