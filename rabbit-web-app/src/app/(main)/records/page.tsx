@@ -1393,6 +1393,7 @@ export default function RecordsPage() {
     const vehicleData = vehicles.find((v) => v.id === selectedVehicle);
     if (!vehicleData) {
       toast.error("Vehicle data not found.");
+      setIsMilesSaving(false);
       return;
     }
 
@@ -1512,52 +1513,62 @@ export default function RecordsPage() {
         }
       }
 
-      // Temporarily commented out Cloud Function calls for /records
-      // // Check DataServices for the owner
-      // const dataServicesQuery = query(
-      //   collection(db, "Users", ownerId, "DataServices"),
-      //   where("vehicleId", "==", selectedVehicle)
-      // );
-      // const dataServicesSnapshot = await getDocs(dataServicesQuery);
+      // Check DataServices for the owner and trigger service reminder notifications
+      try {
+        const dataServicesQuery = query(
+          collection(db, "Users", ownerId, "DataServices"),
+          where("vehicleId", "==", selectedVehicle)
+        );
+        const dataServicesSnapshot = await getDocs(dataServicesQuery);
 
-      // const isTruck = selectedVehicleType === "Truck";
-      // const milesCallPayload = {
-      //   userId: effectiveUserId,
-      //   ownerId: ownerId,
-      //   vehicleId: selectedVehicle,
-      //   actionType: "miles",
-      //   source: "Web",
-      //   enteredMiles: isTruck ? enteredValue : null,
-      //   previousMiles: isTruck ? currentReading : null,
-      //   enteredHours: !isTruck ? enteredValue : null,
-      //   previousHours: !isTruck ? currentReading : null,
-      // };
+        const isTruck = selectedVehicleType === "Truck";
+        const milesCallPayload = {
+          userId: effectiveUserId,
+          ownerId: ownerId,
+          vehicleId: selectedVehicle,
+          actionType: "miles",
+          source: "Web",
+          enteredMiles: isTruck ? enteredValue : null,
+          previousMiles: isTruck ? currentReading : null,
+          enteredHours: !isTruck ? enteredValue : null,
+          previousHours: !isTruck ? currentReading : null,
+        };
 
-      // if (dataServicesSnapshot.empty) {
-      //   // Call cloud function to notify about missing services
-      //   const checkAndNotify = httpsCallable(
-      //     functions,
-      //     "checkAndNotifyUserForVehicleService"
-      //   );
-      //   await checkAndNotify(milesCallPayload);
-      //   console.log(
-      //     "Called checkAndNotifyUserForVehicleService for",
-      //     selectedVehicle
-      //   );
-      // } else {
-      //   // Call the cloud function to check for notifications
-      //   const checkDataServices = httpsCallable(
-      //     functions,
-      //     "checkDataServicesAndNotify"
-      //   );
-      //   const result = await checkDataServices(milesCallPayload);
-      //   console.log(
-      //     "Check Data Services Cloud function result:",
-      //     result.data,
-      //     "vehicle Id",
-      //     selectedVehicle
-      //   );
-      // }
+        if (dataServicesSnapshot.empty) {
+          // Call cloud function to notify about missing services
+          const checkAndNotify = httpsCallable(
+            functions,
+            "checkAndNotifyUserForVehicleService"
+          );
+          const result: any = await checkAndNotify(milesCallPayload);
+          console.log(
+            "Called checkAndNotifyUserForVehicleService for",
+            selectedVehicle,
+            result?.data
+          );
+          if (result?.data?.hasNotifications && result?.data?.message) {
+            toast(result.data.message);
+          }
+        } else {
+          // Call the cloud function to check for notifications
+          const checkDataServices = httpsCallable(
+            functions,
+            "checkDataServicesAndNotify"
+          );
+          const result: any = await checkDataServices(milesCallPayload);
+          console.log(
+            "Check Data Services Cloud function result:",
+            result.data,
+            "vehicle Id",
+            selectedVehicle
+          );
+          if (result?.data?.hasNotifications && result?.data?.message) {
+            toast(result.data.message);
+          }
+        }
+      } catch (cfErr) {
+        console.error("Error triggering miles notification check:", cfErr);
+      }
 
       // Log activity in audit_logs
       if (user) {
