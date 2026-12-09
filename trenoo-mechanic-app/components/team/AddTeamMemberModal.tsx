@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   X,
   UserPlus,
@@ -16,6 +17,7 @@ import {
   Navigation,
   CheckCircle2,
   Truck,
+  Plus,
 } from "lucide-react";
 import { httpsCallable } from "firebase/functions";
 import {
@@ -56,6 +58,7 @@ export default function AddTeamMemberModal({
   onClose,
   onSuccess,
 }: AddTeamMemberModalProps) {
+  const router = useRouter();
   const auth = useAuth();
   const currentUser = auth?.user;
   const effectiveOwnerId = currentUser?.uid;
@@ -544,27 +547,41 @@ export default function AddTeamMemberModal({
 
           {/* Vehicle Assignment Section (matching rabbit-web-app style) */}
           <div className="space-y-3 pt-4 border-t border-gray-100">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-2">
                 <Truck className="w-4 h-4 text-[#F96176]" />
                 Assign Vehicles (Optional)
               </label>
-              {availableVehicles.length > 0 && (
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="text-gray-500">
-                    {assignedVehicles.length} of {availableVehicles.length} selected
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleSelectAllVehicles}
-                    className="font-bold text-[#F96176] hover:text-[#e0485d] transition cursor-pointer"
-                  >
-                    {assignedVehicles.length === availableVehicles.length
-                      ? "Deselect All"
-                      : "Select All"}
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    router.push("/add-vehicle");
+                  }}
+                  title="Add Vehicle"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-[#F96176] border border-[#F96176]/30 font-bold transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Vehicle</span>
+                </button>
+                {availableVehicles.length > 0 && (
+                  <>
+                    <span className="text-gray-500">
+                      {assignedVehicles.length} of {availableVehicles.length} selected
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleSelectAllVehicles}
+                      className="font-bold text-[#F96176] hover:text-[#e0485d] transition cursor-pointer"
+                    >
+                      {assignedVehicles.length === availableVehicles.length
+                        ? "Deselect All"
+                        : "Select All"}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             {loadingVehicles ? (
@@ -643,7 +660,7 @@ export default function AddTeamMemberModal({
                   </span>
                 </div>
                 <p className="text-xs text-gray-500 leading-relaxed">
-                  When enabled, this technician can directly view and accept commercial roadside requests within their US dispatch radius without waiting for manual owner dispatch.
+                  When enabled, this technician can directly view and accept
                 </p>
               </div>
 
