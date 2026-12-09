@@ -5,36 +5,35 @@ import { useAuth } from "@/contexts/AuthContexts";
 import { db } from "@/lib/firebase";
 import { HistoryItem, MechanicsOffer } from "@/types/types";
 import {
-  deleteField,
   doc,
   getDoc,
   onSnapshot,
   updateDoc,
+  Timestamp,
 } from "firebase/firestore";
+import { roundMoney } from "@/lib/commission";
 import {
-  PlanCommissionConfig,
-  resolveCommission,
-  roundMoney,
-} from "@/lib/commission";
-import {
-  loadCustomerCommissionConfig,
-  recordJobSettlement,
+  recordFinalJobPaymentTracking,
+  recordJobPaymentTracking,
+  settleCompletedJob,
+  settleUpfrontPayment,
 } from "@/lib/services/commissionService";
 import {
   JOB_STATUS,
   canCustomerSignOff,
-  canPay,
+  canPayUpfront,
+  canStartJob,
   getAcceptedOffer,
   getCustomerPhaseLabel,
   getJobPhase,
-  isDelegatedOffer,
 } from "@/lib/jobWorkflow";
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { HashLoader } from "react-spinners";
-import { use } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
-import RequestAcceptHistoryCard from "@/components/RequestAcceptHistoryCard";
+import RequestAcceptHistoryCard, {
+  CompletionMetrics,
+} from "@/components/RequestAcceptHistoryCard";
 
 export default function JobIdDetails({
   params,
@@ -46,204 +45,55 @@ export default function JobIdDetails({
   const { user } = useAuth() || { user: null };
   const [loading, setLoading] = useState(true);
   const [jobDetails, setJobDetails] = useState<HistoryItem | null>(null);
-  const [selectedPaymentMode, setSelectedPaymentMode] = useState<string>("");
-  const [effectiveUserId, setEffectiveUserId] = useState(""); // Add effectiveUserId state
+  const [effectiveUserId, setEffectiveUserId] = useState("");
   const [userRole, setUserRole] = useState("");
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
-  // Customer's plan-based service fee settings (added on top of the work order)
-  const [customerFeeConfig, setCustomerFeeConfig] =
-    useState<PlanCommissionConfig | null>(null);
 
   const { id } = use(params);
+  const jobDocId = id.startsWith("#") ? id : `#${id}`;
+  const rawJobId = id.replace(/^#/, "");
 
-  // Handle Stripe return redirect (success or cancellation)
+  // Handle Stripe return redirect (both Stage 1 upfront and Stage 2 final)
   const paymentSuccess = searchParams.get("payment_success");
+  const paymentStageParam = searchParams.get("payment_stage") || "upfront";
   const sessionId = searchParams.get("session_id");
   const queryMechanicId = searchParams.get("mechanicId");
+  const agreedAmountParam = searchParams.get("agreed_amount");
   const paymentCancelled = searchParams.get("payment_cancelled");
 
   useEffect(() => {
-    if (paymentCancelled) {
-      toast.error("Online payment was cancelled.");
-      router.replace(`/my-jobs/${id}`);
-      return;
-    }
-
-    if (paymentSuccess === "true" && sessionId && effectiveUserId) {
-      let isSubscribed = true;
-
-      const verifyPayment = async () => {
-        try {
-          const toastId = toast.loading(
-            "Verifying online payment with Stripe..."
-          );
-          const res = await fetch("/api/stripe/verify-job-payment", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              sessionId,
-              jobId: id,
-              effectiveUserId,
-              mechanicId: queryMechanicId,
-            }),
-          });
-          const data = await res.json();
-          toast.dismiss(toastId);
-
-          if (res.ok && data.success) {
-            // Apply authenticated client-side Firestore update.
-            // Status stays 4 (work order); payment only flips isPaid → repair starts.
-            try {
-              const jobDocId = id.startsWith("#") ? id : `#${id}`;
-              const userHistoryRef = doc(
-                db,
-                "Users",
-                effectiveUserId,
-                "history",
-                jobDocId
-              );
-              const jobRef = doc(db, "jobs", jobDocId);
-
-              const currentHistorySnap = await getDoc(userHistoryRef);
-              const historyData = currentHistorySnap.exists()
-                ? (currentHistorySnap.data() as HistoryItem)
-                : null;
-
-              if (historyData && !historyData.isPaid) {
-                const accepted = getAcceptedOffer(historyData);
-                const updatedMechanicsOffer = (historyData.mechanicsOffer || []).map(
-                  (offer) =>
-                    offer === accepted
-                      ? {
-                          ...offer,
-                          isPaid: true,
-                          paidAmount: data.amount,
-                          assignmentStatus: "repairing",
-                        }
-                      : offer
-                );
-
-                const clientUpdates = {
-                  payMode: "online",
-                  isPaid: true,
-                  paidAmount: data.amount,
-                  paidCurrency: data.currency || "USD",
-                  stripeSessionId: sessionId,
-                  paidAt: data.paidAt || new Date().toISOString(),
-                  assignmentStatus: "repairing",
-                  activeJobStartedAt: new Date(),
-                  mechanicsOffer: updatedMechanicsOffer,
-                };
-
-                await updateDoc(userHistoryRef, clientUpdates);
-                try {
-                  await updateDoc(jobRef, clientUpdates);
-                } catch (jobDocErr) {
-                  console.warn("Global jobDoc update handled:", jobDocErr);
-                }
-              }
-            } catch (fsErr) {
-              console.error("Client Firestore update error:", fsErr);
-            }
-
-            toast.success(
-              `Online payment of $${Number(data.amount || 0).toFixed(
-                2
-              )} completed! Mechanic has been notified.`
-            );
-          } else {
-            toast.error(data.error || "Could not verify payment session.");
-          }
-        } catch (e: any) {
-          console.error("Error verifying payment on return:", e);
-          toast.error("Failed to verify payment with server.");
-        } finally {
-          if (isSubscribed) {
-            router.replace(`/my-jobs/${id}`);
-          }
-        }
-      };
-
-      verifyPayment();
-
-      return () => {
-        isSubscribed = false;
-      };
-    }
-  }, [
-    paymentSuccess,
-    sessionId,
-    paymentCancelled,
-    effectiveUserId,
-    id,
-    queryMechanicId,
-    router,
-  ]);
-
-  // Fetch user data and determine effectiveUserId
-  useEffect(() => {
     if (!user?.uid) return;
-
     const fetchUserData = async () => {
       try {
         const userDoc = await getDoc(doc(db, "Users", user.uid));
         if (userDoc.exists()) {
           const userData = userDoc.data();
           setUserRole(userData.role || "");
-
-          // Determine effectiveUserId based on role
           if (userData.role === "SubOwner" && userData.createdBy) {
             setEffectiveUserId(userData.createdBy);
-            console.log(
-              "SubOwner detected, using effectiveUserId:",
-              userData.createdBy
-            );
           } else {
             setEffectiveUserId(user.uid);
-            console.log("Regular user, using own uid:", user.uid);
           }
         }
       } catch (error) {
         console.error("Error fetching user data:", error);
       }
     };
-
     fetchUserData();
   }, [user?.uid]);
 
   useEffect(() => {
     if (!effectiveUserId) return;
-    let cancelled = false;
-    loadCustomerCommissionConfig(effectiveUserId).then((cfg) => {
-      if (!cancelled) setCustomerFeeConfig(cfg);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [effectiveUserId]);
-
-  useEffect(() => {
-    if (!effectiveUserId) return;
-
-    const jobRef = doc(db, "Users", effectiveUserId, "history", `#${id}`);
-
+    const jobRef = doc(db, "Users", effectiveUserId, "history", jobDocId);
     const unsubscribe = onSnapshot(jobRef, (jobSnap) => {
       if (jobSnap.exists()) {
         setJobDetails(jobSnap.data() as HistoryItem);
-      } else {
-        console.log("No such job!");
       }
       setLoading(false);
     });
-
     return () => unsubscribe();
-  }, [effectiveUserId, id]);
+  }, [effectiveUserId, jobDocId]);
 
-  // ─── Firestore helpers ──────────────────────────────────────────────────────
-  const jobDocId = id.startsWith("#") ? id : `#${id}`;
-  const rawJobId = id.replace(/^#/, "");
-
-  // Authoritative state: the global jobs doc (falls back to the user's history copy)
   const loadLatestJob = async (): Promise<HistoryItem | null> => {
     for (const candidate of [jobDocId, rawJobId]) {
       try {
@@ -258,29 +108,43 @@ export default function JobIdDetails({
     return hSnap.exists() ? (hSnap.data() as HistoryItem) : null;
   };
 
-  // Write the same update to the user's history doc and the global jobs doc
-  const writeJobEverywhere = async (updates: Record<string, any>) => {
-    await updateDoc(doc(db, "Users", effectiveUserId, "history", jobDocId), updates);
-    let jobDocWritten = false;
+  const writeJobEverywhere = async (
+    updates: Record<string, any>,
+    latestJob?: HistoryItem | null
+  ) => {
+    const uids = new Set<string>([effectiveUserId]);
+    if (latestJob?.userId) uids.add(latestJob.userId);
+    if (latestJob?.ownerId) uids.add(latestJob.ownerId);
+    if ((latestJob as any)?.createdBy) uids.add((latestJob as any).createdBy);
+    if ((latestJob as any)?.creatorId) uids.add((latestJob as any).creatorId);
+
+    for (const u of uids) {
+      if (!u) continue;
+      try {
+        const hRef = doc(db, "Users", u, "history", jobDocId);
+        const hSnap = await getDoc(hRef);
+        if (hSnap.exists()) {
+          await updateDoc(hRef, updates);
+        }
+      } catch (e) {
+        console.warn(`history ${u}/${jobDocId} update skipped:`, e);
+      }
+    }
+
     for (const candidate of [jobDocId, rawJobId]) {
       try {
         const ref = doc(db, "jobs", candidate);
         const snap = await getDoc(ref);
         if (snap.exists()) {
           await updateDoc(ref, updates);
-          jobDocWritten = true;
           break;
         }
       } catch (e) {
         console.warn(`jobs/${candidate} update skipped:`, e);
       }
     }
-    if (!jobDocWritten) {
-      console.warn("Global jobs doc not updated for", jobDocId);
-    }
   };
 
-  // Patch ONLY the accepted offer; losing bids are never touched
   const patchAcceptedOffer = (
     job: HistoryItem,
     patch: Partial<MechanicsOffer>
@@ -291,10 +155,234 @@ export default function JobIdDetails({
     );
   };
 
-  // ─── Phase 2: Accept offer & dispatch (NO payment here) ─────────────────────
+  // Stripe return verification + settlement
+  useEffect(() => {
+    if (paymentCancelled) {
+      toast.error("Online payment was cancelled.");
+      router.replace(`/my-jobs/${rawJobId}`);
+      return;
+    }
+
+    if (paymentSuccess === "true" && sessionId && effectiveUserId) {
+      let isSubscribed = true;
+
+      const verifyAndFinalize = async () => {
+        const toastId = toast.loading("Verifying Stripe payment...");
+        try {
+          const res = await fetch("/api/stripe/verify-job-payment", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sessionId,
+              jobId: rawJobId,
+              effectiveUserId,
+              mechanicId: queryMechanicId,
+            }),
+          });
+          const data = await res.json();
+          toast.dismiss(toastId);
+
+          if (!res.ok || !data.success) {
+            toast.error(data.error || "Could not verify payment session.");
+            return;
+          }
+
+          const latest = await loadLatestJob();
+          const stage = data.paymentStage || paymentStageParam;
+          const paidAmt = roundMoney(Number(data.amount) || Number(agreedAmountParam) || 0);
+          const currency = data.currency || "USD";
+          const accepted = latest ? getAcceptedOffer(latest) : undefined;
+          const mId = queryMechanicId || data.targetMechanicId || accepted?.mId || "";
+
+          if (latest && stage === "upfront") {
+            const arrival = Number(accepted?.arrivalCharges) || 0;
+            const fix = Number(accepted?.fixPrice) || 0;
+            const perHour = Number(accepted?.perHourCharges) || 0;
+            const isFix = Boolean(latest.fixPriceEnabled) || (arrival <= 0 && fix > 0);
+
+            if (latest.status < JOB_STATUS.ARRIVAL_PAID) {
+              await writeJobEverywhere(
+                {
+                  status: JOB_STATUS.ARRIVAL_PAID,
+                  payMode: "Online",
+                  paymentStatus: "paid",
+                  isPaid: true,
+                  paidAmount: paidAmt,
+                  upfrontPaidAmount: paidAmt,
+                  upfrontPayMode: "Online",
+                  upfrontPaymentStatus: "paid",
+                  paidCurrency: currency,
+                  stripeSessionId: sessionId,
+                  ...(data.stripePaymentIntentId
+                    ? { stripePaymentIntentId: data.stripePaymentIntentId }
+                    : {}),
+                  paidAt: Timestamp.now(),
+                  mechanicsOffer: patchAcceptedOffer(latest, {
+                    status: JOB_STATUS.ARRIVAL_PAID,
+                    isPaid: true,
+                    paidAmount: paidAmt,
+                  }),
+                },
+                latest
+              );
+            }
+
+            await recordJobPaymentTracking({
+              jobId: jobDocId,
+              userId: effectiveUserId,
+              mechanicId: mId,
+              mechanicName: accepted?.workshopName || accepted?.mName || "",
+              payMode: "Online",
+              amount: paidAmt,
+              arrivalCharges: arrival,
+              fixCharges: fix,
+              perHourCharges: perHour,
+              isPriceEnabled: isFix,
+              currencyCode: currency,
+              paymentIntentId: data.stripePaymentIntentId,
+              stripeSessionId: sessionId,
+              jobData: latest,
+            });
+
+            if (mId && paidAmt > 0) {
+              await settleUpfrontPayment({
+                jobId: jobDocId,
+                mechanicId: mId,
+                upfrontAmount: paidAmt,
+                payMode: "Online",
+                isFixPrice: isFix,
+                currencyCode: currency,
+                jobData: latest,
+              });
+            }
+
+            toast.success(
+              `Upfront payment of $${paidAmt.toFixed(2)} confirmed! Mechanic is en route.`
+            );
+          } else if (latest && stage === "final") {
+            const meta = data.metadata || {};
+            const upfrontPaid = Number(
+              latest.upfrontPaidAmount ?? meta.upfrontAmount ?? 0
+            );
+            const hoursWorked = Number(
+              latest.hoursWorked ?? latest.chargeBreakdown?.hoursWorked ?? meta.hoursWorked ?? 0
+            );
+            const perHourCharges = Number(
+              latest.chargeBreakdown?.perHourCharges ?? accepted?.perHourCharges ?? meta.perHourCharges ?? 0
+            );
+            const perHourTotal = Number(
+              latest.chargeBreakdown?.perHourTotal ?? meta.perHourTotal ?? paidAmt
+            );
+            const calculatedBalance = Number(meta.calculatedAmount ?? perHourTotal);
+            const arrival = Number(
+              latest.chargeBreakdown?.arrivalCharges ?? accepted?.arrivalCharges ?? meta.arrivalCharges ?? 0
+            );
+            const fix = Number(
+              latest.chargeBreakdown?.fixCharges ?? accepted?.fixPrice ?? meta.fixCharges ?? 0
+            );
+            const totalPaid = roundMoney(upfrontPaid + paidAmt);
+            const isBargained =
+              paidAmt > 0 && Math.abs(paidAmt - calculatedBalance) > 0.009;
+            const now = new Date();
+            const dateStr = `${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+              now.getDate()
+            ).padStart(2, "0")}-${now.getFullYear()}`;
+
+            const completeFields = {
+              status: JOB_STATUS.COMPLETED,
+              customerSignOff: true,
+              customerSignOffRejected: false,
+              customerSignOffAt: Timestamp.now(),
+              completedAt: Timestamp.now(),
+              jobEndDate: dateStr,
+              jobEndTime: now.toISOString(),
+              finalPayMode: "Online",
+              finalPaymentMethod: "stripe",
+              finalPaymentStatus: "paid",
+              finalPaidAmount: paidAmt,
+              finalCalculatedAmount: calculatedBalance,
+              finalBargained: isBargained,
+              finalPaymentPaid: true,
+              finalPaidAt: Timestamp.now(),
+              paidAmount: totalPaid,
+              totalPaidAmount: totalPaid,
+              finalDiagnosedAmount: totalPaid,
+              chargeBreakdown: {
+                arrivalCharges: arrival,
+                perHourCharges,
+                hoursWorked,
+                perHourTotal,
+                agreedPerHourAmount: paidAmt,
+                fixCharges: fix,
+                totalJobAmount: totalPaid,
+              },
+              ...(data.stripePaymentIntentId
+                ? { finalStripePaymentIntentId: data.stripePaymentIntentId }
+                : {}),
+              mechanicsOffer: patchAcceptedOffer(latest, {
+                status: JOB_STATUS.COMPLETED,
+                customerSignOff: true,
+              }),
+            };
+
+            if (!latest.customerSignOff || latest.status < JOB_STATUS.COMPLETED) {
+              await writeJobEverywhere(completeFields, latest);
+            }
+
+            await recordFinalJobPaymentTracking({
+              jobId: jobDocId,
+              payMode: "Online",
+              finalAmount: paidAmt,
+              upfrontAmount: upfrontPaid,
+              hoursWorked,
+              perHourCharges,
+              perHourTotal,
+              calculatedAmount: calculatedBalance,
+              currencyCode: currency,
+              paymentIntentId: data.stripePaymentIntentId,
+              stripeSessionId: sessionId,
+            });
+
+            if (mId) {
+              await settleCompletedJob({
+                jobId: jobDocId,
+                mechanicId: mId,
+                fallbackArrivalCharges: arrival,
+                fallbackFixCharges: fix,
+                fallbackPerHourCharges: perHourCharges,
+                finalPayModeOverride: "Online",
+                finalPaidAmountOverride: paidAmt,
+                jobDataOverride: { ...latest, ...completeFields },
+              });
+            }
+
+            toast.success(
+              `Final payment of $${paidAmt.toFixed(2)} confirmed & job completed!`
+            );
+          }
+        } catch (err: any) {
+          toast.dismiss(toastId);
+          console.error("Stripe verification error:", err);
+          toast.error(err?.message || "Failed to verify Stripe payment.");
+        } finally {
+          if (isSubscribed) {
+            router.replace(`/my-jobs/${rawJobId}`);
+          }
+        }
+      };
+
+      verifyAndFinalize();
+      return () => {
+        isSubscribed = false;
+      };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paymentSuccess, paymentCancelled, sessionId, effectiveUserId]);
+
+  // Phase 1 → 2: Accept quote (NO payment yet; customer will pay arrival via Stripe)
   const handleAcceptOffer = async (mechanicId: string) => {
     if (!effectiveUserId) return;
-    if (!window.confirm("Accept this offer and dispatch the technician?")) return;
+    if (!window.confirm("Are you sure you want to accept this offer?")) return;
 
     try {
       const latest = await loadLatestJob();
@@ -306,187 +394,277 @@ export default function JobIdDetails({
       const selectedOffer = latest.mechanicsOffer?.find(
         (o) => o.mId === mechanicId && o.status === JOB_STATUS.QUOTED
       );
-      if (!selectedOffer) {
-        throw new Error("This offer is no longer available.");
-      }
+      if (!selectedOffer) throw new Error("This offer is no longer available.");
 
-      const delegated = isDelegatedOffer(selectedOffer);
-      const updates: Record<string, any> = {
-        status: JOB_STATUS.DISPATCHED,
-        assignmentStatus: "en_route",
-        mechanicsOffer: (latest.mechanicsOffer || []).map((o) =>
-          o === selectedOffer
-            ? { ...o, status: JOB_STATUS.DISPATCHED, assignmentStatus: "en_route" }
-            : o
-        ),
-        // Top-level dispatch fields always mirror the ACCEPTED offer, so stale
-        // values written by other bidders can never leak through.
-        isAssignedByOwner: delegated,
-        assignedMemberId: delegated ? selectedOffer.assignedMemberId : deleteField(),
-        assignedMemberName: delegated
-          ? selectedOffer.assignedMemberName || ""
-          : deleteField(),
-        assignedMemberPhone: delegated
-          ? selectedOffer.assignedMemberPhone || ""
-          : deleteField(),
-        assignedMemberCity: delegated
-          ? selectedOffer.assignedMemberCity || ""
-          : deleteField(),
-      };
-
-      await writeJobEverywhere(updates);
-      toast.success("Offer accepted. Technician dispatched!");
+      await writeJobEverywhere(
+        {
+          status: JOB_STATUS.ACCEPTED,
+          mechanicsOffer: (latest.mechanicsOffer || []).map((o) =>
+            o === selectedOffer ? { ...o, status: JOB_STATUS.ACCEPTED } : o
+          ),
+        },
+        latest
+      );
+      toast.success("Offer accepted! Please pay arrival charges to dispatch the mechanic.");
     } catch (error: any) {
-      console.error("Error accepting offer:", error);
       toast.error(error?.message || "Failed to accept offer.");
     }
   };
 
-  // ─── Phase 4: Pay the verified final work order ─────────────────────────────
-  const handlePayment = async (mechanicId: string) => {
+  // Phase 2 → 3: Upfront Arrival/Fix Payment (Online Stripe ONLY — no COD!)
+  const handleUpfrontPayment = async (mechanicId: string) => {
     if (!effectiveUserId || isProcessingPayment) return;
-
     setIsProcessingPayment(true);
     try {
       const latest = await loadLatestJob();
       if (!latest) throw new Error("Job not found.");
       const accepted = getAcceptedOffer(latest);
       if (!accepted || accepted.mId !== mechanicId) {
-        throw new Error("This offer is not the accepted work order.");
+        throw new Error("Offer mismatch.");
       }
-      if (!canPay(latest)) {
-        throw new Error(
-          latest.isPaid
-            ? "This work order is already paid."
-            : "Payment unlocks after the technician submits the on-site inspection."
-        );
+      if (!canPayUpfront(latest)) {
+        throw new Error("Upfront payment is already completed or not available.");
       }
 
-      // Verified work order + the customer's plan service fee (re-read fresh so
-      // the charged fee always matches the plan at the moment of payment)
-      const workOrderAmount = roundMoney(Number(latest.finalDiagnosedAmount));
-      const feeRule = resolveCommission(
-        await loadCustomerCommissionConfig(effectiveUserId),
-        latest.selectedService,
-        workOrderAmount
+      const arrival = Number(accepted.arrivalCharges) || 0;
+      const fix = Number(accepted.fixPrice) || 0;
+      const isFix = Boolean(latest.fixPriceEnabled) || (arrival <= 0 && fix > 0);
+      const amount = roundMoney(isFix ? (fix > 0 ? fix : arrival) : arrival > 0 ? arrival : fix);
+      if (amount <= 0) throw new Error("Payable amount must be greater than $0.00.");
+
+      const res = await fetch("/api/stripe/job-checkout-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jobId: rawJobId,
+          effectiveUserId,
+          mechanicId,
+          mechanicName: accepted.workshopName || accepted.mName || "Assigned Mechanic",
+          serviceName: latest.selectedService || "Roadside Service",
+          paymentStage: "upfront",
+          amount,
+          arrivalCharges: arrival,
+          fixCharges: fix,
+          perHourCharges: Number(accepted.perHourCharges) || 0,
+          currency: latest.currency || "USD",
+          userEmail: user?.email || "",
+          originUrl: typeof window !== "undefined" ? window.location.origin : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || "Failed to start Stripe checkout.");
+      }
+      window.location.href = data.url;
+    } catch (err: any) {
+      toast.error(err?.message || "Payment error.");
+      setIsProcessingPayment(false);
+    }
+  };
+
+  // Phase 3 → 4: Customer confirms mechanic arrived & starts job
+  const handleStartJob = async (mechanicId: string) => {
+    if (!effectiveUserId) return;
+    if (
+      !window.confirm(
+        "Are you sure the mechanic has arrived and you want to start this job?"
+      )
+    ) {
+      return;
+    }
+    try {
+      const latest = await loadLatestJob();
+      if (!latest) throw new Error("Job not found.");
+      if (!canStartJob(latest)) {
+        throw new Error("Job is already started or completed.");
+      }
+      const now = Timestamp.now();
+      await writeJobEverywhere(
+        {
+          status: JOB_STATUS.ONGOING,
+          jobStartedAt: now,
+          activeJobStartedAt: now,
+          repairCompletedByTechnician: false,
+          customerSignOff: false,
+          customerSignOffRejected: false,
+          mechanicsOffer: patchAcceptedOffer(latest, { status: JOB_STATUS.ONGOING }),
+        },
+        latest
       );
-      const amount = roundMoney(workOrderAmount + feeRule.amount);
-      const feeLock = {
-        customerServiceFee: feeRule.amount,
-        customerServiceFeeRule: feeRule,
-        totalAmountDue: amount,
-      };
+      toast.success("Job started!");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to start job.");
+    }
+  };
 
-      if (selectedPaymentMode === "online") {
-        // Lock the fee on the job before redirecting; the checkout route checks it
-        await writeJobEverywhere(feeLock);
+  // Phase 4 → 5: Customer approves completion (with optional bargaining & Online/COD)
+  const handleApproveCompletion = async (params: {
+    mechanicId: string;
+    finalPayMode: "Online" | "COD";
+    agreedFinalAmount: number;
+    metrics: CompletionMetrics;
+  }) => {
+    if (!effectiveUserId || isProcessingPayment) return;
+    const { mechanicId, finalPayMode, agreedFinalAmount, metrics } = params;
+    const calculatedBalance = metrics.balanceDue;
+    const finalAmount =
+      calculatedBalance > 0 ? roundMoney(agreedFinalAmount || calculatedBalance) : 0;
+    const isFinalOnline = finalPayMode === "Online";
+
+    setIsProcessingPayment(true);
+    try {
+      const latest = await loadLatestJob();
+      if (!latest) throw new Error("Job not found.");
+      const accepted = getAcceptedOffer(latest);
+      if (!accepted || accepted.mId !== mechanicId) throw new Error("Offer mismatch.");
+      if (!canCustomerSignOff(latest)) {
+        throw new Error("Sign-off unlocks after the mechanic marks completion.");
+      }
+
+      if (finalAmount > 0 && isFinalOnline) {
         const res = await fetch("/api/stripe/job-checkout-session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            jobId: id,
+            jobId: rawJobId,
             effectiveUserId,
             mechanicId,
-            mechanicName:
-              accepted.workshopName || accepted.mName || "Assigned Mechanic",
-            serviceName: latest.selectedService || "Roadside Service",
-            amount,
-            workOrderAmount,
-            serviceFee: feeRule.amount,
-            currency: "USD",
+            mechanicName: accepted.workshopName || accepted.mName || "Assigned Mechanic",
+            serviceName: `${latest.selectedService || "Service"} (Labour Balance)`,
+            paymentStage: "final",
+            amount: finalAmount,
+            calculatedAmount: calculatedBalance,
+            upfrontAmount: metrics.upfrontPaid,
+            hoursWorked: metrics.hoursWorked,
+            perHourCharges: metrics.perHour,
+            perHourTotal: metrics.perHourTotal,
+            arrivalCharges: metrics.arrival,
+            fixCharges: metrics.fix,
+            currency: latest.currency || "USD",
             userEmail: user?.email || "",
-            originUrl:
-              typeof window !== "undefined" ? window.location.origin : undefined,
+            originUrl: typeof window !== "undefined" ? window.location.origin : undefined,
           }),
         });
         const data = await res.json();
         if (!res.ok || !data.url) {
-          throw new Error(data.error || "Failed to initialize Stripe checkout");
+          throw new Error(data.error || "Failed to initialize Stripe checkout.");
         }
         window.location.href = data.url;
-        return; // keep spinner while redirecting
+        return;
       }
 
-      if (selectedPaymentMode !== "cash") {
-        throw new Error("Select a payment method.");
-      }
+      // Cash (COD) or $0 remaining balance
+      const now = new Date();
+      const totalPaid = roundMoney(metrics.upfrontPaid + finalAmount);
+      const isBargained =
+        finalAmount > 0 && Math.abs(finalAmount - calculatedBalance) > 0.009;
+      const dateStr = `${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+        now.getDate()
+      ).padStart(2, "0")}-${now.getFullYear()}`;
 
-      const paidAt = new Date().toISOString();
-      await writeJobEverywhere({
-        ...feeLock,
-        payMode: "cash",
-        isPaid: true,
-        paidAmount: amount,
-        paidAt,
-        assignmentStatus: "repairing",
-        activeJobStartedAt: new Date(),
+      const completeFields: Record<string, any> = {
+        status: JOB_STATUS.COMPLETED,
+        customerSignOff: true,
+        customerSignOffRejected: false,
+        customerSignOffAt: Timestamp.now(),
+        completedAt: Timestamp.now(),
+        jobEndDate: dateStr,
+        jobEndTime: now.toISOString(),
         mechanicsOffer: patchAcceptedOffer(latest, {
-          isPaid: true,
-          paidAmount: amount,
-          assignmentStatus: "repairing",
+          status: JOB_STATUS.COMPLETED,
+          customerSignOff: true,
         }),
+        ...(finalAmount > 0
+          ? {
+              finalPayMode: "COD",
+              finalPaymentMethod: "cod",
+              finalPaymentStatus: "cod_pending",
+              finalPaidAmount: finalAmount,
+              finalCalculatedAmount: calculatedBalance,
+              finalBargained: isBargained,
+              finalPaymentPaid: true,
+              finalPaidAt: Timestamp.now(),
+              paidAmount: totalPaid,
+              totalPaidAmount: totalPaid,
+              finalDiagnosedAmount: totalPaid,
+              chargeBreakdown: {
+                arrivalCharges: metrics.arrival,
+                perHourCharges: metrics.perHour,
+                hoursWorked: metrics.hoursWorked,
+                perHourTotal: metrics.perHourTotal,
+                agreedPerHourAmount: finalAmount,
+                fixCharges: metrics.fix,
+                totalJobAmount: totalPaid,
+              },
+            }
+          : {}),
+      };
+
+      await writeJobEverywhere(completeFields, latest);
+
+      if (finalAmount > 0) {
+        await recordFinalJobPaymentTracking({
+          jobId: jobDocId,
+          payMode: "COD",
+          finalAmount,
+          upfrontAmount: metrics.upfrontPaid,
+          hoursWorked: metrics.hoursWorked,
+          perHourCharges: metrics.perHour,
+          perHourTotal: metrics.perHourTotal,
+          calculatedAmount: calculatedBalance,
+          currencyCode: latest.currency || "USD",
+        });
+      }
+
+      await settleCompletedJob({
+        jobId: jobDocId,
+        mechanicId,
+        fallbackArrivalCharges: metrics.arrival,
+        fallbackFixCharges: metrics.fix,
+        fallbackPerHourCharges: metrics.perHour,
+        finalPayModeOverride: finalAmount > 0 ? "COD" : undefined,
+        finalPaidAmountOverride: finalAmount,
+        jobDataOverride: { ...latest, ...completeFields },
       });
+
       toast.success(
-        `Cash payment of $${amount.toFixed(2)} confirmed. The technician can start the repair.`
+        finalAmount > 0
+          ? "Cash (COD) recorded & job completed (No Admin Charges on COD)."
+          : "Job completed and signed off! You can now rate the mechanic."
       );
       setIsProcessingPayment(false);
-    } catch (error: any) {
-      console.error("Payment error:", error);
-      toast.error(error?.message || "Failed to process payment.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to complete sign-off.");
       setIsProcessingPayment(false);
     }
   };
 
-  // ─── Phase 6: Customer quality sign-off → completed ─────────────────────────
-  const handleCustomerSignOff = async () => {
+  // Send back to mechanic if not satisfied
+  const handleRejectCompletion = async (note: string) => {
     if (!effectiveUserId) return;
     try {
       const latest = await loadLatestJob();
       if (!latest) throw new Error("Job not found.");
-      if (!canCustomerSignOff(latest)) {
-        throw new Error(
-          "Sign-off is available once the work order is paid and the technician has marked the repair finished."
-        );
-      }
-
-      const now = new Date();
-      await writeJobEverywhere({
-        status: JOB_STATUS.COMPLETED,
-        assignmentStatus: "completed",
-        customerSignOff: true,
-        customerSignOffAt: now,
-        mechanicsOffer: patchAcceptedOffer(latest, {
-          status: JOB_STATUS.COMPLETED,
-          assignmentStatus: "completed",
-          customerSignOff: true,
-          customerSignOffAt: now,
-        }),
-      });
-      toast.success("Work order signed off. Job completed. You can now rate the technician.");
-
-      // Commission ledger entry (customer fee + workshop commission for this job)
-      try {
-        await recordJobSettlement({
-          jobId: rawJobId,
-          job: { ...latest, status: JOB_STATUS.COMPLETED, payMode: latest.payMode },
-          customerId: effectiveUserId,
-          completedAt: now.toISOString(),
-        });
-      } catch (settleErr) {
-        // Sign-off stands; admin can regenerate missing settlements
-        console.error("Settlement record failed:", settleErr);
-      }
+      await writeJobEverywhere(
+        {
+          status: JOB_STATUS.ONGOING,
+          repairCompletedByTechnician: false,
+          customerSignOff: false,
+          customerSignOffRejected: true,
+          customerSignOffNote: note || "Customer requested additional inspection.",
+          rejectedAt: Timestamp.now(),
+        },
+        latest
+      );
+      toast.success("Feedback sent to the mechanic to continue work.");
     } catch (err: any) {
-      console.error("Error signing off work order:", err);
-      toast.error(err?.message || "Failed to complete vehicle quality sign-off.");
+      toast.error(err?.message || "Failed to send feedback.");
     }
   };
 
-  if (!user) {
-    return <div>Please login to view job details</div>;
-  }
+  if (!user) return <div>Please login to view job details</div>;
 
-  if (!effectiveUserId) {
+  if (!effectiveUserId || loading) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-gray-100 fixed top-0 left-0 z-50">
         <HashLoader color="#F96176" />
@@ -494,20 +672,8 @@ export default function JobIdDetails({
     );
   }
 
-  if (loading) {
-    return (
-      <div className="h-screen w-screen flex items-center justify-center bg-gray-100 fixed top-0 left-0 z-50">
-        <HashLoader color="#F96176" />
-      </div>
-    );
-  }
+  if (!jobDetails) return <div className="p-8 text-center">Job not found</div>;
 
-  if (!jobDetails) {
-    return <div>Job not found</div>;
-  }
-
-  // Once an offer is accepted only that work order is shown; before that,
-  // every live quote (withdrawn quotes are hidden).
   const acceptedMechanic = getAcceptedOffer(jobDetails);
   const visibleOffers = (jobDetails.mechanicsOffer || []).filter((mechanic) =>
     acceptedMechanic
@@ -517,97 +683,74 @@ export default function JobIdDetails({
 
   return (
     <div className="container mx-auto p-4 bg-gray-50 min-h-screen">
-      {/* Job Details Section */}
       {userRole === "SubOwner" && (
         <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
-          <p className="text-blue-700 text-sm">
-            Viewing job as Co-Owner (Owner&apos;s data)
-          </p>
+          <p className="text-blue-700 text-sm">Viewing job as Co-Owner (Owner&apos;s data)</p>
         </div>
       )}
-      <div className="bg-white rounded-xl shadow-lg p-8 mb-8 hover:shadow-xl transition-shadow duration-300">
-        <div className="flex items-center mb-2 gap-2">
-          {/** Top Section */}
-          <div className="flex gap-4">
-            <span className="bg-pink-100 text-pink-600 px-4 py-2 rounded-lg font-semibold">
-              {jobDetails.orderId}
-            </span>
+
+      <div className="bg-white rounded-xl shadow-lg p-8 mb-8">
+        <div className="flex flex-wrap items-center mb-4 gap-3">
+          <span className="bg-pink-100 text-pink-600 px-4 py-2 rounded-lg font-semibold">
+            {jobDetails.orderId}
+          </span>
+          {jobDetails.orderDate?.toDate && (
             <span className="bg-blue-100 text-blue-600 px-4 py-2 rounded-lg font-semibold">
               {jobDetails.orderDate.toDate().toLocaleDateString()}
             </span>
-          </div>
+          )}
           <span
-            className={`px-6 py-2 rounded-lg font-semibold ${
-              jobDetails.status === 5
+            className={`px-5 py-2 rounded-lg font-semibold ${
+              jobDetails.status === JOB_STATUS.COMPLETED
                 ? "bg-green-100 text-green-600"
-                : jobDetails.status === -1
+                : jobDetails.status === JOB_STATUS.CANCELLED
                 ? "bg-red-100 text-red-600"
-                : "bg-yellow-100 text-yellow-600"
+                : "bg-yellow-100 text-yellow-700"
             }`}
           >
             {getCustomerPhaseLabel(jobDetails)}
           </span>
         </div>
 
-        {/** Image sectiion and vehicle details section */}
-
-        <div className="flex gap-8">
-          {/** Vehicle Details Section */}
-          <div className="">
-            <p className="text-gray-600 text-lg font-bold">
+        <div className="flex flex-col md:flex-row gap-8">
+          <div className="flex-1">
+            <p className="text-gray-700 text-lg font-bold mb-2">
               Vehicle: {jobDetails.companyName} ({jobDetails.vehicleNumber})
             </p>
-            <div className="grid grid-cols-1">
-              <div className="bg-gray-50 p-4 rounded-lg">
-                <p className="text-black">
-                  Service :{" "}
-                  <span className="font-semibold">
-                    {jobDetails.selectedService}
-                  </span>
+            <div className="bg-gray-50 p-4 rounded-lg space-y-1.5 text-sm">
+              <p>
+                Service: <span className="font-semibold">{jobDetails.selectedService}</span>
+              </p>
+              {jobDetails.description && (
+                <p>
+                  Description: <span className="font-semibold">{jobDetails.description}</span>
                 </p>
-
-                {jobDetails.description.length > 0 ? (
-                  <p className="text-black ">
-                    Description :{" "}
-                    <span className="font-semibold">
-                      {jobDetails.description}
-                    </span>
-                  </p>
-                ) : null}
-
-                <p className="text-black ">
-                  Location :{" "}
-                  <span className="font-semibold">
-                    {jobDetails.userDeliveryAddress}
-                  </span>
-                </p>
-              </div>
+              )}
+              <p>
+                Location:{" "}
+                <span className="font-semibold">{jobDetails.userDeliveryAddress}</span>
+              </p>
             </div>
           </div>
 
           {jobDetails.images && jobDetails.images.length > 0 && (
-            <div className="">
-              <div className="grid grid-cols-3 gap-6">
-                {jobDetails.images.map((image, index) => (
-                  <img
-                    key={index}
-                    src={image}
-                    alt={`Job image ${index + 1}`}
-                    height={100}
-                    width={100}
-                    className="rounded-xl hover:opacity-90 transition-opacity duration-300 shadow-md"
-                  />
-                ))}
-              </div>
+            <div className="grid grid-cols-3 gap-3">
+              {jobDetails.images.map((image, index) => (
+                <img
+                  key={index}
+                  src={image}
+                  alt={`Job image ${index + 1}`}
+                  className="h-24 w-24 object-cover rounded-xl shadow-md"
+                />
+              ))}
             </div>
           )}
         </div>
       </div>
 
-      {/* Mechanics Offers Section */}
       <div>
         <h2 className="text-2xl font-bold mb-6 text-gray-800">
-          {acceptedMechanic ? "Your Work Order" : "Mechanic Offers"}
+          {acceptedMechanic ? "Your Active Mechanic" : "Mechanic Offers"}
         </h2>
         {visibleOffers.length === 0 ? (
           <div className="text-center py-12 bg-white rounded-xl shadow-md">
@@ -616,34 +759,25 @@ export default function JobIdDetails({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {visibleOffers.map((mechanic, index) => (
-                <div
-                  key={`${mechanic.mId}-${index}`}
-                  className="transform hover:scale-[1.02] transition-transform duration-300"
-                >
-                  <RequestAcceptHistoryCard
-                    mechanic={mechanic}
-                    jobDetails={jobDetails}
-                    isAcceptedOffer={mechanic === acceptedMechanic}
-                    serviceFeePreview={
-                      mechanic === acceptedMechanic &&
-                      jobDetails.status === JOB_STATUS.WORK_ORDER &&
-                      !jobDetails.isPaid
-                        ? resolveCommission(
-                            customerFeeConfig,
-                            jobDetails.selectedService,
-                            Number(jobDetails.finalDiagnosedAmount) || 0
-                          )
-                        : null
-                    }
-                    onAcceptOffer={() => handleAcceptOffer(mechanic.mId)}
-                    onPayment={() => handlePayment(mechanic.mId)}
-                    onCustomerSignOff={handleCustomerSignOff}
-                    selectedPaymentMode={selectedPaymentMode}
-                    setSelectedPaymentMode={setSelectedPaymentMode}
-                    isProcessingPayment={isProcessingPayment}
-                  />
-                </div>
-              ))}
+              <div key={`${mechanic.mId}-${index}`}>
+                <RequestAcceptHistoryCard
+                  mechanic={mechanic}
+                  jobDetails={jobDetails}
+                  isAcceptedOffer={mechanic === acceptedMechanic}
+                  onAcceptOffer={() => handleAcceptOffer(mechanic.mId)}
+                  onUpfrontPayment={() => handleUpfrontPayment(mechanic.mId)}
+                  onStartJob={() => handleStartJob(mechanic.mId)}
+                  onApproveCompletion={(res) =>
+                    handleApproveCompletion({
+                      mechanicId: mechanic.mId,
+                      ...res,
+                    })
+                  }
+                  onRejectCompletion={handleRejectCompletion}
+                  isProcessingPayment={isProcessingPayment}
+                />
+              </div>
+            ))}
           </div>
         )}
       </div>

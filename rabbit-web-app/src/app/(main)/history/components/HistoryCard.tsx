@@ -57,10 +57,18 @@ const HistoryCard: React.FC<HistoryCardProps> = ({ items }) => {
             {/* Check if offer status is between 2 and 5 */}
             {offer.status >= 2 && offer.status <= 5 && (
               <>
-                {(items.finalDiagnosedAmount || offer.finalDiagnosedAmount) ? (
+                {(items.finalPaidAmount || items.finalDiagnosedAmount || offer.finalDiagnosedAmount) ? (
                   <p className="text-gray-900 font-bold">
-                    <span>Final Work Order:</span> $
-                    {items.finalDiagnosedAmount || offer.finalDiagnosedAmount}
+                    <span>
+                      {(items.finalPayMode || "").toLowerCase() === "cod" || items.finalBargained
+                        ? "Labour / Total Paid:"
+                        : "Total Paid:"}
+                    </span>{" "}
+                    $
+                    {items.totalPaidAmount ||
+                      items.paidAmount ||
+                      items.finalDiagnosedAmount ||
+                      offer.finalDiagnosedAmount}
                   </p>
                 ) : (
                   <>

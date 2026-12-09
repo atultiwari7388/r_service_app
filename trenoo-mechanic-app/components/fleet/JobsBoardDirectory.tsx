@@ -35,7 +35,8 @@ import JobOfferModal from "@/components/dashboard/JobOfferModal";
 import CancelReasonModal from "@/components/dashboard/CancelReasonModal";
 import DriverRatingModal from "@/components/dashboard/DriverRatingModal";
 import EmergencyHandoverModal from "@/components/dashboard/EmergencyHandoverModal";
-import InspectionAndQuoteModal from "@/components/dashboard/InspectionAndQuoteModal";
+import CompleteJobSignOffModal from "@/components/dashboard/CompleteJobSignOffModal";
+import TrackMemberModal from "@/components/dashboard/TrackMemberModal";
 import ReassignMemberModal from "@/components/dashboard/ReassignMemberModal";
 import {
   JOB_STATUS,
@@ -43,6 +44,7 @@ import {
   getJobPhase,
   getJobRelation,
   getMechanicPhaseLabel,
+  resolveAssignedMemberId,
 } from "@/lib/jobWorkflow";
 
 type JobTab = "upcoming" | "ongoing" | "completed" | "cancelled";
@@ -63,9 +65,9 @@ export default function JobsBoardDirectory() {
     submitOffer,
     cancelJob,
     submitRating,
-    markArrivedAtSite,
-    submitInspectionAndQuote,
-    markRepairFinished,
+    markOnMyWay,
+    startJob,
+    submitCompletionForSignOff,
     requestEmergencyHandover,
     reassignJobMember,
     cancelReasons,
@@ -92,7 +94,8 @@ export default function JobsBoardDirectory() {
   const [offerModalJob, setOfferModalJob] = useState<FirestoreJob | null>(null);
   const [cancelModalJob, setCancelModalJob] = useState<FirestoreJob | null>(null);
   const [rateModalJob, setRateModalJob] = useState<FirestoreJob | null>(null);
-  const [inspectModalJob, setInspectModalJob] = useState<FirestoreJob | null>(null);
+  const [completeModalJob, setCompleteModalJob] = useState<FirestoreJob | null>(null);
+  const [trackModalJob, setTrackModalJob] = useState<FirestoreJob | null>(null);
   const [reassignModalJob, setReassignModalJob] = useState<FirestoreJob | null>(null);
   const [handoverModalJob, setHandoverModalJob] = useState<FirestoreJob | null>(null);
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
@@ -108,13 +111,6 @@ export default function JobsBoardDirectory() {
       setBusyJobId(null);
     }
   };
-
-  // Phase 3: record arrival, then open the inspection modal automatically
-  const handleArrived = (job: FirestoreJob) =>
-    runRowAction(job, async () => {
-      await markArrivedAtSite(job.id);
-      setInspectModalJob({ ...job, status: JOB_STATUS.ON_SITE, arrivedAtLocation: true });
-    });
 
   // Sync tab from URL if changed
   useEffect(() => {
@@ -261,7 +257,7 @@ export default function JobsBoardDirectory() {
       );
     }
     const tone =
-      phase === "awaiting_payment" || phase === "open"
+      phase === "awaiting_upfront_payment" || phase === "awaiting_signoff" || phase === "open"
         ? "bg-amber-50 text-amber-800 border-amber-200"
         : phase === "repairing"
         ? "bg-orange-50 text-orange-800 border-orange-200"
@@ -276,15 +272,17 @@ export default function JobsBoardDirectory() {
   // Phase/role driven quick actions (same rules as the dashboard cards)
   const renderRowActions = (job: FirestoreJob) => {
     const phase = getJobPhase(job);
-    const { relation } = getJobRelation(job, currentUId);
+    const { relation, offer } = getJobRelation(job, currentUId);
     const busy = busyJobId === job.id;
+    const assignedId = resolveAssignedMemberId(offer, job);
     const btn =
       "px-3 py-1.5 rounded-lg text-white text-xs font-semibold transition shadow-xs flex items-center gap-1.5 disabled:opacity-50";
 
     if (relation === "executor") {
       const handover =
+        isMember &&
         !job.handoverRequested &&
-        (phase === "en_route" || phase === "on_site_inspecting" || phase === "repairing") ? (
+        (phase === "en_route" || phase === "repairing") ? (
           <button
             onClick={() => setHandoverModalJob(job)}
             className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition"
@@ -295,55 +293,76 @@ export default function JobsBoardDirectory() {
         ) : null;
       return (
         <>
+          {phase === "awaiting_upfront_payment" && (
+            <span className="text-[11px] font-semibold text-amber-700">Awaiting arrival pay</span>
+          )}
           {phase === "en_route" && (
-            <button
-              onClick={() => handleArrived(job)}
-              disabled={busy}
-              className={`${btn} bg-emerald-600 hover:bg-emerald-700`}
-            >
-              <MapPin size={12} />
-              <span>Arrived at Destination</span>
-            </button>
-          )}
-          {phase === "on_site_inspecting" && (
-            <button
-              onClick={() => setInspectModalJob(job)}
-              className={`${btn} bg-[#58BB87] hover:bg-[#48a674]`}
-            >
-              <FileText size={12} />
-              <span>Inspection</span>
-            </button>
-          )}
-          {phase === "awaiting_payment" && (
-            <span className="text-[11px] font-semibold text-amber-700">Awaiting payment</span>
+            <>
+              {isMember &&
+                !job.memberArrivedAtSite &&
+                !["en_route", "arrived", "awaiting_signoff"].includes(job.assignmentStatus || "") && (
+                  <button
+                    onClick={() => runRowAction(job, () => markOnMyWay(job.id))}
+                    disabled={busy}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#58BB87] text-[#58BB87] text-xs font-semibold"
+                  >
+                    On My Way
+                  </button>
+                )}
+              {!isMember && !assignedId && (
+                <button
+                  onClick={() => setReassignModalJob(job)}
+                  className={`${btn} bg-[#F96176] hover:bg-[#e0485d]`}
+                >
+                  <User size={12} />
+                  <span>Assign</span>
+                </button>
+              )}
+              <button
+                onClick={() => runRowAction(job, () => startJob(job.id))}
+                disabled={busy}
+                className={`${btn} bg-[#58BB87] hover:bg-[#48a674]`}
+              >
+                <Check size={12} />
+                <span>Start Job</span>
+              </button>
+            </>
           )}
           {phase === "repairing" && (
             <button
-              onClick={() => runRowAction(job, () => markRepairFinished(job.id))}
+              onClick={() => setCompleteModalJob(job)}
               disabled={busy}
-              className={`${btn} bg-[#58BB87] hover:bg-[#48a674]`}
+              className={`${btn} bg-[#F96176] hover:bg-[#e0485d]`}
             >
               <Check size={12} />
-              <span>Mark Repair Finished</span>
+              <span>Complete now</span>
             </button>
           )}
           {phase === "awaiting_signoff" && (
-            <span className="text-[11px] font-semibold text-indigo-700">Awaiting sign-off</span>
+            <span className="text-[11px] font-semibold text-amber-700">Awaiting confirmation</span>
           )}
           {handover}
         </>
       );
     }
 
-    if (relation === "supervisor" && ["en_route", "on_site_inspecting", "awaiting_payment", "repairing"].includes(phase)) {
+    if (relation === "supervisor" && !job.repairCompletedByTechnician && (phase === "en_route" || phase === "repairing")) {
       return (
-        <button
-          onClick={() => setReassignModalJob(job)}
-          className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 text-xs font-semibold transition flex items-center gap-1.5"
-        >
-          <User size={12} className="text-[#F96176]" />
-          <span>Reassign Tech</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setTrackModalJob(job)}
+            className="px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-semibold transition"
+          >
+            Track
+          </button>
+          <button
+            onClick={() => setReassignModalJob(job)}
+            className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 text-xs font-semibold transition flex items-center gap-1"
+          >
+            <User size={12} className="text-[#F96176]" />
+            <span>Change Member</span>
+          </button>
+        </div>
       );
     }
 
@@ -957,9 +976,9 @@ export default function JobsBoardDirectory() {
               )}
 
               {isOwner &&
-                !selectedJobForDetails.isPaid &&
-                [JOB_STATUS.OPEN, JOB_STATUS.DISPATCHED, JOB_STATUS.ON_SITE, JOB_STATUS.WORK_ORDER].includes(
-                  selectedJobForDetails.status as 0 | 2 | 3 | 4
+                !selectedJobForDetails.upfrontPaidAmount &&
+                [JOB_STATUS.OPEN, JOB_STATUS.ACCEPTED].includes(
+                  selectedJobForDetails.status as 0 | 2
                 ) &&
                 getJobRelation(selectedJobForDetails, currentUId).relation !== null &&
                 getJobRelation(selectedJobForDetails, currentUId).offer?.status !== JOB_STATUS.CANCELLED && (
@@ -1018,16 +1037,24 @@ export default function JobsBoardDirectory() {
         onSubmit={submitRating}
       />
 
-      {/* On-site Inspection & Verified Final Amount */}
-      <InspectionAndQuoteModal
-        job={inspectModalJob}
-        isOpen={Boolean(inspectModalJob)}
-        onClose={() => setInspectModalJob(null)}
-        currentOffer={inspectModalJob ? getAcceptedOffer(inspectModalJob) : undefined}
+      {/* Complete Job & Request Customer Sign-Off */}
+      <CompleteJobSignOffModal
+        job={completeModalJob}
+        offer={completeModalJob ? getAcceptedOffer(completeModalJob) : undefined}
+        currentUId={currentUId}
+        isOpen={Boolean(completeModalJob)}
+        onClose={() => setCompleteModalJob(null)}
         onSubmit={async (params) => {
-          if (!inspectModalJob) return;
-          await submitInspectionAndQuote(inspectModalJob.id, params);
+          if (!completeModalJob) return;
+          await submitCompletionForSignOff(completeModalJob.id, params);
         }}
+      />
+
+      {/* Track Member Live Location */}
+      <TrackMemberModal
+        job={trackModalJob}
+        isOpen={Boolean(trackModalJob)}
+        onClose={() => setTrackModalJob(null)}
       />
 
       {/* Reassign Technician (workshop owner) */}

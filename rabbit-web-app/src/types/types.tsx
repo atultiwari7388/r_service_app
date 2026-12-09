@@ -1,6 +1,6 @@
 import { Timestamp } from "firebase/firestore";
 import { OwnerCurrentSubscription } from "./subscription";
-import type { AssignmentStatus, JobStatusCode } from "@/lib/jobWorkflow";
+import type { AssignmentStatus, ChargeBreakdown, JobStatusCode } from "@/lib/jobWorkflow";
 import type { AppliedCommission } from "@/lib/commission";
 
 export interface LocationLatLng {
@@ -215,7 +215,7 @@ export interface HistoryItem {
   reviewSubmitted: boolean;
   role: string;
   selectedService: string;
-  /** JobStatusCode: 0 open, 2 en route, 3 on site, 4 work order, 5 completed, -1 cancelled */
+  /** JobStatusCode: 0 open, 2 accepted/upfront pending, 3 arrival paid, 4 ongoing, 5 completed, -1 cancelled */
   status: JobStatusCode | number;
   userDeliveryAddress: string;
   userId: string;
@@ -232,19 +232,42 @@ export interface HistoryItem {
   inspectionCompletedAt?: Timestamp | Date | any;
   repairCompletedByTechnician?: boolean;
   repairFinishedAt?: Timestamp | Date | any;
+  mechanicCompletedAt?: Timestamp | Date | any;
+  mechanicCompleteTime?: string;
+  jobStartedAt?: Timestamp | Date | any;
+  jobDurationMinutes?: number;
+  hoursWorked?: number;
+  chargeBreakdown?: ChargeBreakdown;
   customerSignOff?: boolean;
   customerSignOffAt?: Timestamp | Date | any;
+  customerSignOffRejected?: boolean;
+  customerSignOffNote?: string;
   assignedMemberId?: string;
   assignedMemberName?: string;
   assignedMemberPhone?: string;
   assignedMemberCity?: string;
+  assignedByOwnerId?: string;
   isAssignedByOwner?: boolean;
   assignmentStatus?: AssignmentStatus | (string & {});
   memberAcceptedAt?: Timestamp | Date | any;
+  memberArrivedAtSite?: boolean;
+  memberArrivedAt?: Timestamp | Date | any;
   isPaid?: boolean;
   paidAmount?: number;
+  totalPaidAmount?: number;
+  upfrontPaidAmount?: number;
+  upfrontPayMode?: string;
+  upfrontPaymentStatus?: string;
+  finalPayMode?: string;
+  finalPaymentMethod?: string;
+  finalPaymentStatus?: string;
+  finalPaidAmount?: number;
+  finalCalculatedAmount?: number;
+  finalBargained?: boolean;
+  finalPaymentPaid?: boolean;
   paidAt?: string | Timestamp | Date;
   paidCurrency?: string;
+  currency?: string;
   // On-site arrival & inspection (see src/lib/jobWorkflow.ts for the lifecycle)
   arrivedAtLocation?: boolean;
   arrivedAt?: Timestamp | Date | any;

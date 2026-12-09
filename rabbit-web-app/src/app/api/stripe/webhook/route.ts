@@ -5,7 +5,7 @@ import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { recordAndActivateOwnerSubscription } from "@/lib/services/subscriptionActivation";
 import { SubscriptionPlan } from "@/types/subscription";
 import Stripe from "stripe";
-import { getAcceptedOffer, type WorkflowJob } from "@/lib/jobWorkflow";
+import { JOB_STATUS, getAcceptedOffer, type WorkflowJob } from "@/lib/jobWorkflow";
 
 export async function POST(req: Request) {
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -65,26 +65,32 @@ export async function POST(req: Request) {
               ? (jobSnap.data() as WorkflowJob & Record<string, any>)
               : null;
 
-            // Idempotent: payment only flips isPaid; `status` stays 4 (work order)
-            // so the job never regresses to the on-site/diagnosing phase.
-            if (jobData && !jobData.isPaid) {
-              const accepted = getAcceptedOffer(jobData);
-              if (accepted && targetMechanicId && accepted.mId !== targetMechanicId) {
-                console.warn(
-                  `Webhook: paid mechanic ${targetMechanicId} differs from accepted offer ${accepted.mId} on ${jobDocId}`
-                );
-              }
-              const paidAmount = (session.amount_total || 0) / 100;
+            const paymentStage =
+              session.metadata?.paymentStage === "final" ? "final" : "upfront";
+            const paidAmount = (session.amount_total || 0) / 100;
+            const accepted = jobData ? getAcceptedOffer(jobData) : undefined;
+            if (accepted && targetMechanicId && accepted.mId !== targetMechanicId) {
+              console.warn(
+                `Webhook: paid mechanic ${targetMechanicId} differs from accepted offer ${accepted.mId} on ${jobDocId}`
+              );
+            }
+
+            if (jobData && paymentStage === "upfront" && jobData.status < JOB_STATUS.ARRIVAL_PAID) {
               const updatedMechanicsOffer = (jobData.mechanicsOffer || []).map((offer) =>
                 offer === accepted
-                  ? { ...offer, isPaid: true, paidAmount, assignmentStatus: "repairing" }
+                  ? { ...offer, status: JOB_STATUS.ARRIVAL_PAID, isPaid: true, paidAmount }
                   : offer
               );
 
               const updates: Record<string, any> = {
-                payMode: "online",
+                status: JOB_STATUS.ARRIVAL_PAID,
+                payMode: "Online",
+                paymentStatus: "paid",
                 isPaid: true,
-                paidAmount: (session.amount_total || 0) / 100,
+                paidAmount,
+                upfrontPaidAmount: paidAmount,
+                upfrontPayMode: "Online",
+                upfrontPaymentStatus: "paid",
                 paidCurrency: (session.currency || "usd").toUpperCase(),
                 stripeSessionId: session.id,
                 stripePaymentIntentId:
@@ -92,8 +98,6 @@ export async function POST(req: Request) {
                     ? session.payment_intent
                     : session.payment_intent?.id || null,
                 paidAt: new Date().toISOString(),
-                assignmentStatus: "repairing",
-                activeJobStartedAt: new Date(),
                 mechanicsOffer: updatedMechanicsOffer,
               };
 
@@ -113,7 +117,6 @@ export async function POST(req: Request) {
                 }
               }
 
-              // Secondary sync for owner / driver if applicable
               const otherIds = Array.from(
                 new Set([jobData.ownerId, jobData.userId, jobData.createdBy])
               ).filter((uid) => uid && uid !== targetUserId);
@@ -133,6 +136,49 @@ export async function POST(req: Request) {
                   }
                 } catch (e) {
                   console.warn(`Webhook sync error for ${otherId}:`, e);
+                }
+              }
+            } else if (jobData && paymentStage === "final" && !jobData.customerSignOff) {
+              const upfrontPaid = Number(jobData.upfrontPaidAmount ?? 0);
+              const totalPaid = Math.round((upfrontPaid + paidAmount) * 100) / 100;
+              const updatedMechanicsOffer = (jobData.mechanicsOffer || []).map((offer) =>
+                offer === accepted
+                  ? { ...offer, status: JOB_STATUS.COMPLETED, customerSignOff: true }
+                  : offer
+              );
+              const updates: Record<string, any> = {
+                status: JOB_STATUS.COMPLETED,
+                customerSignOff: true,
+                customerSignOffRejected: false,
+                customerSignOffAt: new Date(),
+                completedAt: new Date(),
+                finalPayMode: "Online",
+                finalPaymentMethod: "stripe",
+                finalPaymentStatus: "paid",
+                finalPaidAmount: paidAmount,
+                finalPaymentPaid: true,
+                paidAmount: totalPaid,
+                totalPaidAmount: totalPaid,
+                finalDiagnosedAmount: totalPaid,
+                finalStripePaymentIntentId:
+                  typeof session.payment_intent === "string"
+                    ? session.payment_intent
+                    : session.payment_intent?.id || null,
+                mechanicsOffer: updatedMechanicsOffer,
+              };
+
+              await updateDoc(jobRef, updates);
+
+              const allIds = Array.from(
+                new Set([targetUserId, jobData.ownerId, jobData.userId, jobData.createdBy])
+              ).filter(Boolean);
+              for (const u of allIds) {
+                try {
+                  const hRef = doc(db, "Users", u as string, "history", jobDocId);
+                  const hSnap = await getDoc(hRef);
+                  if (hSnap.exists()) await updateDoc(hRef, updates);
+                } catch (e) {
+                  console.warn(`Webhook final sync error for ${u}:`, e);
                 }
               }
             }

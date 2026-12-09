@@ -174,8 +174,17 @@ const Login: React.FC = () => {
           getDoc(usersDocRef),
         ]);
 
-        // 🚫 Restrict Mechanic logins
-        if (mechanicDoc.exists()) {
+        // 🚫 Restrict genuine Mechanic logins (ignore incomplete stub docs with only fcmToken/lastActive)
+        const mechanicData = mechanicDoc.exists() ? mechanicDoc.data() : null;
+        const isValidMechanic = Boolean(
+          mechanicDoc.exists() &&
+            mechanicData &&
+            mechanicData.uid === user.uid &&
+            (String(mechanicData.email || "").trim() ||
+              String(mechanicData.userName || "").trim())
+        );
+
+        if (isValidMechanic) {
           const mechanicMsg =
             "This email is registered with the Mechanic app. Please try with another email.";
           toast.dismiss();

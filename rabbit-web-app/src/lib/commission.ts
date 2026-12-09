@@ -70,11 +70,25 @@ function sanitizeRule(rule: CommissionRuleConfig | null | undefined): Commission
 /** Pick only the commission fields from a plan or a subscription snapshot. */
 export function extractCommissionConfig(
   source:
-    | (PlanCommissionConfig & { id?: string; name?: string; commission?: PlanCommissionConfig | null })
+    | (Omit<PlanCommissionConfig, "planId" | "planName"> & {
+        planId?: string | null;
+        planName?: string | null;
+        id?: string;
+        name?: string;
+        commission?: PlanCommissionConfig | null;
+        commissionSnapshot?: PlanCommissionConfig | null;
+      })
     | null
     | undefined
 ): PlanCommissionConfig | null {
   if (!source) return null;
+  if (source.commissionSnapshot) {
+    return {
+      ...source.commissionSnapshot,
+      planId: source.commissionSnapshot.planId || source.planId || source.id,
+      planName: source.commissionSnapshot.planName || source.planName || source.name,
+    };
+  }
   if (source.commission) return source.commission;
   if (!source.defaultCommission && !source.serviceCommissions) return null;
   return {
@@ -134,7 +148,7 @@ export function isSubscriptionActive(
 }
 
 export type SettlementDirection = "platform_owes_mechanic" | "mechanic_owes_platform";
-export type SettlementStatus = "pending" | "settled";
+export type SettlementStatus = "upfront_settled" | "pending" | "settled";
 
 export interface JobSettlement {
   id: string;

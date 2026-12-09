@@ -2,28 +2,33 @@
  * Roadside job state machine: single source of truth for the job lifecycle.
  *
  * Shared contract between `trenoo-mechanic-app` (lib/jobWorkflow.ts) and
- * `rabbit-web-app` (src/lib/jobWorkflow.ts). Keep the two copies identical in
- * everything above the "App-specific helpers" marker.
+ * `rabbit-web-app` (src/lib/jobWorkflow.ts). Aligned 1-for-1 with the mobile
+ * Flutter apps (`rabbit_shop_app` and `rabbit_service_d_app`).
+ * Keep the two copies identical in everything above the "App-specific helpers" marker.
  *
- *  status 0  Open request                 (customer posted; workshops quote → offer.status 1)
- *  status 2  Dispatched / en route        (customer accepted an offer; NO payment yet)
- *  status 3  On site / diagnosing         (technician tapped "Arrived at Destination")
- *  status 4  Work order issued            (inspection submitted with verified amount)
- *              isPaid false → awaiting customer payment
- *              isPaid true  → repair in progress
- *              repairCompletedByTechnician → awaiting customer sign-off
- *  status 5  Completed                    (customer quality sign-off)
+ *  status 0  Open request                  (customer posted; workshops quote → offer.status 1)
+ *  status 2  Offer accepted / pay upfront  (customer accepted offer; awaiting Stripe arrival/fix payment)
+ *  status 3  Upcoming / En route           (arrival/fix charges paid via Stripe; owner may assign team member)
+ *  status 4  Ongoing / In progress         (Start Job tapped; timer running)
+ *              repairCompletedByTechnician && !customerSignOff → awaiting customer sign-off (+ final pay/bargain)
+ *  status 5  Completed                     (customer signed off & settled final balance)
  *  status -1 Cancelled
  *
- * The job document keeps `status: 0` while offers are pending so every
- * eligible workshop can still quote; each quote is an offer with `status: 1`.
+ * Team-member assignment lives in sub-fields (`assignedMemberId`, `assignmentStatus`,
+ * `memberArrivedAtSite`) so root `jobs.status` never deviates from `0..5 / -1`.
  */
 
 export const JOB_STATUS = {
   OPEN: 0,
   QUOTED: 1,
+  ACCEPTED: 2,
+  /** Alias preserved for readability in dispatch checks */
   DISPATCHED: 2,
+  ARRIVAL_PAID: 3,
+  /** Alias preserved for readability in active checks */
   ON_SITE: 3,
+  ONGOING: 4,
+  /** Alias preserved for readability in active checks */
   WORK_ORDER: 4,
   COMPLETED: 5,
   CANCELLED: -1,
@@ -32,23 +37,36 @@ export const JOB_STATUS = {
 export type JobStatusCode = 0 | 1 | 2 | 3 | 4 | 5 | -1;
 
 export type AssignmentStatus =
+  | "assigned"
+  | "acknowledged"
   | "pending_member_acceptance"
   | "en_route"
   | "arrived"
-  | "inspecting"
-  | "awaiting_payment"
+  | "working"
   | "repairing"
+  | "awaiting_signoff"
   | "completed";
 
 export type JobPhase =
   | "open"
+  | "awaiting_upfront_payment"
   | "en_route"
-  | "on_site_inspecting"
-  | "awaiting_payment"
   | "repairing"
   | "awaiting_signoff"
   | "completed"
   | "cancelled";
+
+export interface ChargeBreakdown {
+  arrivalCharges?: number;
+  perHourCharges?: number;
+  hoursWorked?: number;
+  perHourTotal?: number;
+  agreedPerHourAmount?: number;
+  fixCharges?: number;
+  upfrontAmount?: number;
+  finalAmount?: number;
+  totalJobAmount?: number;
+}
 
 /** Minimal structural shapes so both apps' richer types satisfy them. */
 export interface WorkflowOffer {
@@ -63,22 +81,51 @@ export interface WorkflowOffer {
 export interface WorkflowJob {
   status: number;
   isPaid?: boolean;
+  upfrontPaidAmount?: number;
+  fixPriceEnabled?: boolean;
   repairCompletedByTechnician?: boolean;
   customerSignOff?: boolean;
+  customerSignOffRejected?: boolean;
+  customerSignOffNote?: string;
   finalDiagnosedAmount?: number;
+  assignedMemberId?: string;
+  assignedMemberName?: string;
+  assignedMemberPhone?: string;
+  assignmentStatus?: string;
+  memberArrivedAtSite?: boolean;
   mechanicsOffer?: WorkflowOffer[];
+  chargeBreakdown?: ChargeBreakdown;
 }
 
-/** True when the offer was delegated by the workshop owner to a team member. */
-export function isDelegatedOffer(offer: WorkflowOffer | undefined | null): boolean {
-  const memberId = (offer?.assignedMemberId || "").trim();
-  return Boolean(memberId && memberId !== "self" && memberId !== offer?.mId);
+/** Resolve assigned member UID checking root job first (mobile convention), then offer. */
+export function resolveAssignedMemberId(
+  offer: WorkflowOffer | undefined | null,
+  job?: Pick<WorkflowJob, "assignedMemberId"> | null
+): string {
+  const rootId = (job?.assignedMemberId || "").trim();
+  if (rootId && rootId !== "self") return rootId;
+  const offerId = (offer?.assignedMemberId || "").trim();
+  if (offerId && offerId !== "self") return offerId;
+  return "";
 }
 
-/** UID of the person physically doing the job for this offer. */
-export function getExecutingTechnicianId(offer: WorkflowOffer | undefined | null): string {
-  if (!offer) return "";
-  return isDelegatedOffer(offer) ? (offer.assignedMemberId as string) : offer.mId;
+/** True when the job/offer is assigned by the workshop owner to another team member. */
+export function isDelegatedOffer(
+  offer: WorkflowOffer | undefined | null,
+  job?: Pick<WorkflowJob, "assignedMemberId"> | null
+): boolean {
+  const memberId = resolveAssignedMemberId(offer, job);
+  return Boolean(memberId && memberId !== offer?.mId);
+}
+
+/** UID of the person physically executing the job. */
+export function getExecutingTechnicianId(
+  offer: WorkflowOffer | undefined | null,
+  job?: Pick<WorkflowJob, "assignedMemberId"> | null
+): string {
+  if (!offer) return (job?.assignedMemberId || "").trim();
+  const memberId = resolveAssignedMemberId(offer, job);
+  return memberId && memberId !== offer.mId ? memberId : offer.mId;
 }
 
 /**
@@ -91,46 +138,39 @@ export function getAcceptedOffer<O extends WorkflowOffer>(
   if (!job || !Array.isArray(job.mechanicsOffer)) return undefined;
   if (job.status === JOB_STATUS.OPEN) return undefined;
   return (
-    job.mechanicsOffer.find((o) => o.status >= JOB_STATUS.DISPATCHED) ||
-    // Cancelled after acceptance: the engaged offer is the one marked -1
+    job.mechanicsOffer.find((o) => o.status >= JOB_STATUS.ACCEPTED) ||
     (job.status === JOB_STATUS.CANCELLED
       ? job.mechanicsOffer.find((o) => o.status === JOB_STATUS.CANCELLED)
       : undefined)
   );
 }
 
-/** Derive the lifecycle phase purely from persisted fields. */
+/** Derive the lifecycle phase purely from persisted mobile-compatible fields. */
 export function getJobPhase(job: WorkflowJob): JobPhase {
   switch (job.status) {
     case JOB_STATUS.CANCELLED:
       return "cancelled";
     case JOB_STATUS.COMPLETED:
       return "completed";
-    case JOB_STATUS.DISPATCHED:
+    case JOB_STATUS.ACCEPTED:
+      return "awaiting_upfront_payment";
+    case JOB_STATUS.ARRIVAL_PAID:
       return "en_route";
-    case JOB_STATUS.ON_SITE:
-      // Legacy records: an older Stripe handler wrote status 3 after payment.
-      // A paid, priced job is a work order, never "diagnosing" again.
-      if (!(job.isPaid && Number(job.finalDiagnosedAmount) > 0)) {
-        return "on_site_inspecting";
-      }
-    // falls through
-    case JOB_STATUS.WORK_ORDER:
+    case JOB_STATUS.ONGOING:
       if (job.customerSignOff) return "completed";
-      if (!job.isPaid) return "awaiting_payment";
       return job.repairCompletedByTechnician ? "awaiting_signoff" : "repairing";
     default:
       return "open";
   }
 }
 
-/** Phase-level guards used by every mutation in both apps. */
-export const canMarkArrived = (job: WorkflowJob) => getJobPhase(job) === "en_route";
-export const canSubmitInspection = (job: WorkflowJob) =>
-  getJobPhase(job) === "on_site_inspecting";
-export const canPay = (job: WorkflowJob) =>
-  getJobPhase(job) === "awaiting_payment" && Number(job.finalDiagnosedAmount) > 0;
-export const canMarkRepairFinished = (job: WorkflowJob) => getJobPhase(job) === "repairing";
+/** Phase-level guards shared across both web apps. */
+export const canPayUpfront = (job: WorkflowJob) =>
+  getJobPhase(job) === "awaiting_upfront_payment";
+export const canPay = canPayUpfront;
+export const canStartJob = (job: WorkflowJob) => getJobPhase(job) === "en_route";
+export const canMarkRepairFinished = (job: WorkflowJob) =>
+  getJobPhase(job) === "repairing" && !job.repairCompletedByTechnician;
 export const canCustomerSignOff = (job: WorkflowJob) =>
   getJobPhase(job) === "awaiting_signoff";
 
@@ -142,19 +182,19 @@ export function getCustomerPhaseLabel(job: WorkflowJob): string {
     case "open":
       return (job.mechanicsOffer?.length || 0) > 0
         ? "Quotes Received • Review & Accept"
-        : "Searching for Workshops";
+        : "Searching for Mechanics";
+    case "awaiting_upfront_payment":
+      return "Offer Accepted • Pay Arrival Charges";
     case "en_route":
-      return "Technician Dispatched • En Route";
-    case "on_site_inspecting":
-      return "Technician On-Site: Diagnosing Vehicle";
-    case "awaiting_payment":
-      return "Final Work Order Ready • Payment Required";
+      if (job.assignmentStatus === "en_route") return "Technician En Route";
+      if (job.assignmentStatus === "arrived" || job.memberArrivedAtSite) return "Technician Arrived";
+      return "Mechanic En Route to Location";
     case "repairing":
-      return "Repair in Progress";
+      return "Ongoing • Repair in Progress";
     case "awaiting_signoff":
-      return "Repair Finished • Your Sign-Off Required";
+      return "Mechanic Marked Complete • Review & Sign Off";
     case "completed":
-      return "Completed & Signed Off";
+      return "Completed";
     case "cancelled":
       return "Cancelled";
   }

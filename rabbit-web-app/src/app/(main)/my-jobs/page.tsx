@@ -301,8 +301,13 @@ export default function MyJobsPage() {
                   <td className="px-4 py-2 border-b">{item.vehicleNumber}</td>
                   <td className="px-4 py-2 border-b">
                     {(() => {
-                      if (item.finalDiagnosedAmount) {
-                        return `$${item.finalDiagnosedAmount} (Verified Work Order)`;
+                      if (item.totalPaidAmount || item.finalDiagnosedAmount) {
+                        const amt = item.totalPaidAmount || item.finalDiagnosedAmount;
+                        return `$${amt} (${
+                          (item.finalPayMode || "").toLowerCase() === "cod" || item.finalBargained
+                            ? "Labour + Arrival Paid"
+                            : "Total Charges"
+                        })`;
                       }
                       const offer =
                         getAcceptedOffer(item) ||

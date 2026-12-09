@@ -1,4 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
+"use client";
+
 import { useEffect, useState } from "react";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -6,83 +8,144 @@ import { calculateDistance } from "@/utils/calculateLatLng";
 import { HistoryItem, MechanicsOffer } from "@/types/types";
 import Link from "next/link";
 import {
-  CreditCard,
   Banknote,
   CheckCircle,
   Clock,
-  Wrench,
+  CreditCard,
+  Phone,
+  Play,
   ShieldCheck,
-  XCircle,
   Star,
+  UserCheck,
+  X,
+  XCircle,
 } from "lucide-react";
 import { JOB_STATUS, getJobPhase } from "@/lib/jobWorkflow";
-import { AppliedCommission, describeCommission, roundMoney } from "@/lib/commission";
+import { roundMoney } from "@/lib/commission";
+
+export interface CompletionMetrics {
+  arrival: number;
+  perHour: number;
+  hoursWorked: number;
+  perHourTotal: number;
+  fix: number;
+  upfrontPaid: number;
+  balanceDue: number;
+}
 
 interface RequestAcceptHistoryCardProps {
   mechanic: MechanicsOffer;
   jobDetails: HistoryItem;
   onAcceptOffer: () => void;
-  onPayment: () => void;
-  onCustomerSignOff?: () => void | Promise<void>;
-  /** True for the offer the customer accepted (drives all post-dispatch phases) */
+  onUpfrontPayment: () => void;
+  onStartJob: () => void;
+  onApproveCompletion: (params: {
+    finalPayMode: "Online" | "COD";
+    agreedFinalAmount: number;
+    metrics: CompletionMetrics;
+  }) => Promise<void>;
+  onRejectCompletion: (note: string) => Promise<void>;
   isAcceptedOffer?: boolean;
-  /** Plan-based service fee preview (before payment); null when not applicable */
-  serviceFeePreview?: AppliedCommission | null;
-  selectedPaymentMode: string;
-  setSelectedPaymentMode: (mode: string) => void;
   isProcessingPayment?: boolean;
+}
+
+function toDateObj(val: unknown): Date | null {
+  if (!val) return null;
+  if (val instanceof Date) return val;
+  if (typeof val === "string") {
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof val === "object") {
+    const v = val as { toDate?: () => Date; seconds?: number };
+    if (typeof v.toDate === "function") return v.toDate();
+    if (typeof v.seconds === "number") return new Date(v.seconds * 1000);
+  }
+  return null;
 }
 
 export default function RequestAcceptHistoryCard({
   mechanic,
   jobDetails,
   onAcceptOffer,
-  onPayment,
-  onCustomerSignOff,
+  onUpfrontPayment,
+  onStartJob,
+  onApproveCompletion,
+  onRejectCompletion,
   isAcceptedOffer = false,
-  serviceFeePreview = null,
-  selectedPaymentMode,
-  setSelectedPaymentMode,
   isProcessingPayment = false,
 }: RequestAcceptHistoryCardProps) {
-  const [workshopName, setWorkshopName] = useState<string>(
-    mechanic.workshopName || ""
-  );
-  const [isSigningOff, setIsSigningOff] = useState(false);
+  const [workshopName, setWorkshopName] = useState<string>(mechanic.workshopName || "");
+  const [signOffModalOpen, setSignOffModalOpen] = useState(false);
+  const [rejectModalOpen, setRejectModalOpen] = useState(false);
+  const [rejectNote, setRejectNote] = useState("");
+  const [finalPayMode, setFinalPayMode] = useState<"Online" | "COD">("Online");
+  const [agreedAmountStr, setAgreedAmountStr] = useState<string>("");
+  const [submittingAction, setSubmittingAction] = useState(false);
 
-  // Lifecycle phase only applies to the accepted work order
   const phase = isAcceptedOffer ? getJobPhase(jobDetails) : "open";
-  const finalAmount = Number(jobDetails.finalDiagnosedAmount) || 0;
-  // After payment the fee locked on the job is authoritative; before, the live preview
-  const feeRule = jobDetails.isPaid
-    ? jobDetails.customerServiceFeeRule ?? null
-    : serviceFeePreview;
-  const serviceFee = jobDetails.isPaid
-    ? Number(jobDetails.customerServiceFee) || 0
-    : serviceFeePreview?.amount || 0;
-  const totalDue = roundMoney(finalAmount + serviceFee);
-  const technicianName =
-    jobDetails.assignedMemberName || mechanic.assignedMemberName || "";
+  const arrival = Number(mechanic.arrivalCharges) || 0;
+  const perHour = Number(mechanic.perHourCharges) || 0;
+  const fix = Number(mechanic.fixPrice) || 0;
+  const isFixPriceJob = Boolean(jobDetails.fixPriceEnabled) || (arrival <= 0 && fix > 0);
+  const upfrontPayable = roundMoney(
+    isFixPriceJob ? (fix > 0 ? fix : arrival) : arrival > 0 ? arrival : fix
+  );
+
+  // Resolve completion breakdown from mechanic-submitted chargeBreakdown or live timer
+  const bd = jobDetails.chargeBreakdown || {};
+  const startDt = toDateObj(jobDetails.jobStartedAt || jobDetails.activeJobStartedAt);
+  const endDt = toDateObj(
+    jobDetails.mechanicCompletedAt || jobDetails.mechanicCompleteTime || jobDetails.repairFinishedAt
+  );
+  const durationMinutes =
+    typeof jobDetails.jobDurationMinutes === "number"
+      ? jobDetails.jobDurationMinutes
+      : startDt && endDt
+      ? Math.max(1, Math.round((endDt.getTime() - startDt.getTime()) / 60000))
+      : 0;
+  const hoursWorked = Number(
+    bd.hoursWorked ?? jobDetails.hoursWorked ?? (durationMinutes > 0 ? durationMinutes / 60 : perHour > 0 ? 1 : 0)
+  );
+  const resolvedArrival = Number(bd.arrivalCharges ?? arrival);
+  const resolvedPerHour = Number(bd.perHourCharges ?? perHour);
+  const resolvedFix = Number(bd.fixCharges ?? fix);
+  const perHourTotal = isFixPriceJob
+    ? 0
+    : roundMoney(Number(bd.perHourTotal ?? resolvedPerHour * hoursWorked));
+  const upfrontPaid = roundMoney(
+    Number(jobDetails.upfrontPaidAmount ?? (jobDetails.status >= 3 ? upfrontPayable : 0))
+  );
+  const balanceDue =
+    jobDetails.finalPaymentPaid || isFixPriceJob ? 0 : roundMoney(perHourTotal);
+
+  const metrics: CompletionMetrics = {
+    arrival: resolvedArrival,
+    perHour: resolvedPerHour,
+    hoursWorked,
+    perHourTotal,
+    fix: resolvedFix,
+    upfrontPaid,
+    balanceDue,
+  };
+
+  useEffect(() => {
+    if (signOffModalOpen && balanceDue > 0) {
+      setAgreedAmountStr(balanceDue.toFixed(2));
+      setFinalPayMode("Online");
+    }
+  }, [signOffModalOpen, balanceDue]);
 
   useEffect(() => {
     if (!mechanic.mId) return;
-
-    const fetchMechanicDetails = async () => {
-      try {
-        const mechanicDoc = await getDoc(doc(db, "Mechanics", mechanic.mId));
-        if (mechanicDoc.exists()) {
-          const data = mechanicDoc.data();
-          const wName = (data?.workshopName ?? "").toString().trim();
-          if (wName) {
-            setWorkshopName(wName);
-          }
+    getDoc(doc(db, "Mechanics", mechanic.mId))
+      .then((snap) => {
+        if (snap.exists()) {
+          const wName = String(snap.data()?.workshopName || "").trim();
+          if (wName) setWorkshopName(wName);
         }
-      } catch (error) {
-        console.error("Error fetching mechanic workshop details:", error);
-      }
-    };
-
-    fetchMechanicDetails();
+      })
+      .catch(() => {});
   }, [mechanic.mId]);
 
   const distance = calculateDistance(
@@ -92,53 +155,66 @@ export default function RequestAcceptHistoryCard({
     mechanic.longitude
   );
 
-  // Show workshopName if present, otherwise fallback to mName
   const displayName =
-    workshopName && workshopName.trim().length > 0
-      ? workshopName
-      : mechanic.mName;
+    workshopName && workshopName.trim().length > 0 ? workshopName : mechanic.mName;
+  const technicianName =
+    (jobDetails.assignedMemberName || mechanic.assignedMemberName || "").trim();
+  const technicianPhone =
+    (jobDetails.assignedMemberPhone || mechanic.assignedMemberPhone || mechanic.mNumber || "").trim();
+
+  const parsedAgreed = Number.parseFloat(agreedAmountStr);
+  const isAgreedValid =
+    balanceDue <= 0 || (Number.isFinite(parsedAgreed) && parsedAgreed > 0);
+  const resolvedAgreed = balanceDue > 0 && isAgreedValid ? roundMoney(parsedAgreed) : 0;
+  const liveTotalJobValue = roundMoney(upfrontPaid + resolvedAgreed);
+
+  const isCompletedCodOrBargained =
+    Boolean(jobDetails.finalBargained) ||
+    (jobDetails.finalPayMode || "").toLowerCase() === "cod" ||
+    (jobDetails.finalPayMode || "").toLowerCase() === "cash";
 
   return (
     <div className="bg-white rounded-xl shadow-lg p-6 hover:shadow-xl transition-shadow duration-300">
-      <div className="flex items-center gap-6">
-        <div className="relative">
-          <img
-            src={mechanic.mDp || "/profile.png"}
-            alt={displayName}
-            className="w-20 h-20 rounded-full object-cover border-4 border-pink-100"
-          />
-          <div className="absolute -bottom-2 -right-2 bg-green-500 p-1 rounded-full">
-            <div className="w-3 h-3 bg-green-500 rounded-full animate-pulse"></div>
-          </div>
-        </div>
+      {/* Header */}
+      <div className="flex items-center gap-5">
+        <img
+          src={mechanic.mDp || "/profile.png"}
+          alt={displayName}
+          className="w-20 h-20 rounded-full object-cover border-4 border-pink-100 shrink-0"
+        />
 
-        <div className="flex-1">
-          <h3 className="font-semibold text-xl text-gray-800">{displayName}</h3>
+        <div className="flex-1 min-w-0">
+          <h3 className="font-semibold text-xl text-gray-800 truncate">{displayName}</h3>
 
-          <div className="flex flex-wrap gap-3 mt-2">
-            <span className="bg-red-50 text-red-600 px-3 py-1.5 rounded-full text-sm font-medium shadow-sm">
-              <i className="fas fa-clock mr-1"></i>
+          {isAcceptedOffer && jobDetails.status >= JOB_STATUS.ARRIVAL_PAID && technicianName && (
+            <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-xs font-bold text-sky-800">
+              <UserCheck size={13} />
+              <span>
+                Technician: {technicianName}
+                {jobDetails.assignmentStatus === "en_route"
+                  ? " · En Route"
+                  : jobDetails.memberArrivedAtSite
+                  ? " · On Site"
+                  : ""}
+              </span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2 mt-2">
+            <span className="bg-red-50 text-red-600 px-3 py-1 rounded-full text-xs font-semibold">
               {mechanic.time} mins
             </span>
-            <span className="bg-blue-50 text-blue-600 px-3 py-1.5 rounded-full text-sm font-medium shadow-sm">
-              <i className="fas fa-map-marker-alt mr-1"></i>
+            <span className="bg-blue-50 text-blue-600 px-3 py-1 rounded-full text-xs font-semibold">
               {distance} miles
             </span>
-            <span className="bg-yellow-50 text-yellow-600 px-3 py-1.5 rounded-full text-sm font-medium shadow-sm flex items-center gap-1">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                className="h-4 w-4"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-              >
-                <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-              </svg>
-              {mechanic.rating}
+            <span className="bg-yellow-50 text-yellow-700 px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1">
+              <Star size={12} className="fill-yellow-500 text-yellow-500" />
+              {mechanic.rating || "4.8"}
             </span>
-            {mechanic.languages.map((lang, i) => (
+            {(mechanic.languages || []).map((lang, i) => (
               <span
                 key={i}
-                className="bg-gradient-to-r from-blue-50 to-indigo-50 text-blue-600 px-3 py-1 rounded-full text-sm font-medium shadow-sm"
+                className="bg-indigo-50 text-indigo-600 px-3 py-1 rounded-full text-xs font-semibold"
               >
                 {lang}
               </span>
@@ -147,270 +223,424 @@ export default function RequestAcceptHistoryCard({
         </div>
       </div>
 
-      <div className="flex flex-col md:flex-row justify-between gap-6 pt-2">
-        <div className="flex-1">
-          {/* Quote (before inspection) or Authorized Final Work Order (after) */}
-          <div className="mt-4 bg-gradient-to-r from-gray-50 to-gray-100 rounded-2xl p-5 border border-gray-200/80">
-            {isAcceptedOffer && finalAmount > 0 ? (
-              <div className="space-y-2">
-                <div className="text-[11px] font-extrabold uppercase tracking-wider text-gray-500">
-                  Authorized Final Work Order
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="font-extrabold text-sm text-gray-800 flex items-center gap-1.5">
-                    <Wrench size={15} className="text-[#58BB87]" />
-                    Verified Amount (parts + labor):
-                  </span>
-                  <span className="text-2xl font-black text-[#58BB87]">
-                    ${finalAmount.toFixed(2)}
-                  </span>
-                </div>
-                {serviceFee > 0 && (
-                  <>
-                    <div className="flex justify-between items-center text-xs text-gray-700">
-                      <span className="font-semibold">
-                        Platform service fee ({describeCommission(feeRule)}
-                        {feeRule?.planName ? ` · ${feeRule.planName}` : ""})
-                      </span>
-                      <span className="font-bold">+${serviceFee.toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between items-center border-t border-gray-200 pt-1.5">
-                      <span className="font-extrabold text-sm text-gray-900">
-                        {jobDetails.isPaid ? "Total Paid" : "Total Due"}
-                      </span>
-                      <span className="text-lg font-black text-gray-900">
-                        ${totalDue.toFixed(2)}
-                      </span>
-                    </div>
-                  </>
-                )}
-                {jobDetails.estimatedRepairMinutes ? (
-                  <div className="flex justify-between items-center text-xs text-gray-600">
-                    <span className="font-semibold">Estimated repair time:</span>
-                    <span className="font-bold">{jobDetails.estimatedRepairMinutes} min</span>
-                  </div>
-                ) : null}
-                {jobDetails.inspectionNotes && (
-                  <div className="pt-2 border-t border-gray-200 text-xs text-gray-700 bg-white/70 p-2.5 rounded-xl border border-gray-100">
-                    <span className="font-bold text-gray-900 block mb-0.5">
-                      Diagnostic Findings:
-                    </span>
-                    <span>{jobDetails.inspectionNotes}</span>
-                  </div>
-                )}
-              </div>
-            ) : jobDetails.fixPriceEnabled ? (
-              <div className="flex justify-between items-center">
-                <span className="font-semibold text-gray-700">Estimated Flat Price</span>
-                <span className="text-xl font-bold text-green-600">
-                  ${mechanic.fixPrice}
-                </span>
-              </div>
-            ) : (
-              <>
-                <div className="flex justify-between items-center">
-                  <span className="font-semibold text-gray-700">
-                    Estimated Arrival Charges
-                  </span>
-                  <span className="text-lg font-bold text-green-600">
-                    ${mechanic.arrivalCharges}
-                  </span>
-                </div>
-                <div className="border-t border-gray-200 my-2.5" />
-                <div className="flex justify-between items-center">
-                  <span className="font-semibold text-gray-700">
-                    Estimated Labor Rate
-                  </span>
-                  <span className="text-lg font-bold text-green-600">
-                    ${mechanic.perHourCharges}/hr
-                  </span>
-                </div>
-                <p className="mt-2 text-[11px] text-gray-500">
-                  Final amount is verified on site after inspection. No payment is taken before then.
-                </p>
-              </>
-            )}
+      {/* Pricing Summary */}
+      <div className="mt-4 bg-gradient-to-r from-gray-50 to-gray-100 rounded-2xl p-4 border border-gray-200/80 space-y-2 text-sm">
+        {isFixPriceJob ? (
+          <div className="flex justify-between items-center">
+            <span className="font-semibold text-gray-700">Fix Price</span>
+            <span className="text-lg font-bold text-green-600">${fix.toFixed(2)}</span>
           </div>
-        </div>
-
-        {/* Action panel driven by the job state machine */}
-        <div className="mt-4 flex flex-col justify-center items-end min-w-[260px]">
-          {/* Phase 1: quote received */}
-          {!isAcceptedOffer &&
-            jobDetails.status === JOB_STATUS.OPEN &&
-            mechanic.status === JOB_STATUS.QUOTED && (
-              <button
-                onClick={onAcceptOffer}
-                className="bg-gradient-to-r from-green-500 to-green-600 text-white px-8 py-3 rounded-2xl font-bold text-sm hover:from-green-600 hover:to-green-700 transform hover:scale-105 transition-all duration-200 shadow-lg hover:shadow-xl cursor-pointer"
-              >
-                Accept Offer & Dispatch
-              </button>
-            )}
-
-          {/* Phase 2: dispatched, en route (NO payment yet) */}
-          {phase === "en_route" && (
-            <div className="flex flex-col items-end gap-1.5 text-right bg-blue-50/80 border border-blue-200/80 p-3.5 rounded-2xl">
-              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-600 text-white text-xs font-black shadow-xs">
-                <span className="w-2 h-2 rounded-full bg-white animate-ping"></span>
-                Technician Dispatched • En Route
-              </span>
-              <p className="text-xs text-blue-900 font-semibold max-w-xs">
-                {`Technician ${technicianName || displayName} is on the way to your breakdown location. Payment unlocks after the on-site inspection.`}
-              </p>
+        ) : (
+          <>
+            <div className="flex justify-between items-center">
+              <span className="font-semibold text-gray-700">Arrival Charges</span>
+              <span className="font-bold text-green-600">${arrival.toFixed(2)}</span>
             </div>
+            <div className="flex justify-between items-center">
+              <span className="font-semibold text-gray-700">
+                {phase === "completed" && isCompletedCodOrBargained
+                  ? "Labour Charge"
+                  : "Per Hour Charges"}
+              </span>
+              <span className="font-bold text-green-600">
+                {phase === "completed" && (jobDetails.finalPaidAmount || 0) > 0
+                  ? `$${Number(jobDetails.finalPaidAmount).toFixed(2)}`
+                  : `$${perHour.toFixed(2)}/hr`}
+              </span>
+            </div>
+          </>
+        )}
+
+        {isAcceptedOffer && jobDetails.status >= JOB_STATUS.ARRIVAL_PAID && upfrontPaid > 0 && (
+          <div className="flex justify-between items-center text-xs pt-1 border-t border-gray-200 text-emerald-700 font-bold">
+            <span>Upfront Arrival Paid ({jobDetails.upfrontPayMode || "Online"})</span>
+            <span>${upfrontPaid.toFixed(2)}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Phase-driven Action Panel */}
+      <div className="mt-4 flex flex-col gap-3">
+        {/* Phase 0: Open quote → Accept Offer */}
+        {!isAcceptedOffer &&
+          jobDetails.status === JOB_STATUS.OPEN &&
+          mechanic.status === JOB_STATUS.QUOTED && (
+            <button
+              type="button"
+              onClick={onAcceptOffer}
+              className="w-full py-3 rounded-xl bg-green-600 hover:bg-green-700 text-white font-bold text-sm shadow-md transition cursor-pointer"
+            >
+              Accept Offer
+            </button>
           )}
 
-          {/* Phase 3: on site, diagnosing */}
-          {phase === "on_site_inspecting" && (
-            <div className="flex flex-col items-end gap-1.5 text-right bg-amber-50/80 border border-amber-200 p-3.5 rounded-2xl">
-              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-600 text-white text-xs font-black shadow-xs">
-                <Clock size={13} className="text-white" />
-                Technician On-Site: Diagnosing Vehicle
-              </span>
-              <p className="text-xs text-amber-900 font-semibold max-w-xs">
-                {technicianName || displayName} is inspecting your vehicle. The verified final work order will appear here shortly.
-              </p>
+        {/* Phase 2: Accepted → Upfront Stripe Payment ONLY (No COD!) */}
+        {phase === "awaiting_upfront_payment" && (
+          <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+              <span>Arrival Payment Required</span>
+              <span className="text-base text-[#F96176]">${upfrontPayable.toFixed(2)}</span>
             </div>
-          )}
+            <p className="text-xs text-amber-800">
+              Pay arrival charges via Stripe so the mechanic / team member can dispatch to your location.
+            </p>
+            <button
+              type="button"
+              disabled={isProcessingPayment}
+              onClick={onUpfrontPayment}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#F96176] hover:bg-[#e0485d] text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <CreditCard size={16} />
+              <span>
+                {isProcessingPayment
+                  ? "Redirecting to Stripe..."
+                  : `Pay Online $${upfrontPayable.toFixed(2)} (Stripe)`}
+              </span>
+            </button>
+          </div>
+        )}
 
-          {/* Phase 4: verified work order → payment */}
-          {phase === "awaiting_payment" && finalAmount > 0 && (
-            <div className="space-y-3 w-full max-w-xs bg-white border border-gray-200 p-4 rounded-2xl shadow-sm">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-gray-700">
-                Authorize & Pay Final Work Order
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedPaymentMode("cash")}
-                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                    selectedPaymentMode === "cash"
-                      ? "bg-[#58BB87] text-white shadow-md shadow-[#58BB87]/20"
-                      : "bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200"
-                  }`}
+        {/* Phase 3: En route (upfront paid) */}
+        {phase === "en_route" && (
+          <div className="p-4 rounded-2xl bg-blue-50/80 border border-blue-200 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-600 text-white text-xs font-bold">
+                <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+                {technicianName
+                  ? `Technician: ${technicianName}`
+                  : "Mechanic En Route"}
+              </span>
+              {technicianPhone && (
+                <a
+                  href={`tel:${technicianPhone}`}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#58BB87] hover:underline"
                 >
-                  <Banknote size={14} />
-                  <span>Cash (COD)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedPaymentMode("online")}
-                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                    selectedPaymentMode === "online"
-                      ? "bg-[#F96176] text-white shadow-md shadow-[#F96176]/20"
-                      : "bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200"
-                  }`}
-                >
-                  <CreditCard size={14} />
-                  <span>Online (Stripe)</span>
-                </button>
-              </div>
-
-              {selectedPaymentMode && (
-                <button
-                  type="button"
-                  onClick={onPayment}
-                  disabled={isProcessingPayment}
-                  className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-white transition shadow-md flex items-center justify-center gap-2 cursor-pointer ${
-                    selectedPaymentMode === "online"
-                      ? "bg-[#F96176] hover:bg-[#e04f63] shadow-[#F96176]/25"
-                      : "bg-[#58BB87] hover:bg-[#4ca877] shadow-[#58BB87]/25"
-                  } disabled:opacity-50`}
-                >
-                  {isProcessingPayment ? (
-                    <>
-                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Processing...</span>
-                    </>
-                  ) : selectedPaymentMode === "online" ? (
-                    <>
-                      <CreditCard size={14} />
-                      <span>Pay Online ${totalDue.toFixed(2)} (Stripe)</span>
-                    </>
-                  ) : (
-                    <>
-                      <Banknote size={14} />
-                      <span>Confirm Cash ${totalDue.toFixed(2)}</span>
-                    </>
-                  )}
-                </button>
+                  <Phone size={13} />
+                  <span>Call Mechanic</span>
+                </a>
               )}
             </div>
-          )}
+            <button
+              type="button"
+              onClick={onStartJob}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#58BB87] hover:bg-[#48a674] text-white font-bold text-xs shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Play size={14} />
+              <span>Mechanic Arrived • Start Job</span>
+            </button>
+          </div>
+        )}
 
-          {/* Phase 5: paid, repair in progress */}
-          {phase === "repairing" && (
-            <div className="flex flex-col items-end gap-1.5 text-right bg-emerald-50 border border-emerald-200 p-3.5 rounded-2xl">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-white border border-emerald-200 px-3 py-1 rounded-full shadow-xs">
-                <CheckCircle size={13} className="text-emerald-600" />
-                <span>
-                  Paid ${Number(jobDetails.paidAmount || totalDue).toFixed(2)} (
-                  {(jobDetails.payMode || "paid").toUpperCase()})
-                </span>
+        {/* Phase 4 (Ongoing): Repair in Progress */}
+        {phase === "repairing" && (
+          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-extrabold text-emerald-900 inline-flex items-center gap-1.5">
+                <Clock size={14} className="text-emerald-600" />
+                Ongoing • Repair in Progress
               </span>
-              <p className="text-xs text-emerald-900 font-medium">
-                Repair in progress. You will be asked to sign off once the technician finishes.
-              </p>
+              {technicianPhone && (
+                <a
+                  href={`tel:${technicianPhone}`}
+                  className="inline-flex items-center gap-1 font-bold text-[#58BB87] hover:underline"
+                >
+                  <Phone size={12} />
+                  <span>Call</span>
+                </a>
+              )}
             </div>
-          )}
+            <p className="text-emerald-800">
+              {technicianName || displayName} is actively servicing your vehicle. Once finished, you will confirm completion and settle any remaining labour balance here.
+            </p>
+          </div>
+        )}
 
-          {/* Phase 6: quality sign-off */}
-          {phase === "awaiting_signoff" && (
-            <div className="w-full max-w-sm bg-gradient-to-br from-emerald-50 to-teal-50 border-2 border-emerald-400 p-4 rounded-2xl shadow-lg flex flex-col gap-2.5">
-              <div className="flex items-center gap-2 text-emerald-950 font-black text-sm">
-                <ShieldCheck size={20} className="text-emerald-600 shrink-0" />
-                <span>Vehicle Repair Quality Sign-Off & Release</span>
-              </div>
-              <p className="text-xs text-emerald-900 font-medium">
-                Has the technician successfully completed all requested repairs to
-                your satisfaction and is the vehicle roadworthy?
-              </p>
+        {/* Phase 4 (Awaiting Customer Confirmation & Sign-Off / Bargaining) */}
+        {phase === "awaiting_signoff" && (
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50 to-amber-50 border-2 border-emerald-400 space-y-3 shadow-md">
+            <div className="flex items-center gap-2 text-emerald-950 font-black text-sm">
+              <ShieldCheck size={18} className="text-emerald-600 shrink-0" />
+              <span>Mechanic Marked Job Complete</span>
+            </div>
+            <p className="text-xs text-gray-700">
+              Review the time &amp; charges, adjust/agree on the labour amount if applicable, choose Online or Cash (COD), and confirm completion.
+            </p>
+            <div className="bg-white/80 rounded-xl p-2.5 text-xs space-y-1 border border-emerald-100">
+              {durationMinutes > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Duration:</span>
+                  <span className="font-bold text-gray-900">{durationMinutes} min</span>
+                </div>
+              )}
+              {balanceDue > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Calculated Labour Balance:</span>
+                  <span className="font-black text-[#F96176]">${balanceDue.toFixed(2)}</span>
+                </div>
+              )}
+            </div>
+            <div className="flex gap-2">
               <button
                 type="button"
-                disabled={isSigningOff}
-                onClick={async () => {
-                  setIsSigningOff(true);
-                  try {
-                    await onCustomerSignOff?.();
-                  } finally {
-                    setIsSigningOff(false);
-                  }
-                }}
-                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition shadow-md shadow-emerald-600/30 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                onClick={() => setRejectModalOpen(true)}
+                className="flex-1 py-2.5 px-3 rounded-xl border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold text-xs cursor-pointer"
               >
-                <CheckCircle size={15} />
-                <span>{isSigningOff ? "Signing off..." : "Yes, Approve & Sign Off Work Order"}</span>
+                Not Completed
+              </button>
+              <button
+                type="button"
+                onClick={() => setSignOffModalOpen(true)}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-[#58BB87] hover:bg-[#48a674] text-white font-bold text-xs shadow-sm cursor-pointer"
+              >
+                {balanceDue > 0
+                  ? `Pay $${balanceDue.toFixed(2)} & Close`
+                  : "Confirm & Close"}
               </button>
             </div>
-          )}
+          </div>
+        )}
 
-          {/* Completed: both parties can now rate each other */}
-          {phase === "completed" && (
-            <div className="flex flex-col items-end gap-2">
-              <div className="flex items-center gap-2 text-emerald-700 font-black text-sm bg-emerald-50 border border-emerald-200 px-4 py-2.5 rounded-2xl">
-                <CheckCircle size={18} className="text-emerald-600" />
-                <span>Job Completed & Signed Off</span>
-              </div>
-              <Link
-                href="/history"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl hover:bg-amber-100"
-              >
-                <Star size={13} />
-                <span>{jobDetails.reviewSubmitted ? "Edit Your Review" : "Rate the Technician"}</span>
-              </Link>
-            </div>
-          )}
-
-          {phase === "cancelled" && (
-            <div className="flex items-center gap-2 text-rose-700 font-bold text-sm bg-rose-50 border border-rose-200 px-4 py-2.5 rounded-2xl">
-              <XCircle size={18} />
+        {/* Phase 5: Completed */}
+        {phase === "completed" && (
+          <div className="flex items-center justify-between flex-wrap gap-2 bg-emerald-50 border border-emerald-200 p-3.5 rounded-2xl">
+            <div className="flex items-center gap-2 text-emerald-800 font-bold text-xs">
+              <CheckCircle size={16} className="text-emerald-600" />
               <span>
-                Cancelled{jobDetails.cancelReason ? `: ${jobDetails.cancelReason}` : ""}
+                Completed • Total Paid ${Number(jobDetails.totalPaidAmount ?? jobDetails.paidAmount ?? 0).toFixed(2)}
               </span>
             </div>
-          )}
-        </div>
+            <Link
+              href="/history"
+              className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl hover:bg-amber-100"
+            >
+              <Star size={12} />
+              <span>{jobDetails.reviewSubmitted ? "Edit Review" : "Rate Mechanic"}</span>
+            </Link>
+          </div>
+        )}
+
+        {phase === "cancelled" && (
+          <div className="flex items-center gap-2 text-rose-700 font-bold text-xs bg-rose-50 border border-rose-200 px-4 py-2.5 rounded-2xl">
+            <XCircle size={16} />
+            <span>
+              Cancelled{jobDetails.cancelReason ? `: ${jobDetails.cancelReason}` : ""}
+            </span>
+          </div>
+        )}
       </div>
+
+      {/* Customer Completion, Bargaining & Final Pay Modal */}
+      {signOffModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <h3 className="text-base font-bold text-gray-900">
+                Confirm Service Completion
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSignOffModalOpen(false)}
+                className="p-1.5 rounded-full hover:bg-gray-100 text-gray-400 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 space-y-1.5 text-xs">
+              {startDt && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Start:</span>
+                  <span className="font-semibold">{startDt.toLocaleString()}</span>
+                </div>
+              )}
+              {endDt && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Completed:</span>
+                  <span className="font-semibold">{endDt.toLocaleString()}</span>
+                </div>
+              )}
+              {durationMinutes > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Duration:</span>
+                  <span className="font-bold">{durationMinutes} min</span>
+                </div>
+              )}
+              <div className="border-t border-gray-200 my-1.5" />
+              {isFixPriceJob ? (
+                <div className="flex justify-between">
+                  <span className="text-gray-600">Fix Charges (Paid)</span>
+                  <span className="font-bold">${resolvedFix.toFixed(2)}</span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">Arrival Charges (Paid)</span>
+                    <span className="font-bold">${resolvedArrival.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">
+                      Labour ({hoursWorked.toFixed(2)}h × ${resolvedPerHour.toFixed(2)}/hr)
+                    </span>
+                    <span className="font-bold">${perHourTotal.toFixed(2)}</span>
+                  </div>
+                </>
+              )}
+              <div className="flex justify-between text-[#58BB87] font-semibold">
+                <span>Already Paid (Upfront)</span>
+                <span>-${upfrontPaid.toFixed(2)}</span>
+              </div>
+              <div className="border-t border-gray-200 my-1.5" />
+              <div className="flex justify-between font-bold text-sm">
+                <span>Total Job Value</span>
+                <span className="text-[#F96176]">${liveTotalJobValue.toFixed(2)}</span>
+              </div>
+            </div>
+
+            {balanceDue > 0 && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Agreed Labour Charge ($) — Editable if Bargained
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={agreedAmountStr}
+                    onChange={(e) => setAgreedAmountStr(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 text-sm font-bold text-gray-900 focus:outline-hidden focus:border-[#58BB87]"
+                  />
+                  {!isAgreedValid && (
+                    <p className="text-[11px] text-rose-600 font-semibold mt-1">
+                      Enter a valid amount greater than $0.00.
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                    Final Payment Method
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFinalPayMode("Online")}
+                      className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border cursor-pointer ${
+                        finalPayMode === "Online"
+                          ? "bg-[#F96176] text-white border-[#F96176]"
+                          : "bg-gray-50 text-gray-700 border-gray-200"
+                      }`}
+                    >
+                      <CreditCard size={14} />
+                      <span>Online (Stripe)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFinalPayMode("COD")}
+                      className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border cursor-pointer ${
+                        finalPayMode === "COD"
+                          ? "bg-[#58BB87] text-white border-[#58BB87]"
+                          : "bg-gray-50 text-gray-700 border-gray-200"
+                      }`}
+                    >
+                      <Banknote size={14} />
+                      <span>Cash / COD</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1.5">
+                    {finalPayMode === "COD"
+                      ? "Cash (COD) selected: $0 Admin Charges applied."
+                      : "Online (Stripe) selected: Admin Charges apply to the mechanic settlement."}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setSignOffModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!isAgreedValid || submittingAction || isProcessingPayment}
+                onClick={async () => {
+                  setSubmittingAction(true);
+                  try {
+                    await onApproveCompletion({
+                      finalPayMode,
+                      agreedFinalAmount: resolvedAgreed,
+                      metrics,
+                    });
+                    setSignOffModalOpen(false);
+                  } finally {
+                    setSubmittingAction(false);
+                  }
+                }}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-[#58BB87] hover:bg-[#48a674] text-white text-xs font-bold shadow-md disabled:opacity-50 cursor-pointer"
+              >
+                {submittingAction || isProcessingPayment
+                  ? "Processing..."
+                  : balanceDue > 0
+                  ? finalPayMode === "Online"
+                    ? `Pay $${resolvedAgreed.toFixed(2)} Online & Complete`
+                    : `Confirm $${resolvedAgreed.toFixed(2)} Cash (COD) & Complete`
+                  : "Confirm & Complete Job"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reject Completion Modal */}
+      {rejectModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
+            <h3 className="text-base font-bold text-gray-900">Report Incomplete Service</h3>
+            <p className="text-xs text-gray-600">
+              Let the mechanic know what still needs attention before closing the job.
+            </p>
+            <textarea
+              rows={3}
+              value={rejectNote}
+              onChange={(e) => setRejectNote(e.target.value)}
+              placeholder="e.g., Check engine light still on / leak remains"
+              className="w-full p-3 rounded-xl border border-gray-300 text-xs text-gray-900 focus:outline-hidden focus:border-rose-500"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submittingAction}
+                onClick={async () => {
+                  setSubmittingAction(true);
+                  try {
+                    await onRejectCompletion(
+                      rejectNote.trim() || "Customer requested additional inspection."
+                    );
+                    setRejectModalOpen(false);
+                    setRejectNote("");
+                  } finally {
+                    setSubmittingAction(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Send Back to Mechanic
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

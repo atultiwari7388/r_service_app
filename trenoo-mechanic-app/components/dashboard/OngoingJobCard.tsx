@@ -30,11 +30,12 @@ interface OngoingJobCardProps {
   job: FirestoreJob;
   currentUId: string;
   isOwner?: boolean;
-  onMarkArrived: (job: FirestoreJob) => void | Promise<void>;
-  onInspectClick: (job: FirestoreJob) => void;
-  onMarkRepairFinished: (job: FirestoreJob) => void | Promise<void>;
+  onStartJob?: (job: FirestoreJob) => void | Promise<void>;
+  onMarkOnMyWay?: (job: FirestoreJob) => void | Promise<void>;
+  onCompleteClick: (job: FirestoreJob) => void;
   onHandoverClick: (job: FirestoreJob) => void;
   onReassignClick: (job: FirestoreJob) => void;
+  onTrackClick: (job: FirestoreJob) => void;
   onCancelClick: (job: FirestoreJob) => void;
   onRateClick: (job: FirestoreJob) => void;
 }
@@ -43,24 +44,27 @@ export default function OngoingJobCard({
   job,
   currentUId,
   isOwner = true,
-  onMarkArrived,
-  onInspectClick,
-  onMarkRepairFinished,
+  onStartJob,
+  onMarkOnMyWay,
+  onCompleteClick,
   onHandoverClick,
   onReassignClick,
+  onTrackClick,
   onCancelClick,
   onRateClick,
 }: OngoingJobCardProps) {
   const [nowTime, setNowTime] = useState<number>(Date.now());
 
-  // How the signed-in mechanic relates to this job (only the ACCEPTED offer
-  // counts once dispatched, so another workshop's delegation never leaks in)
   const { relation, offer } = getJobRelation(job, currentUId);
   const phase = getJobPhase(job);
-  const isDelegated = isDelegatedOffer(offer);
-  const techName = (isDelegated && offer?.assignedMemberName) || "Technician";
-  const techPhone = isDelegated ? offer?.assignedMemberPhone || "" : "";
-  const techCity = (isDelegated && offer?.assignedMemberCity) || "";
+  const isDelegated = isDelegatedOffer(offer, job);
+  const techName =
+    (isDelegated && (job.assignedMemberName || offer?.assignedMemberName)) || "Technician";
+  const techPhone = isDelegated
+    ? job.assignedMemberPhone || offer?.assignedMemberPhone || ""
+    : "";
+  const techCity =
+    (isDelegated && (job.assignedMemberCity || offer?.assignedMemberCity)) || "";
   const isSupervisingOwner = isOwner && relation === "supervisor";
 
   // Refresh progress clock every 10 seconds while repairing
@@ -166,7 +170,9 @@ export default function OngoingJobCard({
                 ? "bg-emerald-50 border-emerald-200 text-emerald-700"
                 : phase === "cancelled" || offer?.status === JOB_STATUS.CANCELLED
                 ? "bg-rose-50 border-rose-200 text-rose-700"
-                : phase === "awaiting_payment" || phase === "open"
+                : phase === "awaiting_upfront_payment" ||
+                  phase === "awaiting_signoff" ||
+                  phase === "open"
                 ? "bg-amber-50 border-amber-200 text-amber-700"
                 : "bg-sky-50 border-sky-200 text-sky-700"
             }`}
@@ -301,12 +307,12 @@ export default function OngoingJobCard({
           </div>
         ) : null}
 
-        {/* Commission & net earning (locked when the work order was issued) */}
+        {/* Admin Charges & net earning (locked when the work order was settled) */}
         {job.finalDiagnosedAmount && typeof job.mechanicCommission === "number" ? (
           <div className="flex flex-col gap-1 border-t border-gray-200/60 pt-1.5">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-gray-500">
-                Platform commission ({describeCommission(job.mechanicCommissionRule)}
+                Admin Charges ({describeCommission(job.mechanicCommissionRule)}
                 {job.mechanicCommissionRule?.planName ? ` · ${job.mechanicCommissionRule.planName}` : ""}):
               </span>
               <span className="font-bold text-rose-600">
@@ -322,29 +328,14 @@ export default function OngoingJobCard({
           </div>
         ) : null}
 
-        {job.isPaid && (job.customerServiceFee || 0) > 0 && (
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-gray-500">Customer service fee (platform):</span>
-              <span className="font-bold text-gray-800">
-                ${(job.customerServiceFee || 0).toFixed(2)}
-              </span>
-            </div>
-            {job.payMode === "cash" && (
-              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
-                Cash collected ${(job.paidAmount || 0).toFixed(2)} includes the platform&apos;s
-                service fee and commission; this balance appears under Earnings &amp; Settlements.
-              </p>
-            )}
-          </div>
-        )}
-
         {job.isPaid && job.payMode && (
           <div className="flex items-center justify-between">
             <span className="font-semibold text-gray-500 flex items-center gap-1.5">
               <Banknote size={13} className="text-gray-400" /> Payment Mode:
             </span>
-            <span className="font-black text-gray-900">{job.payMode}</span>
+            <span className="font-black text-gray-900">
+              {job.finalPayMode ? `${job.payMode} / Final: ${job.finalPayMode}` : job.payMode}
+            </span>
           </div>
         )}
       </div>
@@ -355,9 +346,12 @@ export default function OngoingJobCard({
           <ExecutorActions
             job={job}
             offer={offer}
-            onMarkArrived={onMarkArrived}
-            onInspectClick={onInspectClick}
-            onMarkRepairFinished={onMarkRepairFinished}
+            currentUId={currentUId}
+            isMember={!isOwner}
+            onStartJob={onStartJob}
+            onMarkOnMyWay={onMarkOnMyWay}
+            onCompleteClick={onCompleteClick}
+            onAssignClick={isOwner ? onReassignClick : undefined}
             onHandoverClick={onHandoverClick}
           />
         )}
@@ -368,6 +362,7 @@ export default function OngoingJobCard({
             techName={techName}
             techPhone={techPhone}
             onReassignClick={onReassignClick}
+            onTrackClick={onTrackClick}
           />
         )}
 
@@ -376,29 +371,14 @@ export default function OngoingJobCard({
           <div className="flex items-center justify-between w-full gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 text-xs text-amber-700 font-semibold">
               <Clock size={14} className="text-amber-500" />
-              <span>
-                {isDelegated
-                  ? `Quote sent • ${techName} will be dispatched on acceptance`
-                  : "Offer sent. Awaiting driver confirmation..."}
-              </span>
+              <span>Offer sent. Awaiting driver confirmation...</span>
             </div>
-            <div className="flex items-center gap-2">
-              {isOwner && (
-                <button
-                  onClick={() => onReassignClick(job)}
-                  className="px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
-                >
-                  <UserCheck size={13} className="text-[#F96176]" />
-                  <span>Change Tech</span>
-                </button>
-              )}
-              <button
-                onClick={() => onCancelClick(job)}
-                className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[#F96176] font-bold text-xs transition cursor-pointer"
-              >
-                Withdraw Offer
-              </button>
-            </div>
+            <button
+              onClick={() => onCancelClick(job)}
+              className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[#F96176] font-bold text-xs transition cursor-pointer"
+            >
+              Withdraw Offer
+            </button>
           </div>
         )}
 

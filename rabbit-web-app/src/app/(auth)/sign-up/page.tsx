@@ -426,10 +426,18 @@ const Signup: React.FC = () => {
         throw new Error("User creation failed - no user returned");
       }
 
-      // Check if UID is already registered as a Mechanic
+      // Check if UID is already registered as a valid Mechanic (ignore partial stub docs)
       try {
         const mechanicDoc = await getDoc(doc(db, "Mechanics", user.uid));
-        if (mechanicDoc.exists()) {
+        const mechanicData = mechanicDoc.exists() ? mechanicDoc.data() : null;
+        const isValidMechanic = Boolean(
+          mechanicDoc.exists() &&
+            mechanicData &&
+            mechanicData.uid === user.uid &&
+            (String(mechanicData.email || "").trim() ||
+              String(mechanicData.userName || "").trim())
+        );
+        if (isValidMechanic) {
           await auth.signOut();
           setError(
             "This email is registered with a mechanic account. Please try with another email."

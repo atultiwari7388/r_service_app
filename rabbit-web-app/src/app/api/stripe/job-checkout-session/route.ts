@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { stripe, getAppBaseUrl } from "@/lib/stripe";
 import { db } from "@/lib/firebase";
 import { doc, getDoc } from "firebase/firestore";
-import { canPay, getAcceptedOffer, type WorkflowJob } from "@/lib/jobWorkflow";
+import {
+  canCustomerSignOff,
+  canPayUpfront,
+  getAcceptedOffer,
+  type WorkflowJob,
+} from "@/lib/jobWorkflow";
 import { roundMoney } from "@/lib/commission";
 
 interface JobCheckoutRequestBody {
@@ -11,7 +16,15 @@ interface JobCheckoutRequestBody {
   mechanicId: string;
   mechanicName?: string;
   serviceName?: string;
+  paymentStage?: "upfront" | "final";
   amount: number;
+  calculatedAmount?: number;
+  upfrontAmount?: number;
+  hoursWorked?: number;
+  perHourCharges?: number;
+  perHourTotal?: number;
+  arrivalCharges?: number;
+  fixCharges?: number;
   currency?: string;
   userEmail?: string;
   originUrl?: string;
@@ -26,7 +39,15 @@ export async function POST(req: Request) {
       mechanicId,
       mechanicName = "Assigned Mechanic",
       serviceName = "Roadside Assistance",
+      paymentStage = "upfront",
       amount,
+      calculatedAmount,
+      upfrontAmount,
+      hoursWorked,
+      perHourCharges,
+      perHourTotal,
+      arrivalCharges,
+      fixCharges,
       currency = "USD",
       userEmail,
       originUrl,
@@ -39,59 +60,65 @@ export async function POST(req: Request) {
       );
     }
 
-    let numAmount = typeof amount === "number" ? amount : parseFloat(String(amount || "0"));
+    let numAmount = roundMoney(
+      typeof amount === "number" ? amount : parseFloat(String(amount || "0"))
+    );
 
-    // The charge must equal the technician's verified final work order.
-    // Re-read the job server-side so a tampered client amount is never charged.
-    {
-      const rawId = jobId.replace(/^#/, "");
-      let jobData: (WorkflowJob & Record<string, any>) | null = null;
-      for (const candidate of [`#${rawId}`, rawId]) {
-        try {
-          const snap = await getDoc(doc(db, "jobs", candidate));
-          if (snap.exists()) {
-            jobData = snap.data() as WorkflowJob & Record<string, any>;
-            break;
-          }
-        } catch (readErr) {
-          console.warn(`job-checkout-session: could not read jobs/${candidate}:`, readErr);
+    const rawId = jobId.replace(/^#/, "");
+    let jobData: (WorkflowJob & Record<string, any>) | null = null;
+    for (const candidate of [`#${rawId}`, rawId]) {
+      try {
+        const snap = await getDoc(doc(db, "jobs", candidate));
+        if (snap.exists()) {
+          jobData = snap.data() as WorkflowJob & Record<string, any>;
+          break;
         }
+      } catch (readErr) {
+        console.warn(`job-checkout-session: could not read jobs/${candidate}:`, readErr);
+      }
+    }
+
+    if (jobData) {
+      const accepted = getAcceptedOffer(jobData) as Record<string, any> | undefined;
+      if (!accepted || accepted.mId !== mechanicId) {
+        return NextResponse.json(
+          { error: "Mechanic does not match the accepted offer." },
+          { status: 409 }
+        );
       }
 
-      if (jobData) {
-        if (!canPay(jobData)) {
+      if (paymentStage === "upfront") {
+        if (!canPayUpfront(jobData)) {
           return NextResponse.json(
             {
-              error: jobData.isPaid
-                ? "This work order is already paid."
-                : "Payment unlocks after the technician submits the on-site inspection.",
+              error:
+                jobData.status >= 3
+                  ? "Arrival / upfront charges are already paid."
+                  : "Upfront payment unlocks once you accept an offer.",
             },
             { status: 409 }
           );
         }
-        const accepted = getAcceptedOffer(jobData);
-        if (!accepted || accepted.mId !== mechanicId) {
+
+        const arrival = Number(accepted.arrivalCharges) || 0;
+        const fix = Number(accepted.fixPrice) || 0;
+        const isFix = Boolean(jobData.fixPriceEnabled) || (arrival <= 0 && fix > 0);
+        const authoritative = isFix ? (fix > 0 ? fix : arrival) : arrival > 0 ? arrival : fix;
+        if (authoritative > 0) {
+          numAmount = roundMoney(authoritative);
+        }
+      } else {
+        // Final completion stage: allow customer bargained/agreed positive amount
+        if (!canCustomerSignOff(jobData)) {
           return NextResponse.json(
-            { error: "Mechanic does not match the accepted work order." },
+            { error: "Final payment unlocks once the mechanic marks the job complete." },
             { status: 409 }
           );
         }
-        // Verified work order + the plan service fee locked on the job just before checkout
-        const lockedFee = Number(jobData.customerServiceFee);
-        numAmount = roundMoney(
-          Number(jobData.finalDiagnosedAmount) +
-            (Number.isFinite(lockedFee) && lockedFee > 0 ? lockedFee : 0)
-        );
-      } else {
-        console.warn(
-          "job-checkout-session: job not readable server-side; using client amount for",
-          jobId
-        );
       }
     }
 
     const unitAmountCents = Math.round(numAmount * 100);
-
     if (isNaN(unitAmountCents) || unitAmountCents <= 0) {
       return NextResponse.json(
         { error: "Invalid payment amount. Amount must be greater than $0.00." },
@@ -100,16 +127,12 @@ export async function POST(req: Request) {
     }
 
     const cleanEmail = (userEmail || "").trim();
-    const rawJobId = jobId.replace(/^#/, "");
     const jobDocId = jobId.startsWith("#") ? jobId : `#${jobId}`;
-
-    // Dynamic base app URL resolution (supports live deployed domains and localhost)
     const appUrl =
       originUrl && !originUrl.includes("localhost")
         ? originUrl.replace(/\/+$/, "")
         : getAppBaseUrl(req);
 
-    // Look up or create customer if email provided
     let customerId: string | undefined = undefined;
     if (cleanEmail) {
       try {
@@ -130,11 +153,13 @@ export async function POST(req: Request) {
           customerId = newCust.id;
         }
       } catch (custErr) {
-        console.warn("Stripe customer creation/lookup warning for job payment:", custErr);
+        console.warn("Stripe customer lookup warning:", custErr);
       }
     }
 
-    // Create ONE-TIME Payment Checkout Session (Non-recurring, mode: "payment")
+    const stageLabel =
+      paymentStage === "final" ? "Final Labour Balance" : "Arrival / Upfront Charges";
+
     const session = await stripe.checkout.sessions.create({
       customer: customerId,
       customer_email: customerId ? undefined : cleanEmail || undefined,
@@ -145,8 +170,8 @@ export async function POST(req: Request) {
           price_data: {
             currency: currency.toLowerCase(),
             product_data: {
-              name: `Service: ${serviceName}`,
-              description: `Job #${rawJobId} • Mechanic: ${mechanicName}`,
+              name: `${serviceName} (${stageLabel})`,
+              description: `Job #${rawId} • Mechanic: ${mechanicName}`,
             },
             unit_amount: unitAmountCents,
           },
@@ -155,18 +180,26 @@ export async function POST(req: Request) {
       ],
       metadata: {
         type: "job_payment",
-        jobId: rawJobId,
-        jobDocId: jobDocId,
-        effectiveUserId: effectiveUserId,
-        mechanicId: mechanicId,
-        mechanicName: mechanicName,
-        serviceName: serviceName,
+        paymentStage,
+        jobId: rawId,
+        jobDocId,
+        effectiveUserId,
+        mechanicId,
+        mechanicName,
+        serviceName,
         amountPaid: String(numAmount),
+        calculatedAmount: String(calculatedAmount ?? numAmount),
+        upfrontAmount: String(upfrontAmount ?? 0),
+        hoursWorked: String(hoursWorked ?? 0),
+        perHourCharges: String(perHourCharges ?? 0),
+        perHourTotal: String(perHourTotal ?? 0),
+        arrivalCharges: String(arrivalCharges ?? 0),
+        fixCharges: String(fixCharges ?? 0),
         currency: currency.toUpperCase(),
-        payMode: "online",
+        payMode: "Online",
       },
-      success_url: `${appUrl}/my-jobs/${rawJobId}?payment_success=true&session_id={CHECKOUT_SESSION_ID}&mechanicId=${mechanicId}`,
-      cancel_url: `${appUrl}/my-jobs/${rawJobId}?payment_cancelled=true`,
+      success_url: `${appUrl}/my-jobs/${rawId}?payment_success=true&payment_stage=${paymentStage}&session_id={CHECKOUT_SESSION_ID}&mechanicId=${mechanicId}&agreed_amount=${numAmount}`,
+      cancel_url: `${appUrl}/my-jobs/${rawId}?payment_cancelled=true`,
     });
 
     return NextResponse.json({

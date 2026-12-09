@@ -69,13 +69,12 @@ export default function EarningsPage() {
             <span>Earnings & Settlements</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mt-1">
-            Job Earnings & Platform Commission
+            Job Earnings &amp; Admin Charges
           </h1>
           <p className="text-sm text-gray-500 mt-1 max-w-3xl">
-            Commission comes from your subscription plan and is applied to each work order
-            once the customer signs off. Online payments are collected by the platform and paid
-            out to you; on cash jobs you collected the money, so the platform&apos;s service fee
-            and commission are owed back.
+            Admin Charges come from your subscription plan. Stage 1 applies to Arrival
+            Charges, and Stage 2 applies to Online Labour Charges (Cash/COD final
+            payments have $0 Admin Charges).
           </p>
         </div>
 
@@ -135,7 +134,7 @@ export default function EarningsPage() {
                       <th className="text-left py-3 px-4">Job</th>
                       <th className="text-left py-3 px-4">Technician</th>
                       <th className="text-right py-3 px-4">Work order</th>
-                      <th className="text-right py-3 px-4">Commission</th>
+                      <th className="text-right py-3 px-4">Admin Charges</th>
                       <th className="text-right py-3 px-4">Net earning</th>
                       <th className="text-left py-3 px-4">Paid via</th>
                       <th className="text-left py-3 px-4">Balance</th>

@@ -24,30 +24,27 @@ import {
   SubmitRatingParams,
 } from "@/types/job";
 import toast from "react-hot-toast";
-import {
-  AppliedCommission,
-  ZERO_COMMISSION,
-  resolveCommission,
-  roundMoney,
-} from "@/lib/commission";
-import { loadWorkshopCommissionConfig } from "@/lib/services/commissionService";
+import { roundMoney } from "@/lib/commission";
 import {
   JOB_STATUS,
   JobRelation,
-  canMarkArrived,
   canMarkRepairFinished,
-  canSubmitInspection,
+  canStartJob,
   getAcceptedOffer,
   getExecutingTechnicianId,
   getJobRelation,
   isTeamMemberProfile,
 } from "@/lib/jobWorkflow";
 
-/** Statuses in which a dispatched technician is actively working a job. */
+/** Statuses in which an accepted job is active for owner vs assigned team member. */
 const ACTIVE_EXECUTION_STATUSES: number[] = [
-  JOB_STATUS.DISPATCHED,
-  JOB_STATUS.ON_SITE,
-  JOB_STATUS.WORK_ORDER,
+  JOB_STATUS.ACCEPTED,
+  JOB_STATUS.ARRIVAL_PAID,
+  JOB_STATUS.ONGOING,
+];
+const MEMBER_EXECUTION_STATUSES: number[] = [
+  JOB_STATUS.ARRIVAL_PAID,
+  JOB_STATUS.ONGOING,
 ];
 
 /** Normalise Firestore Timestamp / Date / string / {seconds} into epoch ms (0 if unknown). */
@@ -337,10 +334,15 @@ export function useMechanicDashboard() {
             assignedMemberName: data.assignedMemberName,
             assignedMemberPhone: data.assignedMemberPhone,
             assignedMemberCity: data.assignedMemberCity,
+            assignedByOwnerId: data.assignedByOwnerId,
+            assignmentHistory: data.assignmentHistory,
+            memberLiveLocation: data.memberLiveLocation,
+            memberArrivedAtSite: data.memberArrivedAtSite,
             ownerId: data.ownerId,
             mechanicId: data.mechanicId,
             estimatedRepairMinutes: data.estimatedRepairMinutes,
             activeJobStartedAt: data.activeJobStartedAt,
+            jobStartedAt: data.jobStartedAt,
             handoverRequested: data.handoverRequested,
             handoverReason: data.handoverReason,
             handoverRequestedAt: data.handoverRequestedAt,
@@ -350,10 +352,22 @@ export function useMechanicDashboard() {
             inspectionCompletedAt: data.inspectionCompletedAt,
             repairCompletedByTechnician: data.repairCompletedByTechnician,
             repairFinishedAt: data.repairFinishedAt,
+            mechanicCompletedAt: data.mechanicCompletedAt,
+            mechanicCompleteTime: data.mechanicCompleteTime,
+            jobDurationMinutes: data.jobDurationMinutes,
+            hoursWorked: data.hoursWorked,
+            chargeBreakdown: data.chargeBreakdown,
             customerSignOff: data.customerSignOff,
             customerSignOffAt: data.customerSignOffAt,
+            customerSignOffRejected: data.customerSignOffRejected,
+            customerSignOffNote: data.customerSignOffNote,
             isPaid: data.isPaid,
             paidAmount: data.paidAmount,
+            upfrontPaidAmount: data.upfrontPaidAmount,
+            upfrontPayMode: data.upfrontPayMode,
+            finalPayMode: data.finalPayMode,
+            finalPaidAmount: data.finalPaidAmount,
+            finalPaymentPaid: data.finalPaymentPaid,
             paidAt: data.paidAt,
             assignmentStatus: data.assignmentStatus,
             memberAcceptedAt: data.memberAcceptedAt,
@@ -492,7 +506,7 @@ export function useMechanicDashboard() {
       return allJobs
         .filter(
           (job) =>
-            ACTIVE_EXECUTION_STATUSES.includes(job.status) &&
+            MEMBER_EXECUTION_STATUSES.includes(job.status) &&
             getJobRelation(job, currentUId).relation === "executor"
         )
         .map(withDistance);
@@ -573,7 +587,10 @@ export function useMechanicDashboard() {
       .filter((job) => {
         const { relation, offer } = getJobRelation(job, currentUId);
         if (relation === "executor" || relation === "supervisor") {
-          return ACTIVE_EXECUTION_STATUSES.includes(job.status);
+          const allowed = isMember
+            ? MEMBER_EXECUTION_STATUSES
+            : ACTIVE_EXECUTION_STATUSES;
+          return allowed.includes(job.status);
         }
         if (relation === "bidder") {
           return (
@@ -787,14 +804,16 @@ export function useMechanicDashboard() {
     }
   };
 
-  // ─── Phase 1: Workshop owner submits a quote (optionally delegated) ─────────
+  // ─── Phase 1: Workshop owner submits a quote (assignment unlocks after arrival payment) ─
   const submitOffer = async (params: SubmitOfferParams) => {
     if (!currentUId) {
       toast.error("Please sign in as a mechanic first");
       return;
     }
     if (isMember) {
-      toast.error("Team members cannot quote on jobs. Your workshop owner dispatches jobs to you.");
+      toast.error(
+        "Team members cannot quote on jobs. Your workshop owner dispatches jobs to you."
+      );
       return;
     }
 
@@ -805,18 +824,7 @@ export function useMechanicDashboard() {
       perHourCharges,
       fixPrice,
       arrivalTime,
-      assignedMemberId,
-      assignedMemberName,
-      assignedMemberCity,
-      assignedMemberPhone,
     } = params;
-
-    const isAssigned = Boolean(
-      assignedMemberId &&
-        assignedMemberId.trim() !== "" &&
-        assignedMemberId !== "self" &&
-        assignedMemberId !== currentUId
-    );
 
     const offerPayload: Record<string, any> = {
       mId: currentUId,
@@ -842,15 +850,8 @@ export function useMechanicDashboard() {
         : ["English"],
       mechanicAddress: currentAddress || "",
       offerAcceptedDate: Timestamp.now(),
-      isAssignedByOwner: isAssigned,
+      isAssignedByOwner: false,
     };
-
-    if (isAssigned) {
-      offerPayload.assignedMemberId = assignedMemberId;
-      offerPayload.assignedMemberName = (assignedMemberName || "").trim();
-      offerPayload.assignedMemberCity = (assignedMemberCity || "").trim();
-      offerPayload.assignedMemberPhone = (assignedMemberPhone || "").trim();
-    }
 
     const cleanOffer = sanitizeFirestoreData(offerPayload) as MechanicOffer;
 
@@ -864,11 +865,6 @@ export function useMechanicDashboard() {
           throw new Error("Your workshop has already quoted on this request.");
         }
 
-        // NOTE: only the offer is written here. Top-level dispatch fields
-        // (assignedMemberId, etc.) are written by the customer app when THIS
-        // offer is accepted; writing them now would let the last bidder
-        // overwrite them. `ownerId` on the job is the customer's fleet owner and
-        // must never be touched by the mechanic app.
         await updateDoc(doc(db, "jobs", job.id), {
           mechanicsOffer: arrayUnion(cleanOffer),
         });
@@ -901,129 +897,163 @@ export function useMechanicDashboard() {
           }
         }
       },
-      isAssigned && assignedMemberName
-        ? `Quote submitted. ${assignedMemberName} will be dispatched if the driver accepts.`
-        : "Offer submitted to driver successfully!",
+      "Offer submitted to driver successfully!",
       "Failed to submit offer"
     );
   };
 
-  // ─── Phase 3: Technician arrives on site (status 2 → 3) ─────────────────────
-  const markArrivedAtSite = async (jobId: string) =>
+  // ─── Team Member: Mark On My Way + share live coordinates (without touching status) ─
+  const markOnMyWay = async (jobId: string) =>
     withToast(
+      async () => {
+        const { job, data } = await loadJob(jobId);
+        const { relation } = getJobRelation(job, currentUId);
+        if (relation !== "executor") {
+          throw new Error("Only the assigned technician can mark On My Way.");
+        }
+
+        const updates: Record<string, any> = {
+          assignmentStatus: "en_route",
+          assignmentUpdatedAt: Timestamp.now(),
+        };
+
+        // Best-effort live GPS coordinate capture for Track Member modal
+        if (typeof navigator !== "undefined" && navigator.geolocation) {
+          await new Promise<void>((resolve) => {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                const lat = pos.coords.latitude;
+                const lng = pos.coords.longitude;
+                const dKm =
+                  job.userLat && job.userLong
+                    ? calculateDistance(lat, lng, job.userLat, job.userLong)
+                    : 0;
+                updates.memberLiveLocation = {
+                  latitude: lat,
+                  longitude: lng,
+                  speed: pos.coords.speed || 0,
+                  heading: pos.coords.heading || 0,
+                  distanceKm: Math.round(dKm * 100) / 100,
+                  updatedAt: new Date().toISOString(),
+                };
+                if (currentUId) {
+                  updateDoc(doc(db, "Mechanics", currentUId), {
+                    location: { latitude: lat, longitude: lng },
+                  }).catch(() => {});
+                }
+                resolve();
+              },
+              () => resolve(),
+              { enableHighAccuracy: true, timeout: 4000, maximumAge: 10000 }
+            );
+          });
+        }
+
+        await syncJobAndHistories(job.id, job.userId || data.userId, data, updates);
+      },
+      "Marked as On My Way. Owner can now track your status.",
+      "Failed to mark On My Way"
+    );
+
+  // ─── Phase 3 → 4: Start Job (upfront arrival payment confirmed → active work) ─
+  const startJob = async (jobId: string) => {
+    const { job, accepted } = await withToast(
       () =>
         runFieldTransition(jobId, {
           allowed: ["executor"],
-          guard: canMarkArrived,
-          guardMessage: "Arrival can only be recorded while the job is en route.",
+          guard: canStartJob,
+          guardMessage: "Job can only be started after the customer pays arrival charges.",
           build: (_job, now) => ({
             job: {
-              status: JOB_STATUS.ON_SITE,
-              assignmentStatus: "inspecting",
+              status: JOB_STATUS.ONGOING,
+              assignmentStatus: "working",
+              memberArrivedAtSite: true,
+              memberArrivedAt: now,
               arrivedAtLocation: true,
               arrivedAt: now,
-            },
-            offer: { status: JOB_STATUS.ON_SITE, assignmentStatus: "inspecting" },
-          }),
-        }),
-      "Arrival recorded. Complete the on-site inspection.",
-      "Failed to mark arrival"
-    );
-
-  // ─── Phase 3 → 4: Inspection with verified final amount ─────────────────────
-  const submitInspectionAndQuote = async (
-    jobId: string,
-    params: {
-      finalAmount: number;
-      inspectionNotes: string;
-      estimatedMinutes: number;
-    }
-  ) => {
-    const finalAmount = Math.round(Number(params.finalAmount) * 100) / 100;
-    const notes = (params.inspectionNotes || "").trim();
-    const minutes = Math.round(Number(params.estimatedMinutes));
-
-    if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
-      toast.error("Enter a verified final amount greater than $0.");
-      throw new Error("Invalid final amount");
-    }
-    if (!notes) {
-      toast.error("Diagnostic notes are required.");
-      throw new Error("Missing diagnostic notes");
-    }
-    if (!Number.isFinite(minutes) || minutes <= 0) {
-      toast.error("Enter the estimated repair time in minutes.");
-      throw new Error("Invalid repair minutes");
-    }
-
-    // Lock the workshop owner's plan commission on this work order now, so the
-    // technician / owner see their net earning before the repair starts.
-    // Team members are billed on their workshop owner's plan (offer.mId).
-    let commissionRule: AppliedCommission = { ...ZERO_COMMISSION };
-    try {
-      const { job: current } = await loadJob(jobId);
-      const workshopOwnerId = getAcceptedOffer(current)?.mId;
-      const config = await loadWorkshopCommissionConfig(workshopOwnerId);
-      commissionRule = resolveCommission(config, current.selectedService, finalAmount, {
-        capAtBase: true,
-      });
-    } catch (err) {
-      console.warn("Commission lookup failed; it will be resolved at sign-off:", err);
-    }
-    const mechanicNetEarning = roundMoney(finalAmount - commissionRule.amount);
-
-    const { accepted } = await withToast(
-      () =>
-        runFieldTransition(jobId, {
-          allowed: ["executor"],
-          guard: canSubmitInspection,
-          guardMessage: "Inspection can only be submitted after arriving on site.",
-          build: (_job, now) => ({
-            job: {
-              status: JOB_STATUS.WORK_ORDER,
-              assignmentStatus: "awaiting_payment",
-              finalDiagnosedAmount: finalAmount,
-              inspectionNotes: notes,
-              inspectionCompletedAt: now,
-              estimatedRepairMinutes: minutes,
-              isPaid: false,
-              mechanicCommission: commissionRule.amount,
-              mechanicCommissionRule: commissionRule,
-              mechanicNetEarning,
+              jobStartedAt: now,
+              activeJobStartedAt: now,
+              repairCompletedByTechnician: false,
+              customerSignOff: false,
+              customerSignOffRejected: false,
             },
             offer: {
-              status: JOB_STATUS.WORK_ORDER,
-              assignmentStatus: "awaiting_payment",
-              finalDiagnosedAmount: finalAmount,
-              inspectionNotes: notes,
-              inspectionCompletedAt: now,
+              status: JOB_STATUS.ONGOING,
+              assignmentStatus: "working",
             },
           }),
         }),
-      "Inspection submitted. Final work order sent to the customer for payment.",
-      "Failed to submit inspection"
+      "Job started! Timer is running.",
+      "Failed to start job"
     );
 
-    await setTechnicianActiveJob(getExecutingTechnicianId(accepted), jobId, minutes);
+    await setTechnicianActiveJob(getExecutingTechnicianId(accepted, job), job.id);
   };
 
-  // ─── Phase 5: Repair finished (requires payment) ────────────────────────────
-  const markRepairFinished = async (jobId: string) => {
-    const { accepted } = await withToast(
+  // ─── Phase 4: Submit Completion for Customer Sign-Off (status stays 4) ──────
+  const submitCompletionForSignOff = async (
+    jobId: string,
+    params: {
+      arrivalCharges: number;
+      perHourCharges: number;
+      hoursWorked: number;
+      fixCharges: number;
+      durationMinutes: number;
+    }
+  ) => {
+    const perHourTotal = roundMoney(params.perHourCharges * params.hoursWorked);
+    const totalJobAmount = roundMoney(
+      params.arrivalCharges + perHourTotal + params.fixCharges
+    );
+    const nowIso = new Date().toISOString();
+    const d = new Date();
+    const dateStr = `${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+      d.getDate()
+    ).padStart(2, "0")}-${d.getFullYear()}`;
+
+    const { job, accepted } = await withToast(
       () =>
         runFieldTransition(jobId, {
           allowed: ["executor"],
           guard: canMarkRepairFinished,
-          guardMessage: "The repair can only be finished after the customer has paid.",
+          guardMessage: "Job must be active (status 4) before requesting customer sign-off.",
           build: (_job, now) => ({
-            job: { repairCompletedByTechnician: true, repairFinishedAt: now },
-            offer: { repairCompletedByTechnician: true, repairFinishedAt: now },
+            job: {
+              status: JOB_STATUS.ONGOING,
+              assignmentStatus: "awaiting_signoff",
+              repairCompletedByTechnician: true,
+              customerSignOff: false,
+              customerSignOffRejected: false,
+              mechanicCompletedAt: now,
+              mechanicCompleteDate: dateStr,
+              mechanicCompleteTime: nowIso,
+              repairFinishedAt: now,
+              jobDurationMinutes: params.durationMinutes,
+              hoursWorked: params.hoursWorked,
+              finalDiagnosedAmount: totalJobAmount,
+              chargeBreakdown: {
+                arrivalCharges: roundMoney(params.arrivalCharges),
+                perHourCharges: roundMoney(params.perHourCharges),
+                hoursWorked: params.hoursWorked,
+                perHourTotal,
+                fixCharges: roundMoney(params.fixCharges),
+                totalJobAmount,
+              },
+            },
+            offer: {
+              status: JOB_STATUS.ONGOING,
+              assignmentStatus: "awaiting_signoff",
+              repairCompletedByTechnician: true,
+              repairFinishedAt: now,
+              finalDiagnosedAmount: totalJobAmount,
+            },
           }),
         }),
-      "Repair marked finished. Waiting for the customer's quality sign-off.",
-      "Failed to mark repair finished"
+      "Sent for customer confirmation. Job closes once customer signs off.",
+      "Failed to submit job completion"
     );
-    await setTechnicianActiveJob(getExecutingTechnicianId(accepted), null);
+
+    await setTechnicianActiveJob(getExecutingTechnicianId(accepted, job), null);
   };
 
   // ─── Emergency handover (executing technician) ──────────────────────────────
@@ -1032,7 +1062,7 @@ export function useMechanicDashboard() {
       () =>
         runFieldTransition(jobId, {
           allowed: ["executor"],
-          guard: (job) => ACTIVE_EXECUTION_STATUSES.includes(job.status),
+          guard: (job) => MEMBER_EXECUTION_STATUSES.includes(job.status),
           guardMessage: "Handover is only possible on an active job.",
           build: (_job, now) => ({
             job: {
@@ -1048,32 +1078,37 @@ export function useMechanicDashboard() {
     );
   };
 
-  // ─── Reassign technician (workshop owner) ───────────────────────────────────
-  // member === null → owner takes the job back ("Self")
+  // ─── Assign / Reassign technician (workshop owner, status 3 or 4) ───────────
+  // Writes top-level assignment fields + history without mutating root `jobs.status`.
   const reassignJobMember = async (
     jobId: string,
-    member: { id: string; name: string; phone?: string; city?: string } | null
+    member: { id: string; name: string; phone?: string; city?: string } | null,
+    reason?: string
   ) =>
     withToast(
       async () => {
         const { job, data } = await loadJob(jobId);
-        const { relation, offer } = getJobRelation(job, currentUId);
+        const { offer } = getJobRelation(job, currentUId);
         if (!offer || offer.mId !== currentUId) {
-          throw new Error("Only the workshop owner can reassign this job.");
+          throw new Error("Only the workshop owner can assign or change team members.");
         }
-        const isOpenBid = relation === "bidder" && job.status === JOB_STATUS.OPEN;
-        if (!isOpenBid && !ACTIVE_EXECUTION_STATUSES.includes(job.status)) {
-          throw new Error("This job can no longer be reassigned.");
+        if (!MEMBER_EXECUTION_STATUSES.includes(job.status)) {
+          throw new Error("Team member assignment unlocks once the customer pays arrival charges.");
         }
-        if (job.isPaid && job.repairCompletedByTechnician) {
-          throw new Error("Repair is already finished; reassignment is not needed.");
+        if (job.repairCompletedByTechnician) {
+          throw new Error("Completion already submitted; team member cannot be changed.");
         }
 
         const target = offer as MechanicOffer;
-        const previousTechId = getExecutingTechnicianId(target);
+        const previousTechId = getExecutingTechnicianId(target, job);
+        const prevName = job.assignedMemberName || target.assignedMemberName || "";
         const delegate = member && member.id !== currentUId ? member : null;
+        const isReassign = Boolean(
+          previousTechId &&
+            previousTechId !== currentUId &&
+            delegate?.id !== previousTechId
+        );
 
-        // Rebuild the offer without stale member fields when reverting to self
         const {
           assignedMemberId: _oldId,
           assignedMemberName: _oldName,
@@ -1089,6 +1124,7 @@ export function useMechanicDashboard() {
               assignedMemberPhone: delegate.phone || "",
               assignedMemberCity: delegate.city || "",
               isAssignedByOwner: true,
+              assignmentStatus: "assigned",
             }
           : { ...offerBase, isAssignedByOwner: false };
 
@@ -1096,34 +1132,55 @@ export function useMechanicDashboard() {
           o === target ? nextOffer : o
         );
 
-        const updates: Record<string, unknown> = { mechanicsOffer };
-        if (!isOpenBid) {
-          Object.assign(updates, {
-            assignedMemberId: delegate ? delegate.id : deleteField(),
-            assignedMemberName: delegate ? delegate.name : deleteField(),
-            assignedMemberPhone: delegate ? delegate.phone || "" : deleteField(),
-            assignedMemberCity: delegate ? delegate.city || "" : deleteField(),
-            isAssignedByOwner: Boolean(delegate),
-            handoverRequested: false,
-            reassignedFromMemberId: previousTechId || null,
-            reassignedAt: Timestamp.now(),
+        const existingHistory = Array.isArray(data?.assignmentHistory)
+          ? [...data.assignmentHistory]
+          : [];
+        if (delegate) {
+          existingHistory.push({
+            fromMemberId: previousTechId === currentUId ? "" : previousTechId,
+            fromMemberName: prevName,
+            toMemberId: delegate.id,
+            toMemberName: delegate.name,
+            assignedByOwnerId: currentUId,
+            changedAt: new Date().toISOString(),
+            ...(reason ? { reason } : {}),
           });
         }
 
+        const updates: Record<string, unknown> = {
+          mechanicsOffer,
+          assignedMemberId: delegate ? delegate.id : deleteField(),
+          assignedMemberName: delegate ? delegate.name : deleteField(),
+          assignedMemberPhone: delegate ? delegate.phone || "" : deleteField(),
+          assignedMemberCity: delegate ? delegate.city || "" : deleteField(),
+          assignedByOwnerId: delegate ? currentUId : deleteField(),
+          assignedAt: delegate ? Timestamp.now() : deleteField(),
+          assignmentStatus: delegate ? "assigned" : deleteField(),
+          memberArrivedAtSite: false,
+          memberArrivedAt: null,
+          memberLiveLocation: null,
+          isAssignedByOwner: Boolean(delegate),
+          handoverRequested: false,
+          assignmentHistory: existingHistory,
+          reassignedFromMemberId: previousTechId || null,
+          reassignedAt: Timestamp.now(),
+          ...(isReassign
+            ? { reassignmentReason: reason || "Reassigned by workshop owner" }
+            : {}),
+        };
+
         await syncJobAndHistories(job.id, job.userId || data.userId, data, updates);
 
-        if (!isOpenBid) {
-          const nextTechId = delegate ? delegate.id : currentUId;
-          if (previousTechId && previousTechId !== nextTechId) {
-            await setTechnicianActiveJob(previousTechId, null);
-          }
-          if (job.status === JOB_STATUS.WORK_ORDER) {
-            await setTechnicianActiveJob(nextTechId, job.id, job.estimatedRepairMinutes);
-          }
+        const nextTechId = delegate ? delegate.id : currentUId;
+        if (previousTechId && previousTechId !== nextTechId) {
+          await setTechnicianActiveJob(previousTechId, null);
+        }
+        if (job.status === JOB_STATUS.ONGOING) {
+          await setTechnicianActiveJob(nextTechId, job.id);
         }
       },
-      member ? `Job reassigned to ${member.name}.` : "Job reassigned to you (Self).",
-      "Failed to reassign job"
+      member ? `Job assigned to ${member.name}.` : "Job reassigned to you (Self).",
+      "Failed to update team assignment"
     );
 
   // ─── Cancel ─────────────────────────────────────────────────────────────────
@@ -1154,9 +1211,9 @@ export function useMechanicDashboard() {
         if (!ACTIVE_EXECUTION_STATUSES.includes(job.status)) {
           throw new Error("This job can no longer be cancelled.");
         }
-        if (job.isPaid) {
+        if (job.upfrontPaidAmount || job.status >= JOB_STATUS.ARRIVAL_PAID) {
           throw new Error(
-            "The customer has already paid for this work order. Contact support to cancel and refund."
+            "The customer has already paid arrival charges. Contact support to cancel and refund."
           );
         }
 
@@ -1253,9 +1310,9 @@ export function useMechanicDashboard() {
     submitOffer,
     cancelJob,
     submitRating,
-    markArrivedAtSite,
-    submitInspectionAndQuote,
-    markRepairFinished,
+    markOnMyWay,
+    startJob,
+    submitCompletionForSignOff,
     requestEmergencyHandover,
     reassignJobMember,
   };

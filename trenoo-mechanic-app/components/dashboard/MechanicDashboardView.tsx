@@ -31,7 +31,8 @@ import OngoingJobCard from "./OngoingJobCard";
 import JobOfferModal from "./JobOfferModal";
 import CancelReasonModal from "./CancelReasonModal";
 import DriverRatingModal from "./DriverRatingModal";
-import InspectionAndQuoteModal from "./InspectionAndQuoteModal";
+import CompleteJobSignOffModal from "./CompleteJobSignOffModal";
+import TrackMemberModal from "./TrackMemberModal";
 import EmergencyHandoverModal from "./EmergencyHandoverModal";
 import ReassignMemberModal from "./ReassignMemberModal";
 import { FirestoreJob } from "@/types/job";
@@ -84,9 +85,9 @@ export default function MechanicDashboardView() {
     submitOffer,
     cancelJob,
     submitRating,
-    markArrivedAtSite,
-    submitInspectionAndQuote,
-    markRepairFinished,
+    markOnMyWay,
+    startJob,
+    submitCompletionForSignOff,
     requestEmergencyHandover,
     reassignJobMember,
     currentUId,
@@ -108,22 +109,16 @@ export default function MechanicDashboardView() {
     null
   );
   const [rateModalJob, setRateModalJob] = useState<FirestoreJob | null>(null);
-  const [inspectModalJob, setInspectModalJob] = useState<FirestoreJob | null>(
+  const [completeModalJob, setCompleteModalJob] = useState<FirestoreJob | null>(
     null
   );
+  const [trackModalJob, setTrackModalJob] = useState<FirestoreJob | null>(null);
   const [handoverModalJob, setHandoverModalJob] = useState<FirestoreJob | null>(
     null
   );
   const [reassignModalJob, setReassignModalJob] = useState<FirestoreJob | null>(
     null
   );
-
-  // Phase 3: record arrival, then open the inspection modal automatically.
-  // The modal only opens once the arrival write succeeded.
-  const handleArrived = async (j: FirestoreJob) => {
-    await markArrivedAtSite(j.id);
-    setInspectModalJob({ ...j, status: 3, arrivedAtLocation: true });
-  };
 
   // Filter jobs by search
   const filterBySearch = (list: FirestoreJob[]) => {
@@ -645,11 +640,12 @@ export default function MechanicDashboardView() {
                           currentUId={currentUId}
                           isMember={isMember}
                           onInterested={(j) => setOfferJob(j)}
-                          onMarkArrived={handleArrived}
-                          onInspectClick={(j) => setInspectModalJob(j)}
-                          onMarkRepairFinished={(j) => markRepairFinished(j.id)}
+                          onStartJob={(j) => startJob(j.id)}
+                          onMarkOnMyWay={(j) => markOnMyWay(j.id)}
+                          onCompleteClick={(j) => setCompleteModalJob(j)}
                           onHandoverClick={(j) => setHandoverModalJob(j)}
                           onReassignClick={(j) => setReassignModalJob(j)}
+                          onTrackClick={(j) => setTrackModalJob(j)}
                         />
                       ))}
                     </div>
@@ -683,11 +679,12 @@ export default function MechanicDashboardView() {
                             job={job}
                             currentUId={currentUId}
                             isOwner={isOwner}
-                            onMarkArrived={handleArrived}
-                            onInspectClick={(j) => setInspectModalJob(j)}
-                            onMarkRepairFinished={(j) => markRepairFinished(j.id)}
+                            onStartJob={(j) => startJob(j.id)}
+                            onMarkOnMyWay={(j) => markOnMyWay(j.id)}
+                            onCompleteClick={(j) => setCompleteModalJob(j)}
                             onHandoverClick={(j) => setHandoverModalJob(j)}
                             onReassignClick={(j) => setReassignModalJob(j)}
+                            onTrackClick={(j) => setTrackModalJob(j)}
                             onCancelClick={(j) => setCancelModalJob(j)}
                             onRateClick={(j) => setRateModalJob(j)}
                           />
@@ -738,11 +735,12 @@ export default function MechanicDashboardView() {
                             job={job}
                             currentUId={currentUId}
                             isOwner={isOwner}
-                            onMarkArrived={handleArrived}
-                            onInspectClick={(j) => setInspectModalJob(j)}
-                            onMarkRepairFinished={(j) => markRepairFinished(j.id)}
+                            onStartJob={(j) => startJob(j.id)}
+                            onMarkOnMyWay={(j) => markOnMyWay(j.id)}
+                            onCompleteClick={(j) => setCompleteModalJob(j)}
                             onHandoverClick={(j) => setHandoverModalJob(j)}
                             onReassignClick={(j) => setReassignModalJob(j)}
+                            onTrackClick={(j) => setTrackModalJob(j)}
                             onCancelClick={(j) => setCancelModalJob(j)}
                             onRateClick={(j) => setRateModalJob(j)}
                           />
@@ -786,18 +784,24 @@ export default function MechanicDashboardView() {
         isOwner={isOwner}
       />
 
-      {/* 2b. On-site Vehicle Inspection & Final Work Order Modal */}
-      <InspectionAndQuoteModal
-        job={inspectModalJob}
-        isOpen={Boolean(inspectModalJob)}
-        onClose={() => setInspectModalJob(null)}
-        currentOffer={
-          inspectModalJob ? getAcceptedOffer(inspectModalJob) : undefined
-        }
+      {/* 2b. Complete Job & Request Customer Sign-Off Modal */}
+      <CompleteJobSignOffModal
+        job={completeModalJob}
+        offer={completeModalJob ? getAcceptedOffer(completeModalJob) : undefined}
+        currentUId={currentUId}
+        isOpen={Boolean(completeModalJob)}
+        onClose={() => setCompleteModalJob(null)}
         onSubmit={async (params) => {
-          if (!inspectModalJob) return;
-          await submitInspectionAndQuote(inspectModalJob.id, params);
+          if (!completeModalJob) return;
+          await submitCompletionForSignOff(completeModalJob.id, params);
         }}
+      />
+
+      {/* 2c. Live Team Member Tracking Modal (Owner) */}
+      <TrackMemberModal
+        job={trackModalJob}
+        isOpen={Boolean(trackModalJob)}
+        onClose={() => setTrackModalJob(null)}
       />
 
       {/* 3. Emergency Handover Modal (Scenario 3) */}

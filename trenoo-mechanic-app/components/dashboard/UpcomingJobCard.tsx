@@ -27,11 +27,12 @@ interface UpcomingJobCardProps {
   currentUId?: string;
   isMember?: boolean;
   onInterested: (job: FirestoreJob) => void;
-  onMarkArrived?: (job: FirestoreJob) => void;
-  onInspectClick?: (job: FirestoreJob) => void;
+  onStartJob?: (job: FirestoreJob) => void | Promise<void>;
+  onMarkOnMyWay?: (job: FirestoreJob) => void | Promise<void>;
+  onCompleteClick?: (job: FirestoreJob) => void;
   onHandoverClick?: (job: FirestoreJob) => void;
-  onMarkRepairFinished?: (job: FirestoreJob) => void | Promise<void>;
   onReassignClick?: (job: FirestoreJob) => void;
+  onTrackClick?: (job: FirestoreJob) => void;
 }
 
 export default function UpcomingJobCard({
@@ -39,11 +40,12 @@ export default function UpcomingJobCard({
   currentUId,
   isMember = false,
   onInterested,
-  onMarkArrived,
-  onInspectClick,
+  onStartJob,
+  onMarkOnMyWay,
+  onCompleteClick,
   onHandoverClick,
-  onMarkRepairFinished,
   onReassignClick,
+  onTrackClick,
 }: UpcomingJobCardProps) {
   // Open request (owner can quote) vs. dispatched work order (field execution).
   // Team members NEVER get the open-request UI, whatever the job data says.
@@ -304,17 +306,21 @@ export default function UpcomingJobCard({
               <ExecutorActions
                 job={job}
                 offer={offer}
-                onMarkArrived={onMarkArrived}
-                onInspectClick={onInspectClick}
-                onMarkRepairFinished={onMarkRepairFinished}
+                currentUId={currentUId}
+                isMember={isMember}
+                onStartJob={onStartJob}
+                onMarkOnMyWay={onMarkOnMyWay}
+                onCompleteClick={onCompleteClick}
+                onAssignClick={!isMember ? onReassignClick : undefined}
                 onHandoverClick={onHandoverClick}
               />
             ) : (
               <SupervisorActions
                 job={job}
-                techName={offer?.assignedMemberName || "Technician"}
-                techPhone={offer?.assignedMemberPhone}
+                techName={job.assignedMemberName || offer?.assignedMemberName || "Technician"}
+                techPhone={job.assignedMemberPhone || offer?.assignedMemberPhone}
                 onReassignClick={onReassignClick}
+                onTrackClick={onTrackClick}
               />
             )}
           </div>

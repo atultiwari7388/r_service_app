@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe";
 import { db } from "@/lib/firebase";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
-import { getAcceptedOffer, type WorkflowJob } from "@/lib/jobWorkflow";
+import { JOB_STATUS, getAcceptedOffer, type WorkflowJob } from "@/lib/jobWorkflow";
 
 export async function POST(req: Request) {
   try {
@@ -15,7 +15,6 @@ export async function POST(req: Request) {
       );
     }
 
-    // 1. Verify payment status directly with Stripe API
     const session = await stripe.checkout.sessions.retrieve(sessionId);
 
     if (session.payment_status !== "paid" && session.status !== "complete") {
@@ -25,6 +24,8 @@ export async function POST(req: Request) {
       );
     }
 
+    const paymentStage =
+      session.metadata?.paymentStage === "final" ? "final" : "upfront";
     const rawJobId = jobId.replace(/^#/, "");
     const jobDocId = jobId.startsWith("#") ? jobId : `#${jobId}`;
     const targetUserId =
@@ -34,32 +35,66 @@ export async function POST(req: Request) {
     const targetMechanicId = mechanicId || session.metadata?.mechanicId;
     const amount = (session.amount_total || 0) / 100;
     const currency = (session.currency || "usd").toUpperCase();
+    const paymentIntentId =
+      typeof session.payment_intent === "string"
+        ? session.payment_intent
+        : session.payment_intent?.id || null;
+    const nowIso = new Date().toISOString();
 
-    // 2. Best-effort server write (won't fail verification if client handles permissions)
+    // Best-effort server write (client handler also syncs user history & settlements)
     try {
       const jobRef = doc(db, "jobs", jobDocId);
       const jobSnap = await getDoc(jobRef);
       if (jobSnap.exists()) {
         const jobData = jobSnap.data() as WorkflowJob & Record<string, any>;
-        // Payment never changes `status` (stays 4 = work order); it only flips
-        // isPaid so the technician can start the repair. Idempotent.
-        if (!jobData.isPaid) {
-          const accepted = getAcceptedOffer(jobData);
+        const accepted = getAcceptedOffer(jobData);
+
+        if (paymentStage === "upfront" && jobData.status < JOB_STATUS.ARRIVAL_PAID) {
           const updatedMechanicsOffer = (jobData.mechanicsOffer || []).map((offer) =>
             offer === accepted
-              ? { ...offer, isPaid: true, paidAmount: amount, assignmentStatus: "repairing" }
+              ? { ...offer, status: JOB_STATUS.ARRIVAL_PAID, isPaid: true, paidAmount: amount }
               : offer
           );
 
           await updateDoc(jobRef, {
-            payMode: "online",
+            status: JOB_STATUS.ARRIVAL_PAID,
+            payMode: "Online",
+            paymentStatus: "paid",
             isPaid: true,
             paidAmount: amount,
+            upfrontPaidAmount: amount,
+            upfrontPayMode: "Online",
+            upfrontPaymentStatus: "paid",
             paidCurrency: currency,
             stripeSessionId: session.id,
-            paidAt: new Date().toISOString(),
-            assignmentStatus: "repairing",
-            activeJobStartedAt: new Date(),
+            ...(paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}),
+            paidAt: nowIso,
+            mechanicsOffer: updatedMechanicsOffer,
+          });
+        } else if (paymentStage === "final" && !jobData.customerSignOff) {
+          const upfrontPaid = Number(jobData.upfrontPaidAmount ?? 0);
+          const totalPaid = Math.round((upfrontPaid + amount) * 100) / 100;
+          const updatedMechanicsOffer = (jobData.mechanicsOffer || []).map((offer) =>
+            offer === accepted
+              ? { ...offer, status: JOB_STATUS.COMPLETED, customerSignOff: true }
+              : offer
+          );
+
+          await updateDoc(jobRef, {
+            status: JOB_STATUS.COMPLETED,
+            customerSignOff: true,
+            customerSignOffRejected: false,
+            customerSignOffAt: new Date(),
+            completedAt: new Date(),
+            finalPayMode: "Online",
+            finalPaymentMethod: "stripe",
+            finalPaymentStatus: "paid",
+            finalPaidAmount: amount,
+            finalPaymentPaid: true,
+            paidAmount: totalPaid,
+            totalPaidAmount: totalPaid,
+            finalDiagnosedAmount: totalPaid,
+            ...(paymentIntentId ? { finalStripePaymentIntentId: paymentIntentId } : {}),
             mechanicsOffer: updatedMechanicsOffer,
           });
         }
@@ -71,21 +106,20 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true,
       verified: true,
+      paymentStage,
       jobId: rawJobId,
       jobDocId,
       targetUserId,
       targetMechanicId,
-      status: 4,
-      payMode: "online",
+      status: paymentStage === "final" ? JOB_STATUS.COMPLETED : JOB_STATUS.ARRIVAL_PAID,
+      payMode: "Online",
       isPaid: true,
       amount,
       currency,
       stripeSessionId: session.id,
-      stripePaymentIntentId:
-        typeof session.payment_intent === "string"
-          ? session.payment_intent
-          : session.payment_intent?.id || null,
-      paidAt: new Date().toISOString(),
+      stripePaymentIntentId: paymentIntentId,
+      metadata: session.metadata || {},
+      paidAt: nowIso,
     });
   } catch (err: any) {
     console.error("Error verifying job payment:", err);

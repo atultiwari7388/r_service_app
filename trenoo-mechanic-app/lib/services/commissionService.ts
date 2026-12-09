@@ -6,12 +6,16 @@ import {
   isSubscriptionActive,
 } from "@/lib/commission";
 
-type SubscriptionLike = {
-  planId?: string | null;
-  planName?: string | null;
-  status?: string | null;
-  commission?: PlanCommissionConfig | null;
-} | null | undefined;
+type SubscriptionLike =
+  | {
+      planId?: string | null;
+      planName?: string | null;
+      status?: string | null;
+      commission?: PlanCommissionConfig | null;
+      commissionSnapshot?: PlanCommissionConfig | null;
+    }
+  | null
+  | undefined;
 
 /** Live commission settings of a plan document (`subscriptionPlans/{planId}`). */
 export async function loadPlanCommissionConfig(
@@ -21,7 +25,11 @@ export async function loadPlanCommissionConfig(
   try {
     const snap = await getDoc(doc(db, "subscriptionPlans", planId));
     if (!snap.exists()) return null;
-    return extractCommissionConfig({ ...(snap.data() as PlanCommissionConfig), id: snap.id, name: snap.data()?.name });
+    return extractCommissionConfig({
+      ...(snap.data() as PlanCommissionConfig),
+      id: snap.id,
+      name: snap.data()?.name,
+    });
   } catch (err) {
     console.warn(`Could not load commission config for plan ${planId}:`, err);
     return null;
@@ -43,17 +51,42 @@ export async function resolveSubscriptionCommission(
   subscription: SubscriptionLike
 ): Promise<PlanCommissionConfig | null> {
   if (!subscription || !isSubscriptionActive(subscription)) return null;
-  if (subscription.commission) return subscription.commission;
+  const embedded = extractCommissionConfig(subscription);
+  if (embedded) return embedded;
   return loadPlanCommissionConfig(subscription.planId);
 }
 
-/** Workshop owner plan → mechanic commission config (team members use their owner's plan). */
+/**
+ * Resolves the workshop owner UID for `uid` (team members inherit their owner's
+ * wallet and subscription plan via `createdBy` or `ownerId`).
+ */
+export async function resolveMechanicOwnerId(uid?: string | null): Promise<string> {
+  const clean = (uid || "").trim();
+  if (!clean) return "";
+  try {
+    const snap = await getDoc(doc(db, "Mechanics", clean));
+    if (!snap.exists()) return clean;
+    const data = snap.data();
+    const isMember =
+      data?.isTeamMember === true ||
+      String(data?.role || "")
+        .trim()
+        .toLowerCase() === "member";
+    const ownerRef = String(data?.createdBy || data?.ownerId || "").trim();
+    return isMember && ownerRef ? ownerRef : clean;
+  } catch {
+    return clean;
+  }
+}
+
+/** Workshop owner plan → Admin Charges config (team members use their owner's plan). */
 export async function loadWorkshopCommissionConfig(
   workshopOwnerUid?: string | null
 ): Promise<PlanCommissionConfig | null> {
-  if (!workshopOwnerUid) return null;
+  const ownerId = await resolveMechanicOwnerId(workshopOwnerUid);
+  if (!ownerId) return null;
   try {
-    const snap = await getDoc(doc(db, "Mechanics", workshopOwnerUid));
+    const snap = await getDoc(doc(db, "Mechanics", ownerId));
     if (!snap.exists()) return null;
     return resolveSubscriptionCommission(snap.data()?.currentSubscription);
   } catch (err) {

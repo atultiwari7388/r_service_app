@@ -256,23 +256,60 @@ export default function CreateTeamMemberPage() {
         formData.memberPhoneNumber.trim() || "+10000000000";
       const autoVendorPassword = formData.memberPassword.trim() || "12345678";
 
-      // Check if email exists in Users collection (only if user provided an email or for non-vendor)
+      // Check if email exists in Users or Mechanics collection (case-insensitive)
       if (formData.memberEmail.trim()) {
-        const usersQuery = query(
-          collection(db, "Users"),
-          where("email", "==", formData.memberEmail.trim())
-        );
-        const usersSnapshot = await getDocs(usersQuery);
+        const trimmedMemberEmail = formData.memberEmail.trim();
+        const lowerMemberEmail = trimmedMemberEmail.toLowerCase();
 
-        // Check if email exists in Mechanics collection
-        const mechanicsQuery = query(
-          collection(db, "Mechanics"),
-          where("email", "==", formData.memberEmail.trim())
+        const userQueries = [
+          getDocs(
+            query(collection(db, "Users"), where("email", "==", trimmedMemberEmail))
+          ),
+          ...(lowerMemberEmail !== trimmedMemberEmail
+            ? [
+                getDocs(
+                  query(
+                    collection(db, "Users"),
+                    where("email", "==", lowerMemberEmail)
+                  )
+                ),
+              ]
+            : []),
+        ];
+        const mechanicQueries = [
+          getDocs(
+            query(
+              collection(db, "Mechanics"),
+              where("email", "==", trimmedMemberEmail)
+            )
+          ),
+          ...(lowerMemberEmail !== trimmedMemberEmail
+            ? [
+                getDocs(
+                  query(
+                    collection(db, "Mechanics"),
+                    where("email", "==", lowerMemberEmail)
+                  )
+                ),
+              ]
+            : []),
+        ];
+
+        const [usersSnaps, mechanicsSnaps] = await Promise.all([
+          Promise.all(userQueries),
+          Promise.all(mechanicQueries),
+        ]);
+
+        const existsInUsers = usersSnaps.some((s) => !s.empty);
+        const existsInMechanics = mechanicsSnaps.some((s) =>
+          s.docs.some((d) => {
+            const mData = d.data();
+            return Boolean(mData?.uid || mData?.userName);
+          })
         );
-        const mechanicsSnapshot = await getDocs(mechanicsQuery);
 
         // If email exists in either collection, show error
-        if (!usersSnapshot.empty || !mechanicsSnapshot.empty) {
+        if (existsInUsers || existsInMechanics) {
           toast.error("This email is already registered with another account");
           setIsLoading(false);
           return;
