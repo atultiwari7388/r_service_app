@@ -77,6 +77,18 @@ export default function AddVehiclePage() {
   const mechanicProfile = auth?.mechanicProfile;
 
   const [loading, setLoading] = useState<boolean>(false);
+  const [returnTo, setReturnTo] = useState<string>("/account/my-vehicles");
+
+  useEffect(() => {
+    try {
+      if (typeof window !== "undefined") {
+        const dest = new URLSearchParams(window.location.search).get("returnTo");
+        if (dest === "/team") {
+          setReturnTo("/team");
+        }
+      }
+    } catch {}
+  }, []);
   const [vehicleTypes, setVehicleTypes] = useState<string[]>(FALLBACK_VEHICLE_TYPES);
   const [companyList, setCompanyList] = useState<string[]>([]);
   const [engineNameList, setEngineNameList] = useState<string[]>([]);
@@ -289,7 +301,28 @@ export default function AddVehiclePage() {
       await updateDoc(docRef, { vehicleId: docRef.id });
 
       toast.success("Vehicle registered successfully!");
-      router.push("/account/my-vehicles");
+      if (returnTo === "/team") {
+        try {
+          const rawDraft = sessionStorage.getItem("trenoo_add_team_member_draft");
+          if (rawDraft) {
+            const draft = JSON.parse(rawDraft);
+            const currentAssigned = Array.isArray(draft.assignedVehicles)
+              ? draft.assignedVehicles
+              : [];
+            if (!currentAssigned.includes(docRef.id)) {
+              draft.assignedVehicles = [...currentAssigned, docRef.id];
+            }
+            sessionStorage.setItem(
+              "trenoo_add_team_member_draft",
+              JSON.stringify(draft)
+            );
+          }
+          sessionStorage.setItem("trenoo_add_team_member_reopen", "1");
+        } catch {}
+        router.push("/team");
+      } else {
+        router.push("/account/my-vehicles");
+      }
     } catch (err: any) {
       console.error("Error adding vehicle:", err);
       toast.error(err?.message || "Failed to add vehicle");
@@ -304,11 +337,20 @@ export default function AddVehiclePage() {
         {/* Back Link + Header */}
         <div>
           <Link
-            href="/account/my-vehicles"
+            href={returnTo}
+            onClick={() => {
+              if (returnTo === "/team") {
+                try {
+                  sessionStorage.setItem("trenoo_add_team_member_reopen", "1");
+                } catch {}
+              }
+            }}
             className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-500 hover:text-[#F96176] transition mb-3 cursor-pointer"
           >
             <ArrowLeft size={14} />
-            <span>Back to My Vehicles</span>
+            <span>
+              {returnTo === "/team" ? "Back to Team & Field Dispatch" : "Back to My Vehicles"}
+            </span>
           </Link>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#F96176]">
             <Truck size={14} />
@@ -497,7 +539,14 @@ export default function AddVehiclePage() {
             {/* Action Buttons */}
             <div className="flex items-center justify-between pt-6 border-t border-gray-100">
               <Link
-                href="/account/my-vehicles"
+                href={returnTo}
+                onClick={() => {
+                  if (returnTo === "/team") {
+                    try {
+                      sessionStorage.setItem("trenoo_add_team_member_reopen", "1");
+                    } catch {}
+                  }
+                }}
                 className="px-5 py-2.5 rounded-xl border border-gray-200 text-gray-600 font-semibold hover:bg-gray-50 transition cursor-pointer"
               >
                 Cancel

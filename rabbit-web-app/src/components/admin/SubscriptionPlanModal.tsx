@@ -240,9 +240,11 @@ export default function SubscriptionPlanModal({
   const [priorityJobLeads, setPriorityJobLeads] = useState(true);
   const [directCarrierInvoicing, setDirectCarrierInvoicing] = useState(true);
 
-  // Commission Config (Per-Job on Selected Services)
+  // Commission Config (Per-Job on Selected Services + Stage 2 Labour Commission)
   const [defaultCommissionType, setDefaultCommissionType] = useState<CommissionType>("percentage");
   const [defaultCommissionValue, setDefaultCommissionValue] = useState<string>("7");
+  const [labourCommissionType, setLabourCommissionType] = useState<CommissionType>("percentage");
+  const [labourCommissionValue, setLabourCommissionValue] = useState<string>("7");
   const [serviceCommissions, setServiceCommissions] = useState<
     Record<string, { enabled: boolean; type: CommissionType; value: string }>
   >({});
@@ -576,6 +578,25 @@ export default function SubscriptionPlanModal({
         setDefaultCommissionValue(activeType === "trenoops" ? "0" : "7");
       }
 
+      if (initialData.labourCommission) {
+        setLabourCommissionType(initialData.labourCommission.type || "percentage");
+        setLabourCommissionValue(
+          initialData.labourCommission.value !== undefined
+            ? String(initialData.labourCommission.value)
+            : "7"
+        );
+      } else if (initialData.defaultCommission) {
+        setLabourCommissionType(initialData.defaultCommission.type || "percentage");
+        setLabourCommissionValue(
+          initialData.defaultCommission.value !== undefined
+            ? String(initialData.defaultCommission.value)
+            : "7"
+        );
+      } else {
+        setLabourCommissionType("percentage");
+        setLabourCommissionValue(activeType === "trenoops" ? "0" : "7");
+      }
+
       if (initialData.serviceCommissions) {
         const scMap: Record<string, { enabled: boolean; type: CommissionType; value: string }> = {};
         Object.entries(initialData.serviceCommissions).forEach(([srvTitle, cfg]) => {
@@ -715,6 +736,8 @@ export default function SubscriptionPlanModal({
         ]);
         setDefaultCommissionType("percentage");
         setDefaultCommissionValue("0");
+        setLabourCommissionType("percentage");
+        setLabourCommissionValue("0");
         setServiceCommissions({});
       } else {
         setMechanicCategory("roadside");
@@ -726,6 +749,8 @@ export default function SubscriptionPlanModal({
         setDirectCarrierInvoicing(true);
         setDefaultCommissionType("percentage");
         setDefaultCommissionValue("7");
+        setLabourCommissionType("percentage");
+        setLabourCommissionValue("7");
         setServiceCommissions({});
         setAllowedPages([...CORE_ROADSIDE_PAGES]);
         setHasAllPagesAccess(false);
@@ -1062,6 +1087,12 @@ export default function SubscriptionPlanModal({
       payload.defaultCommission = {
         type: defaultCommissionType,
         value: cleanCommissionValue(defaultCommissionType, defCommVal),
+      };
+
+      const labourCommVal = parseFloat(labourCommissionValue);
+      payload.labourCommission = {
+        type: labourCommissionType,
+        value: cleanCommissionValue(labourCommissionType, labourCommVal),
       };
 
       const cleanServiceCommissions: Record<string, ServiceCommissionConfig> = {};
@@ -2469,7 +2500,7 @@ export default function SubscriptionPlanModal({
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Default Commission Rate / Amount
+                  Default Commission Rate / Amount (1st / Upfront Payment)
                 </label>
                 <div className="flex items-center rounded-lg border border-gray-300 bg-white px-3 py-2 focus-within:ring-2 focus-within:ring-[#58BB87]">
                   <input
@@ -2486,6 +2517,71 @@ export default function SubscriptionPlanModal({
                   <span className="text-xs font-bold text-gray-500 shrink-0 ml-1">
                     {defaultCommissionType === "percentage" ? "% per job" : "flat / job"}
                   </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Labour Charge Commission Control (Stage 2 Online Final Payment) */}
+            <div className="p-3 bg-rose-50/40 rounded-xl border border-rose-200/80 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-bold text-gray-900">
+                  Labour Charge Commission (Final Online Payment)
+                </span>
+                <span className="text-[11px] font-medium text-rose-700">
+                  Cash / COD has $0 Admin Charges
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Labour Commission Type
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setLabourCommissionType("percentage")}
+                      className={`py-2 px-3 rounded-lg text-xs font-bold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        labourCommissionType === "percentage"
+                          ? "bg-[#F96176] text-white border-[#F96176] shadow-xs"
+                          : "bg-white text-gray-700 border-gray-300 hover:border-gray-400"
+                      }`}
+                    >
+                      <Percent className="w-3.5 h-3.5" /> Percentage (%)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLabourCommissionType("flat")}
+                      className={`py-2 px-3 rounded-lg text-xs font-bold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        labourCommissionType === "flat"
+                          ? "bg-[#F96176] text-white border-[#F96176] shadow-xs"
+                          : "bg-white text-gray-700 border-gray-300 hover:border-gray-400"
+                      }`}
+                    >
+                      <DollarSign className="w-3.5 h-3.5" /> Flat Fee ($)
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Labour Charge Rate / Amount
+                  </label>
+                  <div className="flex items-center rounded-lg border border-gray-300 bg-white px-3 py-2 focus-within:ring-2 focus-within:ring-[#F96176]">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={labourCommissionValue}
+                      onChange={(e) => setLabourCommissionValue(e.target.value)}
+                      placeholder={
+                        labourCommissionType === "percentage" ? "e.g. 5" : "e.g. 15"
+                      }
+                      className="w-full text-sm font-bold text-gray-900 focus:outline-none"
+                    />
+                    <span className="text-xs font-bold text-gray-500 shrink-0 ml-1">
+                      {labourCommissionType === "percentage" ? "% on labour" : "flat / labour"}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>

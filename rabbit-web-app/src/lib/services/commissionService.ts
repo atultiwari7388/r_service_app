@@ -15,6 +15,7 @@ import {
   extractCommissionConfig,
   isSubscriptionActive,
   resolveCommission,
+  resolveLabourCommission,
   roundMoney,
 } from "@/lib/commission";
 import { getAcceptedOffer, getExecutingTechnicianId } from "@/lib/jobWorkflow";
@@ -54,19 +55,38 @@ export async function loadPlanCommissionConfig(
 export async function buildCommissionSnapshot(
   plan: (PlanCommissionConfig & { id?: string; name?: string }) | null | undefined
 ): Promise<PlanCommissionConfig | null> {
-  return extractCommissionConfig(plan) ?? (await loadPlanCommissionConfig(plan?.id));
+  const embedded = extractCommissionConfig(plan);
+  if (embedded) {
+    if (!embedded.labourCommission && (plan?.id || embedded.planId)) {
+      const live = await loadPlanCommissionConfig(plan?.id || embedded.planId);
+      if (live?.labourCommission) {
+        return { ...embedded, labourCommission: live.labourCommission };
+      }
+    }
+    return embedded;
+  }
+  return loadPlanCommissionConfig(plan?.id);
 }
 
 /**
  * Commission config of an active subscription: the purchase-time snapshot,
  * or (for subscriptions bought before snapshots existed) the live plan.
+ * Backfills `labourCommission` from the live plan if absent on older snapshots.
  */
 export async function resolveSubscriptionCommission(
   subscription: SubscriptionLike
 ): Promise<PlanCommissionConfig | null> {
   if (!subscription || !isSubscriptionActive(subscription)) return null;
   const embedded = extractCommissionConfig(subscription);
-  if (embedded) return embedded;
+  if (embedded) {
+    if (!embedded.labourCommission && subscription.planId) {
+      const live = await loadPlanCommissionConfig(subscription.planId);
+      if (live?.labourCommission) {
+        return { ...embedded, labourCommission: live.labourCommission };
+      }
+    }
+    return embedded;
+  }
   return loadPlanCommissionConfig(subscription.planId);
 }
 
@@ -307,6 +327,12 @@ export async function settleUpfrontPayment(params: {
       const mechanicName = String(
         mecData.workshopName || mecData.userName || mecData.name || ""
       );
+      const assignedMemberName = String(
+        resolvedJobData.assignedMemberName || ""
+      ).trim();
+      const technicianPersonalName =
+        assignedMemberName ||
+        String(mecData.name || mecData.userName || mechanicName);
 
       const currentWallet = roundMoney(Number(mecData.wallet) || 0);
       const currentTotalEarned = roundMoney(Number(mecData.totalEarned) || 0);
@@ -428,7 +454,7 @@ export async function settleUpfrontPayment(params: {
           workshopOwnerId: ownerId,
           workshopName: mechanicName,
           technicianId: params.mechanicId,
-          technicianName: mechanicName,
+          technicianName: technicianPersonalName,
           upfrontSettled: true,
           upfrontType: params.isFixPrice ? "fix" : "arrival",
           upfrontAmount: roundedAmount,
@@ -569,8 +595,8 @@ export async function settleCompletedJob(params: {
     const isFinalOnline = finalPayMode.trim().toLowerCase() === "online";
 
     const config = await loadWorkshopCommissionConfig(ownerId);
-    const rule = resolveCommission(config, selectedService, finalAmount, { capAtBase: true });
-    // Stage 2 policy: Charge Admin Charges ONLY on Online payments; COD is exempt ($0).
+    const rule = resolveLabourCommission(config, selectedService, finalAmount, { capAtBase: true });
+    // Stage 2 policy: Charge Labour Admin Charges ONLY on Online payments; COD is exempt ($0).
     const finalCommission = isFinalOnline ? rule.amount : 0;
 
     const mechanicRef = doc(db, "Mechanics", ownerId);
@@ -599,6 +625,12 @@ export async function settleCompletedJob(params: {
       const mechanicName = String(
         mecData.workshopName || mecData.userName || mecData.name || ""
       );
+      const assignedMemberName = String(
+        jobData.assignedMemberName || ""
+      ).trim();
+      const technicianPersonalName =
+        assignedMemberName ||
+        String(mecData.name || mecData.userName || mechanicName);
 
       const currentWallet = roundMoney(Number(mecData.wallet) || 0);
       const currentTotalEarned = roundMoney(Number(mecData.totalEarned) || 0);
@@ -760,7 +792,7 @@ export async function settleCompletedJob(params: {
           workshopOwnerId: ownerId,
           workshopName: mechanicName,
           technicianId: params.mechanicId,
-          technicianName: mechanicName,
+          technicianName: technicianPersonalName,
           finalSettled: true,
           finalAmount,
           finalPayMode: isFinalOnline ? "online" : "cash",

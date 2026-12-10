@@ -128,6 +128,7 @@ export interface SubscriptionPlan {
 
   // Per-job commission structure
   defaultCommission?: DefaultCommissionConfig;
+  labourCommission?: DefaultCommissionConfig;
   serviceCommissions?: Record<string, ServiceCommissionConfig>;
 
   // Page access control (RBAC)

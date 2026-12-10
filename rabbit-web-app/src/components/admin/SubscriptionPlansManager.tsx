@@ -866,7 +866,7 @@ export default function SubscriptionPlansManager({
 
                       {/* Job Commission */}
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-gray-600">Per-Job Comm.:</span>
+                        <span className="font-semibold text-gray-600">1st / Default Comm.:</span>
                         <span className="font-bold text-gray-900 text-[11px] flex items-center gap-1">
                           <Percent className="w-3 h-3 text-[#58BB87]" />
                           {plan.defaultCommission
@@ -880,6 +880,22 @@ export default function SubscriptionPlansManager({
                                 ({Object.keys(plan.serviceCommissions).length} custom)
                               </span>
                             )}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-gray-600">Labour Comm. (Online):</span>
+                        <span className="font-bold text-[#F96176] text-[11px] flex items-center gap-1">
+                          <Percent className="w-3 h-3 text-[#F96176]" />
+                          {plan.labourCommission
+                            ? `${plan.labourCommission.value}${
+                                plan.labourCommission.type === "percentage" ? "%" : "$"
+                              }`
+                            : plan.defaultCommission
+                            ? `${plan.defaultCommission.value}${
+                                plan.defaultCommission.type === "percentage" ? "%" : "$"
+                              } (Default)`
+                            : "7%"}
                         </span>
                       </div>
 

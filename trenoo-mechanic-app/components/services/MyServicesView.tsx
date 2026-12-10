@@ -89,7 +89,7 @@ export default function MyServicesView() {
             My Workshop Services
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-3xl">
-            Select the heavy-duty roadside repair and shop bay services you provide. Highway fleets and owner-operators will be matched and dispatched to your workshop based on these active services.
+            Select the services you provide so customers can find you for relevant repair requests.
           </p>
         </div>
 

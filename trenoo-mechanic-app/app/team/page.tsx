@@ -59,6 +59,16 @@ export default function TeamPage() {
   const [deletingMember, setDeletingMember] = useState<MechanicProfile | null>(null);
   const [togglingUid, setTogglingUid] = useState<string | null>(null);
 
+  // Reopen Add Team modal automatically when returning from Add Vehicle
+  useEffect(() => {
+    try {
+      if (typeof window !== "undefined" && sessionStorage.getItem("trenoo_add_team_member_reopen") === "1") {
+        sessionStorage.removeItem("trenoo_add_team_member_reopen");
+        setIsAddModalOpen(true);
+      }
+    } catch {}
+  }, []);
+
   // Toggle technician duty/service on/off in real-time
   const handleToggleService = async (member: MechanicProfile) => {
     if (!member.uid) return;
@@ -195,7 +205,7 @@ export default function TeamPage() {
           <div>
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#F96176]">
               <Users size={15} />
-              <span>Workshop Personnel & Dispatch Engine</span>
+              <span>Technicians &amp; Service Coverage.</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 mt-1">
               Team & Field Dispatch

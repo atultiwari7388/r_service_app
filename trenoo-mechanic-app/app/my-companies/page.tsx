@@ -450,7 +450,7 @@ export default function MyCompaniesPage() {
               My Companies
             </h1>
             <p className="text-xs sm:text-sm text-gray-500 mt-1">
-              Manage your registered commercial repair shops, DOT/MC certifications, and default dispatch entities.
+              Manage your registered repair shops and mobile roadside service businesses
             </p>
           </div>
 

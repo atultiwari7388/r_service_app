@@ -3,7 +3,12 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle, Clock, DollarSign, Wrench, X } from "lucide-react";
 import { FirestoreJob, MechanicOffer } from "@/types/job";
-import { PlanCommissionConfig, resolveCommission, roundMoney } from "@/lib/commission";
+import {
+  PlanCommissionConfig,
+  resolveCommission,
+  resolveLabourCommission,
+  roundMoney,
+} from "@/lib/commission";
 import { loadWorkshopCommissionConfig } from "@/lib/services/commissionService";
 import { toMillis } from "@/lib/hooks/useMechanicDashboard";
 
@@ -79,7 +84,7 @@ export default function CompleteJobSignOffModal({
       : null;
   const stage2Comm =
     perHourTotal > 0
-      ? resolveCommission(planConfig, job.selectedService, perHourTotal, { capAtBase: true })
+      ? resolveLabourCommission(planConfig, job.selectedService, perHourTotal, { capAtBase: true })
       : null;
   const comm1 = stage1Comm?.amount || 0;
   const comm2 = stage2Comm?.amount || 0;

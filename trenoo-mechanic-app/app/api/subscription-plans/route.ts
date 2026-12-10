@@ -42,6 +42,7 @@ export async function GET() {
         isFree: data.isFree ?? false,
         mechanicCategory: data.mechanicCategory,
         defaultCommission: data.defaultCommission,
+        labourCommission: data.labourCommission,
         serviceCommissions: data.serviceCommissions,
         allowedPages: data.allowedPages,
         hasAllPagesAccess: data.hasAllPagesAccess,

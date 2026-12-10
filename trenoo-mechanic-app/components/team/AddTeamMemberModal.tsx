@@ -53,6 +53,26 @@ const COMMON_SPECIALTIES = [
   "Towing Support",
 ];
 
+export const TEAM_MEMBER_DRAFT_KEY = "trenoo_add_team_member_draft";
+export const TEAM_MEMBER_REOPEN_KEY = "trenoo_add_team_member_reopen";
+
+interface TeamMemberDraft {
+  name: string;
+  email: string;
+  password: string;
+  cellPhone: string;
+  baseCity: string;
+  baseState: string;
+  formattedAddress: string;
+  postalCode: string;
+  latitude: string;
+  longitude: string;
+  perHCharge: string;
+  allowDirectJobAcceptance: boolean;
+  selectedServices: string[];
+  assignedVehicles: string[];
+}
+
 export default function AddTeamMemberModal({
   isOpen,
   onClose,
@@ -69,16 +89,16 @@ export default function AddTeamMemberModal({
   const [showPassword, setShowPassword] = useState(false);
   const [cellPhone, setCellPhone] = useState("");
 
-  // Location via Google Places
+  // Location via manual fields
   const [placeQuery, setPlaceQuery] = useState("");
-  const [baseCity, setBaseCity] = useState("Dallas");
-  const [baseState, setBaseState] = useState("TX");
+  const [baseCity, setBaseCity] = useState("");
+  const [baseState, setBaseState] = useState("");
   const [formattedAddress, setFormattedAddress] = useState("");
   const [postalCode, setPostalCode] = useState("");
-  const [latitude, setLatitude] = useState<number>(32.7767);
-  const [longitude, setLongitude] = useState<number>(-96.797);
+  const [latitude, setLatitude] = useState<string>("");
+  const [longitude, setLongitude] = useState<string>("");
 
-  const [perHCharge, setPerHCharge] = useState<number>(55);
+  const [perHCharge, setPerHCharge] = useState<string>("");
   const [allowDirectJobAcceptance, setAllowDirectJobAcceptance] = useState(false);
   const [selectedServices, setSelectedServices] = useState<string[]>([
     "Diesel Engine",
@@ -91,6 +111,96 @@ export default function AddTeamMemberModal({
   const [loadingVehicles, setLoadingVehicles] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const draftRestoredRef = React.useRef(false);
+
+  const buildDraft = (): TeamMemberDraft => ({
+    name,
+    email,
+    password,
+    cellPhone,
+    baseCity,
+    baseState,
+    formattedAddress,
+    postalCode,
+    latitude,
+    longitude,
+    perHCharge,
+    allowDirectJobAcceptance,
+    selectedServices,
+    assignedVehicles,
+  });
+
+  const resetFormState = () => {
+    setName("");
+    setEmail("");
+    setPassword("");
+    setCellPhone("");
+    setPlaceQuery("");
+    setBaseCity("");
+    setBaseState("");
+    setFormattedAddress("");
+    setPostalCode("");
+    setLatitude("");
+    setLongitude("");
+    setPerHCharge("");
+    setAllowDirectJobAcceptance(false);
+    setSelectedServices(["Diesel Engine", "Tire Service"]);
+    setAssignedVehicles([]);
+    try {
+      sessionStorage.removeItem(TEAM_MEMBER_DRAFT_KEY);
+      sessionStorage.removeItem(TEAM_MEMBER_REOPEN_KEY);
+    } catch {}
+  };
+
+  const handleDiscardAndClose = () => {
+    resetFormState();
+    onClose();
+  };
+
+  // Restore draft when modal opens (e.g. after returning from Add Vehicle)
+  useEffect(() => {
+    if (!isOpen) {
+      draftRestoredRef.current = false;
+      return;
+    }
+    try {
+      const raw = sessionStorage.getItem(TEAM_MEMBER_DRAFT_KEY);
+      if (raw) {
+        const draft = JSON.parse(raw) as Partial<TeamMemberDraft>;
+        if (typeof draft.name === "string") setName(draft.name);
+        if (typeof draft.email === "string") setEmail(draft.email);
+        if (typeof draft.password === "string") setPassword(draft.password);
+        if (typeof draft.cellPhone === "string") setCellPhone(draft.cellPhone);
+        if (typeof draft.baseCity === "string") setBaseCity(draft.baseCity);
+        if (typeof draft.baseState === "string") setBaseState(draft.baseState);
+        if (typeof draft.formattedAddress === "string") {
+          setFormattedAddress(draft.formattedAddress);
+        }
+        if (typeof draft.postalCode === "string") setPostalCode(draft.postalCode);
+        if (typeof draft.latitude === "string") setLatitude(draft.latitude);
+        if (typeof draft.longitude === "string") setLongitude(draft.longitude);
+        if (typeof draft.perHCharge === "string") setPerHCharge(draft.perHCharge);
+        if (typeof draft.allowDirectJobAcceptance === "boolean") {
+          setAllowDirectJobAcceptance(draft.allowDirectJobAcceptance);
+        }
+        if (Array.isArray(draft.selectedServices)) {
+          setSelectedServices(draft.selectedServices);
+        }
+        if (Array.isArray(draft.assignedVehicles)) {
+          setAssignedVehicles(draft.assignedVehicles);
+        }
+      }
+    } catch {}
+    draftRestoredRef.current = true;
+  }, [isOpen]);
+
+  // Persist draft in sessionStorage while editing so Add Vehicle / Back never loses data
+  useEffect(() => {
+    if (!isOpen || !draftRestoredRef.current) return;
+    try {
+      sessionStorage.setItem(TEAM_MEMBER_DRAFT_KEY, JSON.stringify(buildDraft()));
+    } catch {}
+  });
 
   // Load workshop vehicles in real-time when modal is open
   useEffect(() => {
@@ -165,9 +275,17 @@ export default function AddTeamMemberModal({
 
     const trimmedName = name.trim();
     const trimmedEmail = email.trim();
+    const trimmedCity = baseCity.trim();
+    const trimmedState = baseState.trim();
+    const trimmedRate = perHCharge.trim();
+    const parsedRate = Number(trimmedRate);
 
     if (!trimmedName) {
       toast.error("Please enter technician's full name");
+      return;
+    }
+    if (!cellPhone.trim()) {
+      toast.error("Please enter a contact phone number");
       return;
     }
     if (!trimmedEmail || !trimmedEmail.includes("@")) {
@@ -178,14 +296,27 @@ export default function AddTeamMemberModal({
       toast.error("Password must be at least 6 characters");
       return;
     }
-    if (!cellPhone.trim()) {
-      toast.error("Please enter a contact phone number");
+    if (!trimmedCity) {
+      toast.error("Please enter base city");
       return;
     }
-    if (!baseCity) {
-      toast.error("Please select an operating US city / territory");
+    if (!trimmedState) {
+      toast.error("Please enter state");
       return;
     }
+    if (!trimmedRate || Number.isNaN(parsedRate) || parsedRate <= 0) {
+      toast.error("Please enter a valid hourly billing rate");
+      return;
+    }
+
+    const parsedLat =
+      latitude.trim() !== "" && Number.isFinite(Number(latitude))
+        ? Number(latitude)
+        : 0;
+    const parsedLng =
+      longitude.trim() !== "" && Number.isFinite(Number(longitude))
+        ? Number(longitude)
+        : 0;
 
     setIsSubmitting(true);
 
@@ -196,14 +327,14 @@ export default function AddTeamMemberModal({
         email: trimmedEmail,
         password: password,
         phone: cellPhone.trim(),
-        baseCity: baseCity.trim(),
-        baseState: baseState.trim(),
-        address: formattedAddress.trim() || `${baseCity}, ${baseState} USA`,
+        baseCity: trimmedCity,
+        baseState: trimmedState,
+        address: formattedAddress.trim() || `${trimmedCity}, ${trimmedState} USA`,
         postalCode: postalCode.trim(),
         country: "USA",
-        latitude: Number(latitude) || 0,
-        longitude: Number(longitude) || 0,
-        perHCharge: Number(perHCharge) || 0,
+        latitude: parsedLat,
+        longitude: parsedLng,
+        perHCharge: parsedRate,
         selectedServices,
         selectedVehicles: assignedVehicles,
         assignedVehicles: assignedVehicles,
@@ -247,17 +378,9 @@ export default function AddTeamMemberModal({
         }
 
         toast.success(`Technician ${trimmedName} created successfully!`);
+        resetFormState();
         onClose();
         if (onSuccess) onSuccess();
-
-        // Reset state
-        setName("");
-        setEmail("");
-        setPassword("");
-        setCellPhone("");
-        setPlaceQuery("");
-        setFormattedAddress("");
-        setAssignedVehicles([]);
       } else {
         toast.error(result?.data?.message || "Failed to create team member");
       }
@@ -289,7 +412,7 @@ export default function AddTeamMemberModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleDiscardAndClose}
             className="p-2 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -479,8 +602,8 @@ export default function AddTeamMemberModal({
                   type="number"
                   step="any"
                   placeholder="e.g. 32.7767"
-                  value={latitude !== undefined ? latitude : ""}
-                  onChange={(e) => setLatitude(parseFloat(e.target.value) || 0)}
+                  value={latitude}
+                  onChange={(e) => setLatitude(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl border border-gray-200 text-xs focus:outline-none focus:border-[#F96176] transition font-mono"
                 />
               </div>
@@ -492,8 +615,8 @@ export default function AddTeamMemberModal({
                   type="number"
                   step="any"
                   placeholder="e.g. -96.7970"
-                  value={longitude !== undefined ? longitude : ""}
-                  onChange={(e) => setLongitude(parseFloat(e.target.value) || 0)}
+                  value={longitude}
+                  onChange={(e) => setLongitude(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl border border-gray-200 text-xs focus:outline-none focus:border-[#F96176] transition font-mono"
                 />
               </div>
@@ -501,16 +624,18 @@ export default function AddTeamMemberModal({
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                Hourly Billing Rate ($/hr)
+                Hourly Billing Rate ($/hr) <span className="text-rose-500">*</span>
               </label>
               <div className="relative max-w-xs">
                 <DollarSign className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
                   type="number"
-                  min="0"
-                  placeholder="55"
+                  min="1"
+                  step="any"
+                  required
+                  placeholder="e.g. 55"
                   value={perHCharge}
-                  onChange={(e) => setPerHCharge(Number(e.target.value))}
+                  onChange={(e) => setPerHCharge(e.target.value)}
                   className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#F96176] transition"
                 />
               </div>
@@ -556,8 +681,14 @@ export default function AddTeamMemberModal({
                 <button
                   type="button"
                   onClick={() => {
-                    onClose();
-                    router.push("/add-vehicle");
+                    try {
+                      sessionStorage.setItem(
+                        TEAM_MEMBER_DRAFT_KEY,
+                        JSON.stringify(buildDraft())
+                      );
+                      sessionStorage.setItem(TEAM_MEMBER_REOPEN_KEY, "1");
+                    } catch {}
+                    router.push("/add-vehicle?returnTo=/team");
                   }}
                   title="Add Vehicle"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-[#F96176] border border-[#F96176]/30 font-bold transition cursor-pointer"
@@ -680,7 +811,7 @@ export default function AddTeamMemberModal({
           <div className="pt-4 flex items-center justify-end gap-3 border-t border-gray-100">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleDiscardAndClose}
               disabled={isSubmitting}
               className="px-5 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs sm:text-sm font-semibold hover:bg-gray-50 transition cursor-pointer disabled:opacity-50"
             >

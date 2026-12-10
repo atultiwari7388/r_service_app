@@ -33,6 +33,7 @@ export interface PlanCommissionConfig {
   planId?: string;
   planName?: string;
   defaultCommission?: CommissionRuleConfig | null;
+  labourCommission?: CommissionRuleConfig | null;
   serviceCommissions?: Record<string, ServiceCommissionRuleConfig> | null;
 }
 
@@ -41,7 +42,7 @@ export interface AppliedCommission {
   amount: number;
   type: CommissionType;
   rate: number;
-  source: "service" | "default" | "none";
+  source: "service" | "default" | "labour" | "none";
   planId?: string;
   planName?: string;
 }
@@ -90,11 +91,12 @@ export function extractCommissionConfig(
     };
   }
   if (source.commission) return source.commission;
-  if (!source.defaultCommission && !source.serviceCommissions) return null;
+  if (!source.defaultCommission && !source.labourCommission && !source.serviceCommissions) return null;
   return {
     planId: source.planId || source.id,
     planName: source.planName || source.name,
     defaultCommission: source.defaultCommission ?? null,
+    labourCommission: source.labourCommission ?? null,
     serviceCommissions: source.serviceCommissions ?? null,
   };
 }
@@ -131,6 +133,47 @@ export function resolveCommission(
     planId: config.planId,
     planName: config.planName,
   };
+}
+
+/**
+ * Resolve the commission for Stage 2 Online Labour Charges.
+ * Uses `plan.labourCommission` when configured (even if 0%), falling back
+ * to `resolveCommission` for legacy plans without `labourCommission`.
+ */
+export function resolveLabourCommission(
+  config: PlanCommissionConfig | null | undefined,
+  serviceTitle: string | undefined,
+  baseAmount: number,
+  options: { capAtBase?: boolean } = {}
+): AppliedCommission {
+  const base = roundMoney(Number(baseAmount) || 0);
+  if (!config || base <= 0) return { ...ZERO_COMMISSION };
+
+  if (config.labourCommission) {
+    const rule = sanitizeRule(config.labourCommission);
+    if (!rule || rule.value <= 0) {
+      return {
+        amount: 0,
+        type: rule?.type || "percentage",
+        rate: 0,
+        source: "labour",
+        planId: config.planId,
+        planName: config.planName,
+      };
+    }
+    let amount = rule.type === "percentage" ? (base * rule.value) / 100 : rule.value;
+    if (options.capAtBase) amount = Math.min(amount, base);
+    return {
+      amount: roundMoney(amount),
+      type: rule.type,
+      rate: rule.value,
+      source: "labour",
+      planId: config.planId,
+      planName: config.planName,
+    };
+  }
+
+  return resolveCommission(config, serviceTitle, baseAmount, options);
 }
 
 /** Human label, e.g. "7%" or "$15 flat". */

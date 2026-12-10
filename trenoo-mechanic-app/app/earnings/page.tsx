@@ -1,7 +1,15 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  where,
+} from "firebase/firestore";
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -33,6 +41,131 @@ export default function EarningsPage() {
   const [rows, setRows] = useState<JobSettlement[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [mechanicNamesById, setMechanicNamesById] = useState<Record<string, string>>({});
+  const [jobMechanicNamesByJobId, setJobMechanicNamesByJobId] = useState<
+    Record<string, { name: string; techId?: string }>
+  >({});
+
+  // Load owner + team members' personal names (never company/workshop name)
+  useEffect(() => {
+    if (!uid || isMember) return;
+    let active = true;
+
+    const loadMechanics = async () => {
+      const map: Record<string, string> = {};
+      try {
+        const ownerSnap = await getDoc(doc(db, "Mechanics", uid));
+        if (ownerSnap.exists()) {
+          const d = ownerSnap.data() || {};
+          const ownerPersonal = String(d.name || d.userName || "").trim();
+          if (ownerPersonal) map[uid] = ownerPersonal;
+        }
+        const teamSnap = await getDocs(
+          query(collection(db, "Mechanics"), where("ownerId", "==", uid))
+        );
+        teamSnap.forEach((docSnap) => {
+          const d = docSnap.data() || {};
+          const personal = String(d.name || d.userName || "").trim();
+          if (personal) map[docSnap.id] = personal;
+        });
+      } catch (err) {
+        console.error("Failed loading mechanic personal names:", err);
+      }
+      if (active) setMechanicNamesById(map);
+    };
+
+    loadMechanics();
+    return () => {
+      active = false;
+    };
+  }, [uid, isMember]);
+
+  // Resolve assigned mechanic's personal name from the job document if settlements stored workshopName
+  useEffect(() => {
+    if (!rows.length) return;
+    let active = true;
+
+    const missingKeys = rows.filter((r) => {
+      const key = (r.jobId || r.id || "").replace(/^#/, "");
+      return key && !jobMechanicNamesByJobId[key];
+    });
+    if (!missingKeys.length) return;
+
+    const loadJobsForSettlements = async () => {
+      const next: Record<string, { name: string; techId?: string }> = {};
+      await Promise.all(
+        missingKeys.map(async (r) => {
+          const cleanId = (r.jobId || r.id || "").replace(/^#/, "");
+          if (!cleanId) return;
+          const candidates = Array.from(
+            new Set([r.jobId, `#${cleanId}`, cleanId].filter(Boolean) as string[])
+          );
+          for (const candidate of candidates) {
+            try {
+              const snap = await getDoc(doc(db, "jobs", candidate));
+              if (snap.exists()) {
+                const data = snap.data() || {};
+                const techId = String(
+                  data.assignedTo || r.technicianId || ""
+                ).trim();
+                const assignedName = String(
+                  data.assignedMemberName || ""
+                ).trim();
+                const bidName = Array.isArray(data.mechanicsOffer)
+                  ? String(
+                      data.mechanicsOffer.find(
+                        (o: any) =>
+                          o?.status >= 1 &&
+                          (o?.mId === techId || o?.ownerId === uid)
+                      )?.assignedMemberName || ""
+                    ).trim()
+                  : "";
+                next[cleanId] = {
+                  name: assignedName || bidName || "",
+                  techId: techId || undefined,
+                };
+                break;
+              }
+            } catch {}
+          }
+        })
+      );
+      if (active && Object.keys(next).length > 0) {
+        setJobMechanicNamesByJobId((prev) => ({ ...prev, ...next }));
+      }
+    };
+
+    loadJobsForSettlements();
+    return () => {
+      active = false;
+    };
+  }, [rows, uid, jobMechanicNamesByJobId]);
+
+  const resolveMechanicDisplayName = (r: JobSettlement): string => {
+    const cleanId = (r.jobId || r.id || "").replace(/^#/, "");
+    const jobInfo = cleanId ? jobMechanicNamesByJobId[cleanId] : undefined;
+    const workshop = (r.workshopName || "").trim().toLowerCase();
+
+    if (jobInfo?.name && jobInfo.name.toLowerCase() !== workshop) {
+      return jobInfo.name;
+    }
+    if (jobInfo?.techId && mechanicNamesById[jobInfo.techId]) {
+      return mechanicNamesById[jobInfo.techId];
+    }
+    if (r.technicianId && mechanicNamesById[r.technicianId]) {
+      return mechanicNamesById[r.technicianId];
+    }
+    const storedTech = (r.technicianName || "").trim();
+    if (storedTech && storedTech.toLowerCase() !== workshop) {
+      return storedTech;
+    }
+    const ownerProfileName = String(
+      auth?.mechanicProfile?.name || auth?.mechanicProfile?.userName || ""
+    ).trim();
+    if (ownerProfileName) return ownerProfileName;
+    if (uid && mechanicNamesById[uid]) return mechanicNamesById[uid];
+    return storedTech || "—";
+  };
 
   // Settlements are filed under the workshop owner (team members are paid by their owner)
   useEffect(() => {
@@ -69,12 +202,10 @@ export default function EarningsPage() {
             <span>Earnings & Settlements</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mt-1">
-            Job Earnings &amp; Admin Charges
+            Job Earnings &amp; Platform Fee
           </h1>
           <p className="text-sm text-gray-500 mt-1 max-w-3xl">
-            Admin Charges come from your subscription plan. Stage 1 applies to Arrival
-            Charges, and Stage 2 applies to Online Labour Charges (Cash/COD final
-            payments have $0 Admin Charges).
+            View your job earnings and platform fees based on your subscription plan. Fees apply to arrival charges and labor payments collected online. No labor platform fee applies to cash/COD payments
           </p>
         </div>
 
@@ -132,9 +263,9 @@ export default function EarningsPage() {
                   <thead className="bg-gray-50 text-gray-500 uppercase tracking-wider text-[10px]">
                     <tr>
                       <th className="text-left py-3 px-4">Job</th>
-                      <th className="text-left py-3 px-4">Technician</th>
+                      <th className="text-left py-3 px-4">Mechanic</th>
                       <th className="text-right py-3 px-4">Work order</th>
-                      <th className="text-right py-3 px-4">Admin Charges</th>
+                      <th className="text-right py-3 px-4">Platform Charges</th>
                       <th className="text-right py-3 px-4">Net earning</th>
                       <th className="text-left py-3 px-4">Paid via</th>
                       <th className="text-left py-3 px-4">Balance</th>
@@ -150,7 +281,9 @@ export default function EarningsPage() {
                             {r.completedAt ? new Date(r.completedAt).toLocaleString() : ""}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-gray-700">{r.technicianName || "—"}</td>
+                        <td className="py-3 px-4 text-gray-700 font-medium">
+                          {resolveMechanicDisplayName(r)}
+                        </td>
                         <td className="py-3 px-4 text-right font-semibold">
                           {money(r.workOrderAmount, r.currency)}
                         </td>

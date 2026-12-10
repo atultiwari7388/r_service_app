@@ -20,7 +20,7 @@ export default function JobsPage() {
               Jobs & Work Orders Board
             </h1>
             <p className="text-xs sm:text-sm text-gray-500 mt-1">
-              Real-time commercial dispatch requests, ongoing repairs, completed work orders, and cancellation history.
+              Manage new service requests, ongoing repairs, completed jobs, and cancellations.
             </p>
           </div>
         </div>
