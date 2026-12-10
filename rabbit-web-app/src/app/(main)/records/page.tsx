@@ -5003,7 +5003,7 @@ export default function RecordsPage() {
             }
             className="bg-[#8B5CF6] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#7C3AED] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap"
           >
-            <IoMdAdd className="text-base" /> Add Miles/Hours
+            <IoMdAdd className="text-base" /> Update Miles/Hours
           </button>
 
           {/** Search Functionality */}

@@ -27,8 +27,15 @@ import {
   FileText,
   DollarSign,
   User,
+  UserCheck,
+  Navigation,
+  Radio,
+  Wallet,
   AlertTriangle,
 } from "lucide-react";
+import { doc, onSnapshot } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { JobSettlement } from "@/lib/commission";
 import { useMechanicDashboard } from "@/lib/hooks/useMechanicDashboard";
 import { FirestoreJob, MechanicOffer } from "@/types/job";
 import JobOfferModal from "@/components/dashboard/JobOfferModal";
@@ -99,6 +106,108 @@ export default function JobsBoardDirectory() {
   const [reassignModalJob, setReassignModalJob] = useState<FirestoreJob | null>(null);
   const [handoverModalJob, setHandoverModalJob] = useState<FirestoreJob | null>(null);
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
+
+  // Selected Job Details live enrichment: settlement breakdown + assigned team live location
+  const [detailSettlement, setDetailSettlement] = useState<JobSettlement | null>(null);
+  const [loadingSettlement, setLoadingSettlement] = useState(false);
+  const [assignedMemberLive, setAssignedMemberLive] = useState<{
+    id: string;
+    name: string;
+    phone: string;
+    active: boolean;
+    lat: number;
+    lng: number;
+    address: string;
+    city: string;
+    state: string;
+  } | null>(null);
+
+  const selectedDetailAcceptedOffer = useMemo(
+    () => (selectedJobForDetails ? getAcceptedOffer(selectedJobForDetails) : undefined),
+    [selectedJobForDetails]
+  );
+
+  const selectedDetailAssignedMemberId = useMemo(
+    () =>
+      selectedJobForDetails
+        ? resolveAssignedMemberId(selectedDetailAcceptedOffer, selectedJobForDetails)
+        : "",
+    [selectedJobForDetails, selectedDetailAcceptedOffer]
+  );
+
+  useEffect(() => {
+    if (!selectedJobForDetails) {
+      setDetailSettlement(null);
+      setLoadingSettlement(false);
+      return;
+    }
+
+    const cleanId = (
+      selectedJobForDetails.settlementId ||
+      selectedJobForDetails.id ||
+      selectedJobForDetails.orderId ||
+      ""
+    ).replace(/^#/, "");
+
+    if (!cleanId) {
+      setDetailSettlement(null);
+      setLoadingSettlement(false);
+      return;
+    }
+
+    setLoadingSettlement(true);
+    const unsub = onSnapshot(
+      doc(db, "jobSettlements", cleanId),
+      (snap) => {
+        if (snap.exists()) {
+          setDetailSettlement({ ...(snap.data() as JobSettlement), id: snap.id });
+        } else {
+          setDetailSettlement(null);
+        }
+        setLoadingSettlement(false);
+      },
+      () => {
+        setDetailSettlement(null);
+        setLoadingSettlement(false);
+      }
+    );
+    return () => unsub();
+  }, [selectedJobForDetails?.id, selectedJobForDetails?.settlementId]);
+
+  useEffect(() => {
+    if (!selectedJobForDetails || !selectedDetailAssignedMemberId) {
+      setAssignedMemberLive(null);
+      return;
+    }
+
+    const unsub = onSnapshot(
+      doc(db, "Mechanics", selectedDetailAssignedMemberId),
+      (snap) => {
+        if (!snap.exists()) {
+          setAssignedMemberLive(null);
+          return;
+        }
+        const d = snap.data() as any;
+        const lat = Number(d?.location?.latitude ?? d?.latitude ?? 0);
+        const lng = Number(d?.location?.longitude ?? d?.longitude ?? 0);
+        setAssignedMemberLive({
+          id: snap.id,
+          name: String(d?.name || d?.userName || "").trim(),
+          phone: String(d?.cellPhone || d?.phoneNumber || "").trim(),
+          active: d?.active !== false,
+          lat,
+          lng,
+          address: String(d?.address || "").trim(),
+          city: String(d?.baseCity || d?.city || "").trim(),
+          state: String(d?.baseState || d?.state || "").trim(),
+        });
+      },
+      () => {
+        setAssignedMemberLive(null);
+      }
+    );
+    return () => unsub();
+  }, [selectedJobForDetails?.id, selectedDetailAssignedMemberId]);
 
   const runRowAction = async (job: FirestoreJob, action: () => Promise<unknown>) => {
     if (busyJobId) return;
@@ -920,6 +1029,268 @@ export default function JobsBoardDirectory() {
                   ))}
                 </div>
               )}
+
+              {/* Assigned Team Member + Live Location & Navigation */}
+              {selectedDetailAssignedMemberId && (() => {
+                const memName =
+                  assignedMemberLive?.name ||
+                  selectedJobForDetails.assignedMemberName ||
+                  selectedDetailAcceptedOffer?.assignedMemberName ||
+                  "Assigned Team Member";
+                const memPhone =
+                  assignedMemberLive?.phone ||
+                  selectedJobForDetails.assignedMemberPhone ||
+                  "";
+                const memActive = assignedMemberLive ? assignedMemberLive.active : true;
+                const liveLat = Number(
+                  (assignedMemberLive && Math.abs(assignedMemberLive.lat) > 0.001
+                    ? assignedMemberLive.lat
+                    : selectedJobForDetails.memberLiveLocation?.latitude) ?? 0
+                );
+                const liveLng = Number(
+                  (assignedMemberLive && Math.abs(assignedMemberLive.lng) > 0.001
+                    ? assignedMemberLive.lng
+                    : selectedJobForDetails.memberLiveLocation?.longitude) ?? 0
+                );
+                const hasLiveCoords =
+                  Math.abs(liveLat) > 0.001 && Math.abs(liveLng) > 0.001;
+                const cityLabel = [
+                  assignedMemberLive?.city,
+                  assignedMemberLive?.state,
+                ]
+                  .filter(Boolean)
+                  .join(", ");
+                const memNavUrl = hasLiveCoords
+                  ? `https://www.google.com/maps/dir/?api=1&destination=${liveLat},${liveLng}`
+                  : assignedMemberLive?.address || cityLabel
+                  ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                      assignedMemberLive?.address || cityLabel
+                    )}`
+                  : "";
+
+                return (
+                  <div className="sm:col-span-2 p-4 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <UserCheck size={15} className="text-[#58BB87]" />
+                        <span className="font-semibold text-gray-500 uppercase text-[10px]">
+                          Assigned Team Member
+                        </span>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                          memActive
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-gray-200 text-gray-600"
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            memActive ? "bg-emerald-500 animate-pulse" : "bg-gray-400"
+                          }`}
+                        />
+                        {memActive ? "Active On-Duty" : "Inactive / Duty Off"}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div>
+                        <div className="font-bold text-gray-900 text-sm">
+                          {memName}
+                        </div>
+                        {memPhone && (
+                          <a
+                            href={`tel:${memPhone}`}
+                            className="inline-flex items-center gap-1 text-[#58BB87] font-semibold hover:underline mt-0.5"
+                          >
+                            <Phone size={11} />
+                            <span>{memPhone}</span>
+                          </a>
+                        )}
+                      </div>
+
+                      {memActive && memNavUrl && (
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={memNavUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition shadow-xs"
+                          >
+                            <Navigation size={12} />
+                            <span>Navigate</span>
+                          </a>
+                          {hasLiveCoords && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const j = selectedJobForDetails;
+                                setSelectedJobForDetails(null);
+                                setTrackModalJob(j);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-sky-100 text-sky-700 border border-sky-200 text-xs font-bold transition cursor-pointer"
+                            >
+                              <Radio size={12} />
+                              <span>Live Map</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {memActive && (
+                      <div className="p-2.5 rounded-xl bg-white/80 border border-sky-100 flex items-start gap-2 text-[11px]">
+                        <MapPin size={13} className="text-sky-600 mt-0.5 shrink-0" />
+                        <div className="min-w-0">
+                          <span className="font-semibold text-gray-700 block">
+                            Team Member Live Location
+                          </span>
+                          {hasLiveCoords ? (
+                            <span className="text-gray-600 font-mono">
+                              {liveLat.toFixed(5)}, {liveLng.toFixed(5)}
+                              {assignedMemberLive?.address
+                                ? ` · ${assignedMemberLive.address}`
+                                : cityLabel
+                                ? ` · ${cityLabel}`
+                                : ""}
+                            </span>
+                          ) : (
+                            <span className="text-gray-500">
+                              {assignedMemberLive?.address || cityLabel || "Waiting for live GPS coordinates..."}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Completed Job Financial Breakdown: Platform Charges & Total Earning */}
+              {(selectedJobForDetails.status === JOB_STATUS.COMPLETED || detailSettlement) &&
+                !isMember && (() => {
+                  const fmtMoney = (n: number) =>
+                    new Intl.NumberFormat("en-US", {
+                      style: "currency",
+                      currency: detailSettlement?.currency || "USD",
+                    }).format(n || 0);
+
+                  const fallbackWorkOrder = Number(
+                    selectedJobForDetails.chargeBreakdown?.totalJobAmount ??
+                      selectedJobForDetails.finalDiagnosedAmount ??
+                      (selectedDetailAcceptedOffer?.fixPrice ||
+                        (Number(selectedDetailAcceptedOffer?.arrivalCharges || 0) +
+                          Number(selectedJobForDetails.chargeBreakdown?.perHourTotal || 0)))
+                  );
+                  const totalJobVal = detailSettlement
+                    ? Number(detailSettlement.workOrderAmount || 0)
+                    : fallbackWorkOrder;
+                  const platformCharges = detailSettlement
+                    ? Number(detailSettlement.mechanicCommission || 0)
+                    : 0;
+                  const totalEarning = detailSettlement
+                    ? Number(detailSettlement.mechanicNetEarning ?? totalJobVal - platformCharges)
+                    : totalJobVal - platformCharges;
+
+                  const upfrontAmt = Number(
+                    detailSettlement?.upfrontAmount ??
+                      selectedJobForDetails.upfrontPaidAmount ??
+                      selectedJobForDetails.chargeBreakdown?.upfrontAmount ??
+                      0
+                  );
+                  const upfrontComm = Number(detailSettlement?.upfrontCommission ?? 0);
+                  const finalAmt = Number(
+                    detailSettlement?.finalAmount ??
+                      selectedJobForDetails.finalPaidAmount ??
+                      selectedJobForDetails.chargeBreakdown?.finalAmount ??
+                      0
+                  );
+                  const finalComm = Number(detailSettlement?.finalCommission ?? 0);
+                  const isFinalCod =
+                    (detailSettlement?.finalPayMode || selectedJobForDetails.finalPayMode || "")
+                      .toString()
+                      .toLowerCase() === "cash" ||
+                    (detailSettlement?.finalPayMode || selectedJobForDetails.finalPayMode || "")
+                      .toString()
+                      .toLowerCase() === "cod";
+
+                  return (
+                    <div className="sm:col-span-2 p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Wallet size={15} className="text-[#58BB87]" />
+                          <span className="font-semibold text-emerald-900 uppercase text-[10px] tracking-wider">
+                            Earnings &amp; Platform Charges Summary
+                          </span>
+                        </div>
+                        {detailSettlement && (
+                          <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-[10px] font-bold uppercase text-emerald-700">
+                            {detailSettlement.payMode} · {detailSettlement.status}
+                          </span>
+                        )}
+                      </div>
+
+                      {loadingSettlement ? (
+                        <div className="text-xs text-gray-500 flex items-center gap-2">
+                          <RefreshCw size={12} className="animate-spin text-[#58BB87]" />
+                          <span>Loading settlement details...</span>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <div className="p-3 rounded-xl bg-white border border-gray-200">
+                              <span className="text-[10px] font-semibold uppercase text-gray-400 block">
+                                Total Job Amount
+                              </span>
+                              <span className="text-base font-extrabold text-gray-900">
+                                {fmtMoney(totalJobVal)}
+                              </span>
+                            </div>
+
+                            <div className="p-3 rounded-xl bg-white border border-rose-200">
+                              <span className="text-[10px] font-semibold uppercase text-rose-500 block">
+                                Platform Charges
+                              </span>
+                              <span className="text-base font-extrabold text-[#F96176]">
+                                {detailSettlement ? `-${fmtMoney(platformCharges)}` : fmtMoney(0)}
+                              </span>
+                            </div>
+
+                            <div className="p-3 rounded-xl bg-white border border-emerald-300">
+                              <span className="text-[10px] font-semibold uppercase text-emerald-700 block">
+                                Total Earning (Net)
+                              </span>
+                              <span className="text-base font-black text-[#58BB87]">
+                                {fmtMoney(totalEarning)}
+                              </span>
+                            </div>
+                          </div>
+
+                          {(upfrontAmt > 0 || finalAmt > 0) && (
+                            <div className="text-[11px] text-gray-600 bg-white/80 rounded-xl px-3 py-2 border border-emerald-100 flex flex-wrap items-center justify-between gap-2">
+                              {upfrontAmt > 0 && (
+                                <span>
+                                  Upfront: <strong>{fmtMoney(upfrontAmt)}</strong>
+                                  {upfrontComm > 0 ? ` (Platform Fee: ${fmtMoney(upfrontComm)})` : ""}
+                                </span>
+                              )}
+                              {finalAmt > 0 && (
+                                <span>
+                                  Labour: <strong>{fmtMoney(finalAmt)}</strong>{" "}
+                                  {isFinalCod
+                                    ? "(Cash/COD · $0 Fee)"
+                                    : finalComm > 0
+                                    ? `(Platform Fee: ${fmtMoney(finalComm)})`
+                                    : ""}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
 
               {/* Cancellation Reason if cancelled */}
               {selectedJobForDetails.status === -1 && (

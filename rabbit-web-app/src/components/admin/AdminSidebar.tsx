@@ -99,7 +99,7 @@ const navItems: NavItem[] = [
     description: "Plan commissions & settlements",
   },
   {
-    name: "Admin Charges",
+    name: "Platform Charges",
     href: "/admin/admin-charges",
     icon: BadgeDollarSign,
     description: "Two-stage charges, labour & ledger",

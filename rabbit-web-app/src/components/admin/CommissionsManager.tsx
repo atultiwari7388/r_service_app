@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -60,6 +61,132 @@ export default function CommissionsManager() {
 
   const [missing, setMissing] = useState<Array<{ id: string; job: HistoryItem }>>([]);
   const [scanning, setScanning] = useState(false);
+  const [mechanicsById, setMechanicsById] = useState<
+    Record<string, { personalName: string; workshopName: string }>
+  >({});
+  const [jobMechanicsByJobId, setJobMechanicsByJobId] = useState<
+    Record<string, { name: string; techId?: string }>
+  >({});
+
+  // Resolve workshop & mechanic personal names from Mechanics + jobs docs
+  useEffect(() => {
+    if (!rows.length) return;
+    let active = true;
+
+    const missingMecIds = Array.from(
+      new Set(
+        rows
+          .flatMap((r) => [r.workshopOwnerId, r.technicianId])
+          .filter((id): id is string => Boolean(id && !mechanicsById[id]))
+      )
+    );
+    const missingJobs = rows.filter((r) => {
+      const cleanId = (r.jobId || r.id || "").replace(/^#/, "");
+      return cleanId && !jobMechanicsByJobId[cleanId];
+    });
+
+    if (!missingMecIds.length && !missingJobs.length) return;
+
+    const resolveNames = async () => {
+      const nextMecs: Record<string, { personalName: string; workshopName: string }> = {};
+      await Promise.all(
+        missingMecIds.map(async (id) => {
+          try {
+            const snap = await getDoc(doc(db, "Mechanics", id));
+            if (snap.exists()) {
+              const d = snap.data() || {};
+              nextMecs[id] = {
+                personalName: String(d.name || d.userName || "").trim(),
+                workshopName: String(d.workshopName || "").trim(),
+              };
+            }
+          } catch {}
+        })
+      );
+
+      const nextJobs: Record<string, { name: string; techId?: string }> = {};
+      await Promise.all(
+        missingJobs.map(async (r) => {
+          const cleanId = (r.jobId || r.id || "").replace(/^#/, "");
+          if (!cleanId) return;
+          const candidates = Array.from(
+            new Set([r.jobId, `#${cleanId}`, cleanId].filter(Boolean) as string[])
+          );
+          for (const candidate of candidates) {
+            try {
+              const snap = await getDoc(doc(db, "jobs", candidate));
+              if (snap.exists()) {
+                const d = snap.data() || {};
+                const techId = String(d.assignedTo || r.technicianId || "").trim();
+                const assignedName = String(d.assignedMemberName || "").trim();
+                const bidName = Array.isArray(d.mechanicsOffer)
+                  ? String(
+                      d.mechanicsOffer.find(
+                        (o: any) =>
+                          o?.status >= 1 &&
+                          (o?.mId === techId || o?.ownerId === r.workshopOwnerId)
+                      )?.assignedMemberName || ""
+                    ).trim()
+                  : "";
+                nextJobs[cleanId] = {
+                  name: assignedName || bidName || "",
+                  techId: techId || undefined,
+                };
+                break;
+              }
+            } catch {}
+          }
+        })
+      );
+
+      if (active) {
+        if (Object.keys(nextMecs).length > 0) {
+          setMechanicsById((prev) => ({ ...prev, ...nextMecs }));
+        }
+        if (Object.keys(nextJobs).length > 0) {
+          setJobMechanicsByJobId((prev) => ({ ...prev, ...nextJobs }));
+        }
+      }
+    };
+
+    resolveNames();
+    return () => {
+      active = false;
+    };
+  }, [rows, mechanicsById, jobMechanicsByJobId]);
+
+  const resolveWorkshopAndMechanic = (r: JobSettlement) => {
+    const cleanId = (r.jobId || r.id || "").replace(/^#/, "");
+    const ownerInfo = r.workshopOwnerId ? mechanicsById[r.workshopOwnerId] : undefined;
+    const workshop =
+      (r.workshopName || "").trim() ||
+      ownerInfo?.workshopName ||
+      r.workshopOwnerId ||
+      "—";
+    const workshopLower = workshop.toLowerCase();
+
+    const jobInfo = cleanId ? jobMechanicsByJobId[cleanId] : undefined;
+    const techInfo = r.technicianId ? mechanicsById[r.technicianId] : undefined;
+    const jobTechInfo = jobInfo?.techId ? mechanicsById[jobInfo.techId] : undefined;
+    const storedTech = (r.technicianName || "").trim();
+
+    let mechanic = "—";
+    if (jobInfo?.name && jobInfo.name.toLowerCase() !== workshopLower) {
+      mechanic = jobInfo.name;
+    } else if (jobTechInfo?.personalName) {
+      mechanic = jobTechInfo.personalName;
+    } else if (techInfo?.personalName) {
+      mechanic = techInfo.personalName;
+    } else if (storedTech && storedTech.toLowerCase() !== workshopLower) {
+      mechanic = storedTech;
+    } else if (ownerInfo?.personalName) {
+      mechanic = ownerInfo.personalName;
+    } else if (storedTech) {
+      mechanic = storedTech;
+    }
+
+    return { workshop, mechanic };
+  };
 
   useEffect(() => {
     const unsub = onSnapshot(
@@ -228,15 +355,15 @@ export default function CommissionsManager() {
         <h1 className="text-2xl font-bold text-gray-900 mt-1">Commissions & Settlements</h1>
         <p className="text-sm text-gray-500 mt-1 max-w-3xl">
           One ledger entry per signed-off job. Online payments are held by the platform (pay
-          the workshop its net earning); on cash jobs the workshop holds the money and owes the
-          customer service fee + its commission.
+          the workshop its net earning); on cash jobs the workshop holds the money and owes its
+          commission.
         </p>
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Kpi label="Platform revenue" value={money(summary.platformRevenue)} tone="green" />
-        <Kpi label="Customer service fees" value={money(feeTotals.customerFees)} />
+        {/* <Kpi label="Customer service fees" value={money(feeTotals.customerFees)} /> */}
         <Kpi label="Workshop commissions" value={money(feeTotals.mechanicCommissions)} />
         <Kpi label="Payouts due to workshops" value={money(summary.pendingPlatformOwes)} tone="sky" />
         <Kpi label="To collect from workshops" value={money(summary.pendingMechanicOwes)} tone="amber" />
@@ -339,7 +466,7 @@ export default function CommissionsManager() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Order, workshop, technician..."
+              placeholder="Order, workshop, mechanic..."
               className="pl-8 pr-3 py-1.5 rounded-lg border border-gray-200 text-xs w-56"
             />
           </div>
@@ -375,18 +502,20 @@ export default function CommissionsManager() {
               <thead className="bg-gray-50 text-gray-500 uppercase text-[10px] tracking-wider">
                 <tr>
                   <th className="text-left py-2.5 px-4">Job</th>
-                  <th className="text-left py-2.5 px-4">Workshop / Tech</th>
+                  <th className="text-left py-2.5 px-4">Workshop / Mechanic</th>
                   <th className="text-right py-2.5 px-4">Work order</th>
-                  <th className="text-right py-2.5 px-4">Customer fee</th>
+                  {/* <th className="text-right py-2.5 px-4">Customer fee</th> */}
                   <th className="text-right py-2.5 px-4">Commission</th>
                   <th className="text-right py-2.5 px-4">Charged</th>
                   <th className="text-right py-2.5 px-4">Platform</th>
-                  <th className="text-left py-2.5 px-4">Balance</th>
+                  <th className="text-right py-2.5 px-4">Mechanic Earning</th>
                   <th className="py-2.5 px-4" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {visible.map((r) => (
+                {visible.map((r) => {
+                  const { workshop, mechanic } = resolveWorkshopAndMechanic(r);
+                  return (
                   <tr key={r.id} className="hover:bg-gray-50/70 align-top">
                     <td className="py-2.5 px-4">
                       <div className="font-bold text-gray-900">#{r.orderId}</div>
@@ -396,14 +525,14 @@ export default function CommissionsManager() {
                       </div>
                     </td>
                     <td className="py-2.5 px-4">
-                      <div className="font-semibold text-gray-800">{r.workshopName || r.workshopOwnerId}</div>
-                      <div className="text-gray-500">{r.technicianName}</div>
+                      <div className="font-semibold text-gray-800">{workshop}</div>
+                      <div className="text-[11px] text-gray-500">Mechanic: {mechanic}</div>
                     </td>
                     <td className="py-2.5 px-4 text-right">{money(r.workOrderAmount, r.currency)}</td>
-                    <td className="py-2.5 px-4 text-right">
+                    {/* <td className="py-2.5 px-4 text-right">
                       {money(r.customerServiceFee, r.currency)}
                       <div className="text-[10px] text-gray-400">{describeCommission(r.customerServiceFeeRule)}</div>
-                    </td>
+                    </td> */}
                     <td className="py-2.5 px-4 text-right">
                       {money(r.mechanicCommission, r.currency)}
                       <div className="text-[10px] text-gray-400">{describeCommission(r.mechanicCommissionRule)}</div>
@@ -412,21 +541,26 @@ export default function CommissionsManager() {
                     <td className="py-2.5 px-4 text-right font-bold text-[#58BB87]">
                       {money(r.platformRevenue, r.currency)}
                     </td>
-                    <td className="py-2.5 px-4">
-                      {r.status === "settled" ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                          <CheckCircle2 size={12} /> Settled
-                          {r.settlementNote ? <span className="text-gray-400 font-normal">· {r.settlementNote}</span> : null}
-                        </span>
-                      ) : r.direction === "platform_owes_mechanic" ? (
-                        <span className="inline-flex items-center gap-1 text-sky-700 font-semibold">
-                          <ArrowUpRight size={12} /> Pay {money(r.balanceDue, r.currency)}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
-                          <ArrowDownLeft size={12} /> Collect {money(r.balanceDue, r.currency)}
-                        </span>
-                      )}
+                    <td className="py-2.5 px-4 text-right">
+                      <div className="font-bold text-[#58BB87]">
+                        {money(r.mechanicNetEarning, r.currency)}
+                      </div>
+                      <div className="text-[10px] mt-0.5">
+                        {r.status === "settled" ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                            <CheckCircle2 size={11} /> Settled
+                            {r.settlementNote ? <span className="text-gray-400 font-normal">· {r.settlementNote}</span> : null}
+                          </span>
+                        ) : r.direction === "platform_owes_mechanic" ? (
+                          <span className="inline-flex items-center gap-1 text-sky-700 font-semibold">
+                            <ArrowUpRight size={11} /> Pay {money(r.balanceDue, r.currency)}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
+                            <ArrowDownLeft size={11} /> Collect {money(r.balanceDue, r.currency)}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-2.5 px-4 text-right">
                       {r.status === "pending" && (
@@ -440,7 +574,8 @@ export default function CommissionsManager() {
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

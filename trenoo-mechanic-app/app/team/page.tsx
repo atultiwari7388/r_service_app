@@ -23,6 +23,7 @@ import {
   RefreshCw,
   Truck,
   Power,
+  Navigation,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContexts";
 import { db } from "@/lib/firebase";
@@ -55,14 +56,21 @@ export default function TeamPage() {
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [editingMember, setEditingMember] = useState<MechanicProfile | null>(null);
-  const [deletingMember, setDeletingMember] = useState<MechanicProfile | null>(null);
+  const [editingMember, setEditingMember] = useState<MechanicProfile | null>(
+    null
+  );
+  const [deletingMember, setDeletingMember] = useState<MechanicProfile | null>(
+    null
+  );
   const [togglingUid, setTogglingUid] = useState<string | null>(null);
 
   // Reopen Add Team modal automatically when returning from Add Vehicle
   useEffect(() => {
     try {
-      if (typeof window !== "undefined" && sessionStorage.getItem("trenoo_add_team_member_reopen") === "1") {
+      if (
+        typeof window !== "undefined" &&
+        sessionStorage.getItem("trenoo_add_team_member_reopen") === "1"
+      ) {
         sessionStorage.removeItem("trenoo_add_team_member_reopen");
         setIsAddModalOpen(true);
       }
@@ -141,7 +149,12 @@ export default function TeamPage() {
   useEffect(() => {
     if (!currentUser?.uid) return;
 
-    const vehiclesRef = collection(db, "Mechanics", currentUser.uid, "Vehicles");
+    const vehiclesRef = collection(
+      db,
+      "Mechanics",
+      currentUser.uid,
+      "Vehicles"
+    );
     const unsubscribe = onSnapshot(
       vehiclesRef,
       (snapshot) => {
@@ -172,7 +185,11 @@ export default function TeamPage() {
   const filteredMembers = members.filter((member) => {
     const memberName = (member.name || member.userName || "").toLowerCase();
     const memberEmail = (member.email || "").toLowerCase();
-    const memberPhone = (member.cellPhone || member.phoneNumber || "").toLowerCase();
+    const memberPhone = (
+      member.cellPhone ||
+      member.phoneNumber ||
+      ""
+    ).toLowerCase();
     const memberCity = (member.baseCity || member.city || "").toLowerCase();
     const q = searchQuery.toLowerCase().trim();
 
@@ -208,10 +225,12 @@ export default function TeamPage() {
               <span>Technicians &amp; Service Coverage.</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 mt-1">
-              Team & Field Dispatch
+              Team / Mechanic
             </h1>
             <p className="text-xs sm:text-sm text-gray-500 mt-1">
-              Add and manage your technicians and assign workshop fleet vehicles. Each member logs in directly with assigned units without purchasing a plan.
+              Add and manage your technicians and assign workshop fleet
+              vehicles. Each member logs in directly with assigned units without
+              purchasing a plan.
             </p>
           </div>
 
@@ -233,8 +252,12 @@ export default function TeamPage() {
               <Users className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-xs font-semibold text-gray-400">Total Technicians</span>
-              <p className="text-xl sm:text-2xl font-extrabold text-gray-900">{totalCount}</p>
+              <span className="text-xs font-semibold text-gray-400">
+                Total Mechanic
+              </span>
+              <p className="text-xl sm:text-2xl font-extrabold text-gray-900">
+                {totalCount}
+              </p>
             </div>
           </div>
 
@@ -243,8 +266,12 @@ export default function TeamPage() {
               <CheckCircle2 className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-xs font-semibold text-gray-400">Active On-Duty</span>
-              <p className="text-xl sm:text-2xl font-extrabold text-[#58BB87]">{activeCount}</p>
+              <span className="text-xs font-semibold text-gray-400">
+                Active On-Duty
+              </span>
+              <p className="text-xl sm:text-2xl font-extrabold text-[#58BB87]">
+                {activeCount}
+              </p>
             </div>
           </div>
 
@@ -253,8 +280,12 @@ export default function TeamPage() {
               <MapPin className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-xs font-semibold text-gray-400">Operating Cities</span>
-              <p className="text-xl sm:text-2xl font-extrabold text-gray-900">{operatingCities.length || 1}</p>
+              <span className="text-xs font-semibold text-gray-400">
+                Operating Cities
+              </span>
+              <p className="text-xl sm:text-2xl font-extrabold text-gray-900">
+                {operatingCities.length || 1}
+              </p>
             </div>
           </div>
 
@@ -263,8 +294,12 @@ export default function TeamPage() {
               <Radio className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-xs font-semibold text-gray-400">Direct Accept</span>
-              <p className="text-xl sm:text-2xl font-extrabold text-[#58BB87]">{directDispatchCount}</p>
+              <span className="text-xs font-semibold text-gray-400">
+                Direct Accept
+              </span>
+              <p className="text-xl sm:text-2xl font-extrabold text-[#58BB87]">
+                {directDispatchCount}
+              </p>
             </div>
           </div>
         </div>
@@ -380,7 +415,8 @@ export default function TeamPage() {
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-xs sm:text-sm">
                   {filteredMembers.map((member) => {
-                    const memberName = member.name || member.userName || "Technician";
+                    const memberName =
+                      member.name || member.userName || "Technician";
                     const initials =
                       memberName
                         .split(" ")
@@ -393,6 +429,27 @@ export default function TeamPage() {
                     const isActive = member.active !== false;
                     const isBusy = !!member.currentActiveJobId;
                     const isToggling = togglingUid === member.uid;
+                    const liveLat = Number(
+                      member.location?.latitude ?? (member as any).latitude ?? 0
+                    );
+                    const liveLng = Number(
+                      member.location?.longitude ?? (member as any).longitude ?? 0
+                    );
+                    const hasLiveCoords =
+                      Math.abs(liveLat) > 0.001 && Math.abs(liveLng) > 0.001;
+                    const cityState = [
+                      city !== "Unassigned" ? city : "",
+                      member.baseState || member.state,
+                    ]
+                      .filter(Boolean)
+                      .join(", ");
+                    const navUrl = hasLiveCoords
+                      ? `https://www.google.com/maps/dir/?api=1&destination=${liveLat},${liveLng}`
+                      : member.address || cityState
+                      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                          member.address || cityState
+                        )}`
+                      : "";
 
                     // Find vehicles assigned to this member
                     const memberAssignedVehicles = workshopVehicles.filter(
@@ -442,7 +499,9 @@ export default function TeamPage() {
                                   key={v.id}
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 text-[#F96176] border border-rose-100"
                                   title={`${v.companyName || "Workshop"} ${
-                                    v.licensePlate ? `• Plate: ${v.licensePlate}` : ""
+                                    v.licensePlate
+                                      ? `• Plate: ${v.licensePlate}`
+                                      : ""
                                   }`}
                                 >
                                   <Truck className="w-3 h-3" />
@@ -457,11 +516,50 @@ export default function TeamPage() {
                           )}
                         </td>
 
-                        {/* 3. Location */}
+                        {/* 3. Location & Live Navigation */}
                         <td className="py-4 px-4">
-                          <div className="flex items-center gap-1.5 text-xs text-gray-700 font-medium">
-                            <MapPin className="w-3.5 h-3.5 text-[#F96176] shrink-0" />
-                            <span className="truncate max-w-[150px]">{city}</span>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-1.5 text-xs text-gray-700 font-medium">
+                              <MapPin className="w-3.5 h-3.5 text-[#F96176] shrink-0" />
+                              <span className="truncate max-w-[150px]">
+                                {city}
+                              </span>
+                            </div>
+
+                            {isActive ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                                {hasLiveCoords ? (
+                                  <span
+                                    className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-mono bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md"
+                                    title={member.address || `${liveLat}, ${liveLng}`}
+                                  >
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    {liveLat.toFixed(4)}, {liveLng.toFixed(4)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-gray-400">
+                                    GPS pending
+                                  </span>
+                                )}
+
+                                {navUrl && (
+                                  <a
+                                    href={navUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold transition shadow-2xs"
+                                    title="Open live navigation in Google Maps"
+                                  >
+                                    <Navigation className="w-3 h-3" />
+                                    <span>Navigate</span>
+                                  </a>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-gray-400 italic block">
+                                Offline · Duty paused
+                              </span>
+                            )}
                           </div>
                         </td>
 
@@ -469,7 +567,9 @@ export default function TeamPage() {
                         <td className="py-4 px-4">
                           {member.cellPhone || member.phoneNumber ? (
                             <a
-                              href={`tel:${member.cellPhone || member.phoneNumber}`}
+                              href={`tel:${
+                                member.cellPhone || member.phoneNumber
+                              }`}
                               className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-800 hover:text-[#F96176] transition"
                             >
                               <Phone className="w-3.5 h-3.5 text-gray-400 shrink-0" />
@@ -480,7 +580,9 @@ export default function TeamPage() {
                               </span>
                             </a>
                           ) : (
-                            <span className="text-xs text-gray-400 italic">N/A</span>
+                            <span className="text-xs text-gray-400 italic">
+                              N/A
+                            </span>
                           )}
                         </td>
 
@@ -516,7 +618,9 @@ export default function TeamPage() {
                                   <Power
                                     size={11}
                                     className={
-                                      isActive ? "text-[#58BB87]" : "text-gray-400"
+                                      isActive
+                                        ? "text-[#58BB87]"
+                                        : "text-gray-400"
                                     }
                                   />
                                 )}

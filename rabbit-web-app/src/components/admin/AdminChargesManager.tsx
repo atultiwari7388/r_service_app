@@ -195,14 +195,15 @@ function formatFirestoreDate(val: unknown): string {
 function normalizeAdminNote(note?: string): string {
   if (!note) return "";
   return note
-    .replace(/Platform commission/gi, "Admin Charges")
-    .replace(/Commission/gi, "Admin Charges")
+    .replace(/Platform commission/gi, "Platform Charges")
+    .replace(/Admin Charges/gi, "Platform Charges")
+    .replace(/Commission/gi, "Platform Charges")
     .replace(/Per-Hour charges/gi, "Labour Charge")
     .replace(/Per-Hour Charges/gi, "Labour Charge");
 }
 
 function getLedgerTypeLabel(type: string): string {
-  if (type === "commission") return "ADMIN CHARGES";
+  if (type === "commission") return "PLATFORM CHARGES";
   return type.replace(/_/g, " ").toUpperCase();
 }
 
@@ -551,14 +552,14 @@ export default function AdminChargesManager() {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#F96176]">
             <BadgeDollarSign size={14} />
-            <span>Platform Revenue & Admin Charges</span>
+            <span>Platform Revenue &amp; Charges</span>
           </div>
           <h1 className="text-2xl font-bold text-gray-900 mt-1">
-            Admin Charges & Job Breakdown
+            Platform Charges &amp; Job Breakdown
           </h1>
           <p className="text-sm text-gray-500 mt-1 max-w-3xl">
             Live breakdown of upfront Arrival/Fix payments (Stripe + Stage 1
-            Admin Charges) and completion Labour Charge settlements (Online vs
+            Platform Charges) and completion Labour Charge settlements (Online vs
             COD exempt, plus driver-mechanic bargained amounts).
           </p>
         </div>
@@ -592,19 +593,19 @@ export default function AdminChargesManager() {
       {/* KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
         <KpiCard
-          label="Total Admin Charges"
+          label="Total Platform Charges"
           value={money(summary.totalAdminCharges)}
           sub={`${summary.jobs} jobs tracked`}
           tone="green"
         />
         <KpiCard
-          label="Upfront Admin Charges"
+          label="Upfront Platform Charges"
           value={money(summary.totalUpfrontAdmin)}
           sub="Arrival / Fix (Stripe)"
           tone="rose"
         />
         <KpiCard
-          label="Labour Admin Charges"
+          label="Labour Platform Charges"
           value={money(summary.totalLabourAdmin)}
           sub={`${summary.codExemptCount} COD job(s) $0`}
           tone="sky"
@@ -638,8 +639,8 @@ export default function AdminChargesManager() {
             )}
             <h2 className="text-sm font-bold text-gray-900">
               {activeTab === "jobs"
-                ? "Two-Stage Job Charges & Admin Charges"
-                : "Mechanic Wallet & Admin Charges Ledger"}
+                ? "Two-Stage Job Charges & Platform Charges"
+                : "Mechanic Wallet & Platform Charges Ledger"}
             </h2>
           </div>
 
@@ -693,7 +694,7 @@ export default function AdminChargesManager() {
               className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-xs bg-white"
             >
               <option value="all">All transaction types</option>
-              <option value="commission">Admin Charges</option>
+              <option value="commission">Platform Charges</option>
               <option value="income">Job Income</option>
               <option value="penalty">Penalties</option>
               <option value="withdrawal">Withdrawals</option>
@@ -726,7 +727,7 @@ export default function AdminChargesManager() {
                     </th>
                     <th className="text-right py-2.5 px-4">Total Value</th>
                     <th className="text-right py-2.5 px-4">
-                      Admin Charges
+                      Platform Charges
                     </th>
                     <th className="text-left py-2.5 px-4">Balance / Status</th>
                     <th className="py-2.5 px-4" />
@@ -789,7 +790,7 @@ export default function AdminChargesManager() {
                             </span>
                           </div>
                           <div className="text-[11px] text-[#F96176] font-semibold mt-0.5">
-                            Admin Charges #1:{" "}
+                            Platform Charges #1:{" "}
                             {money(item.upfrontAdminCharges, currency)} (
                             {formatRule(r.upfrontCommissionRule)})
                           </div>
@@ -848,8 +849,8 @@ export default function AdminChargesManager() {
                                 }`}
                               >
                                 {item.isLabourCod
-                                  ? "Admin Charges #2: $0.00 (COD Exempt)"
-                                  : `Admin Charges #2: ${money(
+                                  ? "Platform Charges #2: $0.00 (COD Exempt)"
+                                  : `Platform Charges #2: ${money(
                                       item.labourAdminCharges,
                                       currency
                                     )} (${formatRule(
@@ -893,11 +894,6 @@ export default function AdminChargesManager() {
                           {r.status === "settled" ? (
                             <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
                               <CheckCircle2 size={12} /> Settled
-                              {r.settlementNote ? (
-                                <span className="text-gray-400 font-normal">
-                                  · {r.settlementNote}
-                                </span>
-                              ) : null}
                             </span>
                           ) : r.status === "upfront_settled" ? (
                             <span className="inline-flex items-center gap-1 text-sky-700 font-semibold">
@@ -916,7 +912,7 @@ export default function AdminChargesManager() {
                           )}
                         </td>
 
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-right max-w-[180px]">
                           {r.status === "pending" ? (
                             <button
                               type="button"
@@ -931,6 +927,13 @@ export default function AdminChargesManager() {
                             >
                               Mark settled
                             </button>
+                          ) : r.status === "settled" && r.settlementNote ? (
+                            <p
+                              title={r.settlementNote}
+                              className="text-[11px] text-gray-500 line-clamp-2 text-right break-words"
+                            >
+                              {r.settlementNote}
+                            </p>
                           ) : null}
                         </td>
                       </tr>

@@ -27,7 +27,9 @@ export default function TopBar() {
             <span className="p-1 rounded-full bg-white/15 group-hover:bg-white/25 transition">
               <FaEnvelope className="text-xs" />
             </span>
-            <span className="truncate max-w-[130px] sm:max-w-none">{contact.email}</span>
+            <span className="truncate max-w-[130px] sm:max-w-none">
+              {contact.email}
+            </span>
           </a>
 
           {/* Address (Hidden on very small screens, visible on sm+) */}
@@ -35,7 +37,9 @@ export default function TopBar() {
             <span className="p-1 rounded-full bg-white/15">
               <FaMapMarkerAlt className="text-xs" />
             </span>
-            <span className="truncate max-w-[200px] sm:max-w-none">{contact.address}</span>
+            <span className="truncate max-w-[200px] sm:max-w-none">
+              {contact.address}
+            </span>
           </div>
 
           {/* WhatsApp / Phone Direct Link */}
@@ -55,11 +59,11 @@ export default function TopBar() {
         {/* Right Section: Fleet Dispatch Badge & Social Media Icons */}
         <div className="hidden lg:flex items-center gap-4">
           {/* Commercial Fleet Dispatch Badge */}
-          <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/20 text-white font-bold text-[10px] uppercase tracking-wider backdrop-blur-xs">
+          {/* <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/20 text-white font-bold text-[10px] uppercase tracking-wider backdrop-blur-xs">
             <span className="h-2 w-2 rounded-full bg-[#58BB87] animate-ping" />
             <span className="h-2 w-2 rounded-full bg-[#58BB87] -ml-3.5" />
             <span>Heavy Truck & Trailer Dispatch</span>
-          </div>
+          </div> */}
 
           <div className="h-3 w-px bg-white/30 hidden sm:block" />
 

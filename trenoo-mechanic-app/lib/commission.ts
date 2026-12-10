@@ -207,6 +207,27 @@ export interface JobSettlement {
   technicianId: string;
   technicianName?: string;
 
+  upfrontSettled?: boolean;
+  upfrontType?: string;
+  upfrontAmount?: number;
+  upfrontPayMode?: string;
+  upfrontCommission?: number;
+  finalSettled?: boolean;
+  finalAmount?: number;
+  finalPayMode?: string;
+  finalCommission?: number;
+  chargeBreakdown?: {
+    arrivalCharges?: number;
+    perHourCharges?: number;
+    hoursWorked?: number;
+    perHourTotal?: number;
+    agreedPerHourAmount?: number;
+    fixCharges?: number;
+    upfrontAmount?: number;
+    finalAmount?: number;
+    totalJobAmount?: number;
+  };
+
   workOrderAmount: number;
   customerServiceFee: number;
   customerServiceFeeRule: AppliedCommission;
@@ -216,7 +237,7 @@ export interface JobSettlement {
   mechanicNetEarning: number;
   platformRevenue: number;
 
-  payMode: "cash" | "online";
+  payMode: "cash" | "online" | "mixed";
   collectedBy: "platform" | "mechanic";
   direction: SettlementDirection;
   balanceDue: number;
