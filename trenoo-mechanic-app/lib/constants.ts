@@ -71,13 +71,13 @@ export const SIDEBAR_MENU_ITEMS: SidebarMenuItem[] = [
   },
   {
     key: "invoice",
-    label: "Invoice",
+    label: "Invoices",
     href: "/invoice",
     description: "Fleet billing, parts & labor work orders, accounts receivable",
   },
   {
     key: "check",
-    label: "Check",
+    label: "Checks",
     href: "/check",
     description: "Vendor checks, fleet driver payout drafts, bank ledger",
   },
@@ -89,7 +89,7 @@ export const SIDEBAR_MENU_ITEMS: SidebarMenuItem[] = [
   },
   {
     key: "team",
-    label: "Team",
+    label: "Team/Mechanic",
     href: "/team",
     description: "Heavy duty diesel technicians, trailer specialists, shop bays",
   },
@@ -101,7 +101,7 @@ export const SIDEBAR_MENU_ITEMS: SidebarMenuItem[] = [
   },
   {
     key: "export",
-    label: "Export",
+    label: "Export Data",
     href: "/export",
     description: "QuickBooks accounting & DOT compliance export",
   },

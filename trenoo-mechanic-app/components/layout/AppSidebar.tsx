@@ -201,8 +201,10 @@ export default function AppSidebar() {
                   const isAllowed =
                     sub.allowedPages.includes(item.key) ||
                     sub.allowedPages.includes(item.key.replace("-", "_")) ||
-                    (item.key === "jobs" && sub.allowedPages.includes("find-jobs")) ||
-                    (item.key === "find-jobs" && sub.allowedPages.includes("jobs"));
+                    (item.key === "jobs" &&
+                      sub.allowedPages.includes("find-jobs")) ||
+                    (item.key === "find-jobs" &&
+                      sub.allowedPages.includes("jobs"));
                   if (!isAllowed) {
                     isLocked = true;
                   }
@@ -253,7 +255,10 @@ export default function AppSidebar() {
                   <span className="truncate flex-1">{item.label}</span>
 
                   {isLocked ? (
-                    <span className="flex items-center gap-1.5 shrink-0" title="Subscription Locked">
+                    <span
+                      className="flex items-center gap-1.5 shrink-0"
+                      title="Subscription Locked"
+                    >
                       <span className="relative flex h-2 w-2">
                         <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
                         <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
@@ -367,7 +372,9 @@ export default function AppSidebar() {
                         size={10}
                         className="fill-amber-400 text-amber-400 mr-0.5"
                       />
-                      {mechanic?.rating ? Number(mechanic.rating).toFixed(1) : "5.0"}
+                      {mechanic?.rating
+                        ? Number(mechanic.rating).toFixed(1)
+                        : "5.0"}
                     </span>
                     <span className="text-[10px] text-gray-400">•</span>
                     <span className="text-[10px] text-gray-500 font-medium truncate">

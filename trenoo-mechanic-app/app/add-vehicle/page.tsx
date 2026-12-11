@@ -12,7 +12,6 @@ import {
   where,
   serverTimestamp,
   doc,
-  getDoc,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/contexts/AuthContexts";
@@ -25,50 +24,30 @@ import {
   Building2,
   ArrowLeft,
   CheckCircle2,
-  ShieldCheck,
+  Hash,
+  Gauge,
+  Calendar,
+  Fingerprint,
+  BadgeInfo,
 } from "lucide-react";
 import { isTeamMemberProfile } from "@/lib/jobWorkflow";
 
-// Standard fallback vehicle data when metadata documents are not yet seeded
-const FALLBACK_VEHICLE_TYPES = ["Truck", "Trailer"];
+// Exact vehicle types matching mobile AddEditVehicleScreen (rabbit_shop_app)
+const VEHICLE_TYPES = [
+  "Service Truck",
+  "Service Van",
+  "Pickup Truck",
+  "Tow Truck / Wrecker",
+  "Flatbed Tow Truck",
+  "Service / Equipment Trailer",
+  "Other",
+];
 
-const FALLBACK_COMPANIES: Record<string, string[]> = {
-  Truck: [
-    "FREIGHTLINER",
-    "PETERBILT",
-    "KENWORTH",
-    "VOLVO",
-    "INTERNATIONAL",
-    "MACK",
-    "WESTERN STAR",
-  ],
-  Trailer: [
-    "GREAT DANE",
-    "UTILITY",
-    "WABASH",
-    "VANGUARD",
-    "HYUNDAI TRANSLEAD",
-    "STOUGHTON",
-    "FONTAINE",
-  ],
-};
-
-const FALLBACK_ENGINES: Record<string, string[]> = {
-  FREIGHTLINER: ["DETROIT DD15", "DETROIT DD13", "CUMMINS X15"],
-  PETERBILT: ["PACCAR MX-13", "CUMMINS X15", "PACCAR MX-11"],
-  KENWORTH: ["PACCAR MX-13", "CUMMINS X15", "PACCAR MX-11"],
-  VOLVO: ["VOLVO D13", "VOLVO D11", "CUMMINS X15"],
-  INTERNATIONAL: ["INTERNATIONAL A26", "CUMMINS X15"],
-  MACK: ["MACK MP8", "MACK MP7"],
-  "WESTERN STAR": ["DETROIT DD15", "DETROIT DD16", "CUMMINS X15"],
-  "GREAT DANE": ["THERMO KING PRECEDENT", "CARRIER TRANSICOLD", "HENDRICKSON SUSPENSION"],
-  UTILITY: ["CARRIER TRANSICOLD", "THERMO KING", "HENDRICKSON"],
-  WABASH: ["CARRIER TRANSICOLD", "THERMO KING", "AIR RIDE CHASSIS"],
-  VANGUARD: ["CARRIER TRANSICOLD", "THERMO KING", "VANGUARD DRY VAN"],
-  "HYUNDAI TRANSLEAD": ["THERMO KING", "CARRIER", "HYUNDAI HT"],
-  STOUGHTON: ["CARRIER", "THERMO KING", "STOUGHTON AIR"],
-  FONTAINE: ["FLATBED AXLE", "DROP DECK CHASSIS"],
-};
+interface CompanyOption {
+  id: string;
+  companyName: string;
+  isDefault: boolean;
+}
 
 export default function AddVehiclePage() {
   const router = useRouter();
@@ -78,6 +57,26 @@ export default function AddVehiclePage() {
 
   const [loading, setLoading] = useState<boolean>(false);
   const [returnTo, setReturnTo] = useState<string>("/account/my-vehicles");
+
+  // Form State matching mobile AddEditVehicleScreen
+  const [vehicleNumber, setVehicleNumber] = useState<string>("");
+  const [selectedVehicleType, setSelectedVehicleType] =
+    useState<string>("Service Truck");
+  const [myCompaniesList, setMyCompaniesList] = useState<CompanyOption[]>([]);
+  const [loadingCompanies, setLoadingCompanies] = useState<boolean>(true);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
+  const [selectedCompanyName, setSelectedCompanyName] = useState<string>("");
+
+  const [engineName, setEngineName] = useState<string>("");
+  const [year, setYear] = useState<string>("");
+  const [licensePlate, setLicensePlate] = useState<string>("");
+  const [vin, setVin] = useState<string>("");
+  const [currentReading, setCurrentReading] = useState<string>("");
+  const [active, setActive] = useState<boolean>(true);
+
+  const isMember = isTeamMemberProfile(mechanicProfile);
+  const effectiveMechanicId =
+    isMember && mechanicProfile?.ownerId ? mechanicProfile.ownerId : user?.uid;
 
   useEffect(() => {
     try {
@@ -89,210 +88,111 @@ export default function AddVehiclePage() {
       }
     } catch {}
   }, []);
-  const [vehicleTypes, setVehicleTypes] = useState<string[]>(FALLBACK_VEHICLE_TYPES);
-  const [companyList, setCompanyList] = useState<string[]>([]);
-  const [engineNameList, setEngineNameList] = useState<string[]>([]);
 
-  // Form State
-  const [selectedVehicleType, setSelectedVehicleType] = useState<string>("Truck");
-  const [selectedCompany, setSelectedCompany] = useState<string>("");
-  const [selectedEngineName, setSelectedEngineName] = useState<string>("");
-  const [vehicleNumber, setVehicleNumber] = useState<string>("");
-  const [vin, setVin] = useState<string>("");
-  const [licensePlate, setLicensePlate] = useState<string>("");
-  const [year, setYear] = useState<string>("");
-
-  // My Companies list
-  const [myCompaniesList, setMyCompaniesList] = useState<
-    { id: string; companyName: string }[]
-  >([]);
-  const [selectedMyCompanyId, setSelectedMyCompanyId] = useState<string>("");
-  const [selectedMyCompanyName, setSelectedMyCompanyName] = useState<string>("");
-
-  const isMember = isTeamMemberProfile(mechanicProfile);
-
-  const effectiveMechanicId = isMember && mechanicProfile?.ownerId
-    ? mechanicProfile.ownerId
-    : user?.uid;
-
-  // 1. Fetch My Companies from Mechanics/{effectiveMechanicId}/myCompanies
+  // Load workshop companies matching mobile `_fetchCompanies`
   useEffect(() => {
-    if (!effectiveMechanicId) return;
+    if (!effectiveMechanicId) {
+      setLoadingCompanies(false);
+      return;
+    }
 
     const fetchMyCompanies = async () => {
+      setLoadingCompanies(true);
       try {
         const snap = await getDocs(
           collection(db, "Mechanics", effectiveMechanicId, "myCompanies")
         );
-        const list: { id: string; companyName: string }[] = [];
+        const list: CompanyOption[] = [];
 
         snap.forEach((docSnap) => {
           const data = docSnap.data();
-          const name = (data.companyName || "").trim();
+          const name = String(data.companyName || "").trim();
           if (name && data.isActive !== false) {
-            list.push({ id: docSnap.id, companyName: name });
+            list.push({
+              id: docSnap.id,
+              companyName: name,
+              isDefault: Boolean(data.isDefault),
+            });
           }
         });
 
-        // Fallback to root profile companyName if subcollection empty
-        if (list.length === 0 && mechanicProfile?.companyName) {
-          list.push({ id: "default", companyName: mechanicProfile.companyName });
-        }
-
-        list.sort((a, b) => a.companyName.localeCompare(b.companyName));
         setMyCompaniesList(list);
 
         if (list.length > 0) {
-          setSelectedMyCompanyId(list[0].id);
-          setSelectedMyCompanyName(list[0].companyName);
+          const defaultComp = list.find((c) => c.isDefault) || list[0];
+          setSelectedCompanyId(defaultComp.id);
+          setSelectedCompanyName(defaultComp.companyName);
+        } else if (mechanicProfile?.companyName) {
+          setSelectedCompanyId("default");
+          setSelectedCompanyName(mechanicProfile.companyName);
         }
       } catch (err) {
         console.error("Error fetching myCompanies:", err);
+      } finally {
+        setLoadingCompanies(false);
       }
     };
 
     fetchMyCompanies();
   }, [effectiveMechanicId, mechanicProfile?.companyName]);
 
-  // 2. Fetch metadata vehicle types (or fallback)
-  useEffect(() => {
-    const fetchMetadata = async () => {
-      try {
-        const typeSnap = await getDoc(doc(db, "metadata", "vehicleType"));
-        if (typeSnap.exists() && Array.isArray(typeSnap.data()?.type)) {
-          setVehicleTypes(typeSnap.data()?.type);
-        } else {
-          setVehicleTypes(FALLBACK_VEHICLE_TYPES);
-        }
-      } catch {
-        setVehicleTypes(FALLBACK_VEHICLE_TYPES);
-      }
-    };
-    fetchMetadata();
-  }, []);
-
-  // 3. Update company make list when vehicle type changes
-  useEffect(() => {
-    if (!selectedVehicleType) {
-      setCompanyList([]);
-      setSelectedCompany("");
-      return;
-    }
-
-    const fetchCompanies = async () => {
-      try {
-        const compSnap = await getDoc(doc(db, "metadata", "companyNameL"));
-        if (compSnap.exists() && Array.isArray(compSnap.data()?.data)) {
-          const filtered = compSnap.data()?.data
-            .filter((c: any) => c.type === selectedVehicleType)
-            .map((c: any) => c.cName.toString().toUpperCase());
-          if (filtered.length > 0) {
-            setCompanyList(filtered);
-            setSelectedCompany(filtered[0]);
-            return;
-          }
-        }
-      } catch {}
-
-      // Fallback
-      const fallbacks = FALLBACK_COMPANIES[selectedVehicleType] || FALLBACK_COMPANIES.Truck;
-      setCompanyList(fallbacks);
-      setSelectedCompany(fallbacks[0] || "");
-    };
-
-    fetchCompanies();
-  }, [selectedVehicleType]);
-
-  // 4. Update engine list when company make changes
-  useEffect(() => {
-    if (!selectedCompany) {
-      setEngineNameList([]);
-      setSelectedEngineName("");
-      return;
-    }
-
-    const fetchEngines = async () => {
-      try {
-        const engineSnap = await getDoc(doc(db, "metadata", "engineNameList"));
-        if (engineSnap.exists() && Array.isArray(engineSnap.data()?.data)) {
-          const filtered = engineSnap.data()?.data
-            .filter(
-              (e: any) =>
-                e.type === selectedVehicleType &&
-                e.cName.toUpperCase() === selectedCompany.toUpperCase()
-            )
-            .map((e: any) => e.eName.toString().toUpperCase());
-          if (filtered.length > 0) {
-            setEngineNameList(filtered);
-            setSelectedEngineName(filtered[0]);
-            return;
-          }
-        }
-      } catch {}
-
-      // Fallback
-      const fallbacks = FALLBACK_ENGINES[selectedCompany] || [
-        "STANDARD DIESEL ENGINE",
-        "CUMMINS X15",
-        "DETROIT DD15",
-      ];
-      setEngineNameList(fallbacks);
-      setSelectedEngineName(fallbacks[0] || "");
-    };
-
-    fetchEngines();
-  }, [selectedCompany, selectedVehicleType]);
-
-  // Submit Handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
 
     if (!effectiveMechanicId) {
-      toast.error("Please log in first");
+      toast.error("You must be logged in.");
       return;
     }
 
-    if (!selectedVehicleType || !selectedCompany || !vehicleNumber.trim()) {
-      toast.error("Please fill all required fields");
+    const trimmedNumber = vehicleNumber.trim();
+    if (!trimmedNumber) {
+      toast.error("Vehicle / Unit Number is required");
       return;
     }
 
-    if (!selectedMyCompanyName && myCompaniesList.length > 0) {
-      toast.error("Please select a company from My Companies");
+    if (!selectedVehicleType) {
+      toast.error("Vehicle Type is required");
       return;
     }
 
     setLoading(true);
 
     try {
-      const vehiclesRef = collection(db, "Mechanics", effectiveMechanicId, "Vehicles");
+      const vehiclesRef = collection(
+        db,
+        "Mechanics",
+        effectiveMechanicId,
+        "Vehicles"
+      );
 
-      // Check if duplicate vehicleNumber exists
+      // Check duplicate vehicleNumber
       const existing = await getDocs(
-        query(
-          vehiclesRef,
-          where("vehicleNumber", "==", vehicleNumber.trim().toUpperCase())
-        )
+        query(vehiclesRef, where("vehicleNumber", "==", trimmedNumber))
       );
 
       if (!existing.empty) {
-        toast.error(`Vehicle with number ${vehicleNumber.trim().toUpperCase()} already exists.`);
+        toast.error(`Vehicle with number ${trimmedNumber} already exists.`);
         setLoading(false);
         return;
       }
 
+      const trimmedCompany = selectedCompanyName.trim();
       const vehicleData = {
-        active: true,
+        vehicleNumber: trimmedNumber,
         vehicleType: selectedVehicleType,
-        companyName: selectedCompany.toUpperCase(),
-        engineName: selectedEngineName.toUpperCase() || "STANDARD",
-        myCompany: selectedMyCompanyName || mechanicProfile?.companyName || "Default Workshop",
-        mycomId: selectedMyCompanyId || "default",
-        vehicleNumber: vehicleNumber.trim().toUpperCase(),
-        vin: vin.trim().toUpperCase() || "",
-        licensePlate: licensePlate.trim().toUpperCase() || "",
-        year: year || new Date().getFullYear().toString(),
-        isSet: true,
+        companyName: trimmedCompany,
+        myCompany: trimmedCompany,
+        mycomId: selectedCompanyId || null,
+        engineName: engineName.trim(),
+        vin: vin.trim(),
+        licensePlate: licensePlate.trim(),
+        year: year.trim(),
+        currentReading: currentReading.trim(),
+        currentMiles: currentReading.trim(),
+        active,
+        assignedTo: null,
+        assignedMemberName: null,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -300,10 +200,13 @@ export default function AddVehiclePage() {
       const docRef = await addDoc(vehiclesRef, vehicleData);
       await updateDoc(docRef, { vehicleId: docRef.id });
 
-      toast.success("Vehicle registered successfully!");
+      toast.success("Vehicle added successfully");
+
       if (returnTo === "/team") {
         try {
-          const rawDraft = sessionStorage.getItem("trenoo_add_team_member_draft");
+          const rawDraft = sessionStorage.getItem(
+            "trenoo_add_team_member_draft"
+          );
           if (rawDraft) {
             const draft = JSON.parse(rawDraft);
             const currentAssigned = Array.isArray(draft.assignedVehicles)
@@ -349,25 +252,48 @@ export default function AddVehiclePage() {
           >
             <ArrowLeft size={14} />
             <span>
-              {returnTo === "/team" ? "Back to Team & Field Dispatch" : "Back to My Vehicles"}
+              {returnTo === "/team"
+                ? "Back to Team & Field Dispatch"
+                : "Back to My Vehicles"}
             </span>
           </Link>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#F96176]">
             <Truck size={14} />
-            <span>Manual Registration</span>
+            <span>Workshop Service Fleet</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mt-1">
-            Add New Vehicle
+            Add Fleet Vehicle
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1">
-            Register a commercial semi-truck, tractor, or trailer chassis into your active service fleet.
+            Add a service truck, heavy-duty rig, or trailer unit to assign to your technicians.
           </p>
         </div>
 
         {/* Form Card */}
         <div className="bg-white rounded-3xl border border-gray-200 shadow-xs p-6 sm:p-8">
           <form onSubmit={handleSubmit} className="space-y-5 text-xs">
-            {/* 1. Vehicle Type Selection */}
+            {/* 1. Vehicle / Unit Number */}
+            <div>
+              <label className="block text-gray-700 font-bold mb-1.5">
+                Vehicle / Unit Number <span className="text-red-500">*</span>
+              </label>
+              <div className="relative">
+                <Hash
+                  size={15}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#F96176]"
+                />
+                <input
+                  type="text"
+                  value={vehicleNumber}
+                  onChange={(e) => setVehicleNumber(e.target.value)}
+                  placeholder="e.g. Unit #104 or Truck-03"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 focus:outline-hidden focus:border-[#F96176] font-semibold"
+                  required
+                />
+              </div>
+            </div>
+
+            {/* 2. Vehicle Type Dropdown */}
             <div>
               <label className="block text-gray-700 font-bold mb-1.5">
                 Vehicle Type <span className="text-red-500">*</span>
@@ -378,162 +304,196 @@ export default function AddVehiclePage() {
                 className="w-full px-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 bg-white focus:outline-hidden focus:border-[#F96176] font-medium"
                 required
               >
-                {vehicleTypes.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                {VEHICLE_TYPES.map((typeOption) => (
+                  <option key={typeOption} value={typeOption}>
+                    {typeOption}
                   </option>
                 ))}
               </select>
             </div>
 
-            {/* 2. Manufacturer Make Selection */}
-            <div>
-              <label className="block text-gray-700 font-bold mb-1.5">
-                {selectedVehicleType === "Truck"
-                  ? "Truck Manufacturer / Make *"
-                  : "Trailer Manufacturer / Make *"}
-              </label>
-              <select
-                value={selectedCompany}
-                onChange={(e) => setSelectedCompany(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 bg-white focus:outline-hidden focus:border-[#F96176] font-medium"
-                required
-              >
-                {companyList.map((comp) => (
-                  <option key={comp} value={comp}>
-                    {comp}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {/* 3. Assign to Company */}
+            {(loadingCompanies || myCompaniesList.length > 0) && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-gray-700 font-bold">
+                    Assign to Company
+                  </label>
+                  <Link
+                    href="/my-companies"
+                    className="text-xs font-bold text-[#F96176] hover:underline flex items-center gap-1"
+                  >
+                    <Plus size={12} />
+                    <span>Manage My Companies</span>
+                  </Link>
+                </div>
 
-            {/* 3. My Company Assignment */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-gray-700 font-bold">
-                  Assigned Workshop / Company Entity <span className="text-red-500">*</span>
-                </label>
-                <Link
-                  href="/my-companies"
-                  className="text-xs font-bold text-[#F96176] hover:underline flex items-center gap-1"
-                >
-                  <Plus size={12} />
-                  <span>Manage My Companies</span>
-                </Link>
+                {loadingCompanies ? (
+                  <div className="py-3 flex items-center gap-2 text-gray-400">
+                    <RefreshCw size={14} className="animate-spin text-[#F96176]" />
+                    <span>Loading companies...</span>
+                  </div>
+                ) : (
+                  <div className="flex gap-2 items-center">
+                    <select
+                      value={selectedCompanyId}
+                      onChange={(e) => {
+                        const compId = e.target.value;
+                        setSelectedCompanyId(compId);
+                        const matched = myCompaniesList.find(
+                          (c) => c.id === compId
+                        );
+                        setSelectedCompanyName(matched?.companyName || "");
+                      }}
+                      className="w-full px-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 bg-white focus:outline-hidden focus:border-[#F96176] font-medium"
+                    >
+                      <option value="">Select Company</option>
+                      {myCompaniesList.map((comp) => (
+                        <option key={comp.id} value={comp.id}>
+                          {comp.companyName}
+                          {comp.isDefault ? " (Default)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <Link
+                      href="/my-companies"
+                      title="Add / Manage Companies"
+                      className="p-3 bg-rose-50 border border-rose-200 hover:bg-[#F96176] hover:text-white text-[#F96176] rounded-xl transition-colors shrink-0 flex items-center justify-center h-[46px] w-[46px] cursor-pointer"
+                    >
+                      <Building2 size={18} />
+                    </Link>
+                  </div>
+                )}
               </div>
-              <div className="flex gap-2 items-center">
-                <select
-                  value={selectedMyCompanyId}
-                  onChange={(e) => {
-                    const compId = e.target.value;
-                    setSelectedMyCompanyId(compId);
-                    const matched = myCompaniesList.find((c) => c.id === compId);
-                    setSelectedMyCompanyName(matched?.companyName || "");
-                  }}
-                  className="w-full px-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 bg-white focus:outline-hidden focus:border-[#F96176] font-medium"
-                >
-                  {myCompaniesList.length === 0 ? (
-                    <option value="">No registered companies found (Default workshop)</option>
-                  ) : (
-                    myCompaniesList.map((comp) => (
-                      <option key={comp.id} value={comp.id}>
-                        {comp.companyName}
-                      </option>
-                    ))
-                  )}
-                </select>
-                <Link
-                  href="/my-companies"
-                  title="Add / Manage Companies"
-                  className="p-3 bg-rose-50 border border-rose-200 hover:bg-[#F96176] hover:text-white text-[#F96176] rounded-xl transition-colors shrink-0 flex items-center justify-center h-[46px] w-[46px] cursor-pointer"
-                >
-                  <Building2 size={18} />
-                </Link>
+            )}
+
+            {/* 4. Make / Model & Engine */}
+            <div>
+              <label className="block text-gray-700 font-bold mb-1.5">
+                Make / Model &amp; Engine
+              </label>
+              <div className="relative">
+                <Truck
+                  size={15}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#F96176]"
+                />
+                <input
+                  type="text"
+                  value={engineName}
+                  onChange={(e) => setEngineName(e.target.value)}
+                  placeholder="e.g. Peterbilt 579 - Cummins X15"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 focus:outline-hidden focus:border-[#F96176]"
+                />
               </div>
             </div>
 
-            {/* 4. Engine Model Selection */}
-            <div>
-              <label className="block text-gray-700 font-bold mb-1.5">
-                Engine / Unit Model <span className="text-red-500">*</span>
-              </label>
-              <select
-                value={selectedEngineName}
-                onChange={(e) => setSelectedEngineName(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 bg-white focus:outline-hidden focus:border-[#F96176] font-medium"
-                required
-              >
-                {engineNameList.map((eng) => (
-                  <option key={eng} value={eng}>
-                    {eng}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 5. Vehicle Number */}
-            <div>
-              <label className="block text-gray-700 font-bold mb-1.5">
-                Vehicle Unit Number <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={vehicleNumber}
-                onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
-                placeholder="e.g. UNIT-101, RIG-88"
-                className="w-full px-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 focus:outline-hidden focus:border-[#F96176] font-bold"
-                required
-              />
-            </div>
-
-            {/* 6. VIN, License Plate & Year (Grid) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* 5. Year & License Plate */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-gray-700 font-bold mb-1.5">
-                  VIN (Optional)
+                  Year
                 </label>
+                <div className="relative">
+                  <Calendar
+                    size={15}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#F96176]"
+                  />
+                  <input
+                    type="number"
+                    value={year}
+                    onChange={(e) => setYear(e.target.value)}
+                    placeholder="e.g. 2023"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 focus:outline-hidden focus:border-[#F96176]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-gray-700 font-bold mb-1.5">
+                  License Plate
+                </label>
+                <div className="relative">
+                  <BadgeInfo
+                    size={15}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#F96176]"
+                  />
+                  <input
+                    type="text"
+                    value={licensePlate}
+                    onChange={(e) => setLicensePlate(e.target.value)}
+                    placeholder="e.g. 7XYZ99"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 focus:outline-hidden focus:border-[#F96176]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 6. Vehicle Identification Number (VIN) */}
+            <div>
+              <label className="block text-gray-700 font-bold mb-1.5">
+                Vehicle Identification Number (VIN)
+              </label>
+              <div className="relative">
+                <Fingerprint
+                  size={15}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#F96176]"
+                />
                 <input
                   type="text"
                   value={vin}
-                  onChange={(e) => setVin(e.target.value.toUpperCase())}
-                  placeholder="17-character VIN"
+                  onChange={(e) => setVin(e.target.value)}
+                  placeholder="17-character VIN number"
                   maxLength={17}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs text-gray-900 focus:outline-hidden focus:border-[#F96176]"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 focus:outline-hidden focus:border-[#F96176]"
                 />
               </div>
+            </div>
 
-              <div>
-                <label className="block text-gray-700 font-bold mb-1.5">
-                  License Plate (Optional)
-                </label>
+            {/* 7. Current Mileage / Odometer Reading */}
+            <div>
+              <label className="block text-gray-700 font-bold mb-1.5">
+                Current Mileage / Odometer Reading
+              </label>
+              <div className="relative">
+                <Gauge
+                  size={15}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#F96176]"
+                />
                 <input
-                  type="text"
-                  value={licensePlate}
-                  onChange={(e) => setLicensePlate(e.target.value.toUpperCase())}
-                  placeholder="e.g. 7XYZ890"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs text-gray-900 focus:outline-hidden focus:border-[#F96176]"
+                  type="number"
+                  value={currentReading}
+                  onChange={(e) => setCurrentReading(e.target.value)}
+                  placeholder="e.g. 142500 mi"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-gray-200 text-xs sm:text-sm text-gray-900 focus:outline-hidden focus:border-[#F96176]"
                 />
               </div>
+            </div>
 
+            {/* 8. Vehicle Active & Available Switch */}
+            <div className="p-4 rounded-2xl border border-gray-200 bg-gray-50/70 flex items-center justify-between gap-4">
               <div>
-                <label className="block text-gray-700 font-bold mb-1.5">
-                  Year (Optional)
-                </label>
-                <select
-                  value={year}
-                  onChange={(e) => setYear(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs text-gray-900 bg-white focus:outline-hidden focus:border-[#F96176]"
-                >
-                  <option value="">Select model year</option>
-                  {Array.from({ length: 40 }, (_, i) =>
-                    (new Date().getFullYear() + 1 - i).toString()
-                  ).map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
+                <div className="text-xs sm:text-sm font-bold text-gray-900">
+                  Vehicle Active &amp; Available
+                </div>
+                <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5">
+                  Can be dispatched and assigned to technicians
+                </p>
               </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={active}
+                onClick={() => setActive((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                  active ? "bg-[#58BB87]" : "bg-gray-300"
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition duration-200 ease-in-out ${
+                    active ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
             </div>
 
             {/* Action Buttons */}
@@ -543,7 +503,10 @@ export default function AddVehiclePage() {
                 onClick={() => {
                   if (returnTo === "/team") {
                     try {
-                      sessionStorage.setItem("trenoo_add_team_member_reopen", "1");
+                      sessionStorage.setItem(
+                        "trenoo_add_team_member_reopen",
+                        "1"
+                      );
                     } catch {}
                   }
                 }}
@@ -560,12 +523,12 @@ export default function AddVehiclePage() {
                 {loading ? (
                   <>
                     <RefreshCw size={15} className="animate-spin" />
-                    <span>Registering Vehicle...</span>
+                    <span>Saving Vehicle...</span>
                   </>
                 ) : (
                   <>
                     <CheckCircle2 size={15} />
-                    <span>Add Vehicle</span>
+                    <span>Add Vehicle to Fleet</span>
                   </>
                 )}
               </button>
