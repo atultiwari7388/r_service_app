@@ -33,6 +33,14 @@ import {
   fetchMechanicSubscriptionPlans,
   purchaseMechanicPlan,
 } from "@/lib/services/subscriptionService";
+import { recordAndActivateSubscription } from "@/lib/services/subscriptionActivation";
+import { Coupon } from "@/types/coupon";
+import {
+  getAvailableCoupons,
+  validateAndApplyCoupon,
+  calculateCouponDiscount,
+} from "@/lib/services/couponService";
+import PromoCouponSelector from "@/components/subscription/PromoCouponSelector";
 
 export default function ChoosePlanView() {
   const router = useRouter();
@@ -50,6 +58,13 @@ export default function ChoosePlanView() {
   const [currentUser, setCurrentUser] = useState<User | null>(auth.currentUser);
 
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
+  const [availableCoupons, setAvailableCoupons] = useState<Coupon[]>([]);
+  const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
+  const [couponMessage, setCouponMessage] = useState<{
+    text: string;
+    isError: boolean;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [purchasingPlanId, setPurchasingPlanId] = useState<string | null>(null);
   const [expandedTerms, setExpandedTerms] = useState<Record<string, boolean>>(
@@ -71,12 +86,16 @@ export default function ChoosePlanView() {
     return () => unsub();
   }, [queryMechanicId, queryEmail]);
 
-  // Load plans from Firestore
+  // Load plans and active mechanic coupons from Firestore
   const loadPlans = async () => {
     try {
       setLoading(true);
-      const data = await fetchMechanicSubscriptionPlans();
+      const [data, couponsData] = await Promise.all([
+        fetchMechanicSubscriptionPlans(),
+        getAvailableCoupons("mechanic"),
+      ]);
       setPlans(data);
+      setAvailableCoupons(couponsData);
     } catch (err: any) {
       console.error("Failed to load plans:", err);
       toast.error("Unable to load plans. Please try again.");
@@ -104,6 +123,70 @@ export default function ChoosePlanView() {
     }));
   };
 
+  const getPlanBasePrice = (plan: SubscriptionPlan) => {
+    const hasDisc =
+      plan.discountPrice !== undefined &&
+      plan.discountPrice !== null &&
+      plan.discountPrice > 0 &&
+      plan.discountPrice < plan.price;
+    return hasDisc ? Number(plan.discountPrice) : Number(plan.price || 0);
+  };
+
+  const handleApplyCouponCode = async (rawCode: string) => {
+    const clean = rawCode.trim().toUpperCase();
+    if (!clean) {
+      setCouponMessage({ text: "Please enter a coupon code.", isError: true });
+      return;
+    }
+
+    setApplyingCoupon(true);
+    try {
+      const paidPlanPrices = plans
+        .map(getPlanBasePrice)
+        .filter((p) => p > 0);
+      const maxPlanPrice =
+        paidPlanPrices.length > 0 ? Math.max(...paidPlanPrices) : 0;
+
+      const result = await validateAndApplyCoupon(
+        clean,
+        maxPlanPrice,
+        "mechanic"
+      );
+
+      if (result.isValid && result.coupon) {
+        setAppliedCoupon(result.coupon);
+        const badge =
+          result.coupon.discountType === "percentage"
+            ? `${result.coupon.discountValue}% OFF`
+            : `$${result.coupon.discountValue} OFF`;
+        setCouponMessage({
+          text: `${result.coupon.code} applied! (${badge})`,
+          isError: false,
+        });
+        toast.success(`Coupon ${result.coupon.code} applied: ${badge}!`);
+      } else {
+        setCouponMessage({
+          text: result.message || "Invalid coupon code.",
+          isError: true,
+        });
+        toast.error(result.message || "Invalid coupon code.");
+      }
+    } catch (err: any) {
+      setCouponMessage({
+        text: err?.message || "Failed to validate coupon.",
+        isError: true,
+      });
+    } finally {
+      setApplyingCoupon(false);
+    }
+  };
+
+  const handleRemoveCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponMessage(null);
+    toast.success("Coupon removed.");
+  };
+
   const handlePurchase = async (plan: SubscriptionPlan) => {
     if (!effectiveMechanicId) {
       toast.error(
@@ -113,8 +196,42 @@ export default function ChoosePlanView() {
       return;
     }
 
+    const basePrice = getPlanBasePrice(plan);
+    const couponCalc = appliedCoupon
+      ? calculateCouponDiscount(appliedCoupon, basePrice)
+      : { discountAmount: 0, finalAmount: basePrice, meetsMinAmount: true };
+    const effectiveCoupon =
+      appliedCoupon && couponCalc.meetsMinAmount && couponCalc.discountAmount > 0
+        ? appliedCoupon
+        : null;
+    const finalPayable = effectiveCoupon ? couponCalc.finalAmount : basePrice;
+
     setPurchasingPlanId(plan.id);
     try {
+      // Direct activation if plan is free or 100% covered by coupon
+      if (plan.isFree || finalPayable <= 0) {
+        await recordAndActivateSubscription({
+          mechanicId: effectiveMechanicId,
+          userEmail: effectiveEmail || "",
+          plan,
+          amountPaidOverride: 0,
+          autoPay: false,
+          couponId: effectiveCoupon?.id,
+          couponCode: effectiveCoupon?.code,
+        });
+        toast.success(
+          effectiveCoupon
+            ? `Coupon ${effectiveCoupon.code} activated ${plan.name} for Free!`
+            : `${plan.name} activated successfully!`
+        );
+        router.push(
+          `/choose-plan/success?free=true&planName=${encodeURIComponent(
+            plan.name
+          )}&mechanicId=${encodeURIComponent(effectiveMechanicId)}`
+        );
+        return;
+      }
+
       // 1. Create secure Stripe Checkout session on server
       const res = await fetch("/api/stripe/checkout-session", {
         method: "POST",
@@ -128,8 +245,10 @@ export default function ChoosePlanView() {
           planName: plan.name,
           duration: plan.duration,
           price: plan.price,
-          discountPrice: plan.discountPrice,
+          discountPrice: effectiveCoupon ? finalPayable : plan.discountPrice,
           currency: plan.currency || "USD",
+          couponId: effectiveCoupon?.id || undefined,
+          couponCode: effectiveCoupon?.code || undefined,
         }),
       });
 
@@ -283,30 +402,54 @@ export default function ChoosePlanView() {
           </div>
         ) : (
           /* Dynamic Responsive Plans Grid */
-          <div
-            className={`mx-auto w-full transition-all duration-300 ${
-              plans.length === 1
-                ? "max-w-md flex justify-center"
-                : plans.length === 2
-                ? "max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 justify-center items-stretch"
-                : "max-w-6xl grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 items-stretch"
-            }`}
-          >
-            {plans.map((plan) => {
-              const hasDiscount =
-                plan.discountPrice !== undefined &&
-                plan.discountPrice !== null &&
-                plan.discountPrice < plan.price;
+          <div className="space-y-8">
+            <div className="max-w-4xl mx-auto">
+              <PromoCouponSelector
+                availableCoupons={availableCoupons}
+                appliedCoupon={appliedCoupon}
+                applying={applyingCoupon}
+                message={couponMessage}
+                onApplyCode={handleApplyCouponCode}
+                onRemove={handleRemoveCoupon}
+              />
+            </div>
 
-              const savingsPercent = hasDiscount
-                ? Math.round(
-                    ((plan.price - (plan.discountPrice || 0)) / plan.price) *
-                      100
-                  )
-                : 0;
+            <div
+              className={`mx-auto w-full transition-all duration-300 ${
+                plans.length === 1
+                  ? "max-w-md flex justify-center"
+                  : plans.length === 2
+                  ? "max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 justify-center items-stretch"
+                  : "max-w-6xl grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 items-stretch"
+              }`}
+            >
+              {plans.map((plan) => {
+                const hasDiscount =
+                  plan.discountPrice !== undefined &&
+                  plan.discountPrice !== null &&
+                  plan.discountPrice < plan.price;
 
-              const isPurchasing = purchasingPlanId === plan.id;
-              const termsOpen = expandedTerms[plan.id] || false;
+                const basePrice = getPlanBasePrice(plan);
+                const couponCalc = appliedCoupon
+                  ? calculateCouponDiscount(appliedCoupon, basePrice)
+                  : { discountAmount: 0, finalAmount: basePrice, meetsMinAmount: true };
+                const hasCouponSavings =
+                  Boolean(appliedCoupon) &&
+                  couponCalc.meetsMinAmount &&
+                  couponCalc.discountAmount > 0;
+                const displayFinal = hasCouponSavings
+                  ? couponCalc.finalAmount
+                  : basePrice;
+
+                const savingsPercent = hasDiscount
+                  ? Math.round(
+                      ((plan.price - (plan.discountPrice || 0)) / plan.price) *
+                        100
+                    )
+                  : 0;
+
+                const isPurchasing = purchasingPlanId === plan.id;
+                const termsOpen = expandedTerms[plan.id] || false;
 
               return (
                 <div
@@ -344,18 +487,24 @@ export default function ChoosePlanView() {
 
                     {/* Price Section */}
                     <div className="bg-gray-50/90 rounded-2xl p-4 border border-gray-200/80 mb-6">
-                      <div className="flex items-baseline gap-2">
-                        {hasDiscount ? (
+                      <div className="flex items-baseline gap-2 flex-wrap">
+                        {hasCouponSavings || hasDiscount ? (
                           <>
                             <span className="text-3xl font-black text-gray-900 tracking-tight">
-                              ${plan.discountPrice?.toFixed(2)}
+                              ${displayFinal.toFixed(2)}
                             </span>
                             <span className="text-sm font-semibold text-gray-400 line-through">
-                              ${plan.price.toFixed(2)}
+                              ${(hasCouponSavings ? basePrice : plan.price).toFixed(2)}
                             </span>
-                            <span className="ml-auto text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
-                              Save {savingsPercent}%
-                            </span>
+                            {hasCouponSavings ? (
+                              <span className="ml-auto text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                                -${couponCalc.discountAmount.toFixed(2)} ({appliedCoupon?.code})
+                              </span>
+                            ) : (
+                              <span className="ml-auto text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                                Save {savingsPercent}%
+                              </span>
+                            )}
                           </>
                         ) : (
                           <span className="text-3xl font-black text-gray-900 tracking-tight">
@@ -366,6 +515,11 @@ export default function ChoosePlanView() {
                           / {plan.duration}
                         </span>
                       </div>
+                      {appliedCoupon && !couponCalc.meetsMinAmount && (
+                        <p className="text-[11px] font-semibold text-amber-700 mt-1.5">
+                          Coupon {appliedCoupon.code} requires minimum ${appliedCoupon.minAmount}.
+                        </p>
+                      )}
                     </div>
 
                     {/* Scope & Capability Highlights */}
@@ -492,9 +646,11 @@ export default function ChoosePlanView() {
                         ) : (
                           <>
                             <span>
-                              {plan.btnName ||
-                                plan.buttonName ||
-                                "Purchase Plan"}
+                              {displayFinal <= 0
+                                ? `Activate Free (${appliedCoupon?.code || "FREE"})`
+                                : plan.btnName ||
+                                  plan.buttonName ||
+                                  "Purchase Plan"}
                             </span>
                             <ArrowRight className="w-4 h-4" />
                           </>
@@ -505,6 +661,7 @@ export default function ChoosePlanView() {
                 </div>
               );
             })}
+            </div>
           </div>
         )}
 

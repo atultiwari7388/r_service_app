@@ -257,6 +257,8 @@ export async function POST(req: Request) {
               currentPeriodStart,
               currentPeriodEnd,
               autoPay: true,
+              couponId: session.metadata?.couponId || undefined,
+              couponCode: session.metadata?.couponCode || undefined,
             });
           }
         }

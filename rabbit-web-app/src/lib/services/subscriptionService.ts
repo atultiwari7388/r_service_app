@@ -16,6 +16,8 @@ import {
   PackageVehicleSlab,
   getCurrencySymbol,
 } from "@/types/subscription";
+import { Coupon } from "@/types/coupon";
+import { calculateCouponDiscount } from "./couponService";
 
 /**
  * Fetch all active plans meant for Fleet Owners & Drivers (type === "trenoops").
@@ -255,9 +257,7 @@ export function normalizeCountryCode(country?: string | null): string {
 /**
  * Calculates package-based pricing for given fleet composition (trucks + trailers)
  * where Truck quantity matches a Truck Package Slab and Trailer quantity matches a Trailer Package Slab independently.
- * Also evaluates static coupon codes:
- * - TRENO100: 100% OFF (Monthly only)
- * - TRENO50: 50% OFF (Monthly only)
+ * Supports dynamic backend coupons from Firestore `coupons`.
  */
 export function calculatePackageSlabPrice(params: {
   plan: SubscriptionPlan;
@@ -268,6 +268,7 @@ export function calculatePackageSlabPrice(params: {
   selectedSlab?: PackageVehicleSlab | null;
   globalPricing?: GlobalVehiclePricingConfig;
   couponCode?: string | null;
+  appliedCoupon?: Coupon | null;
 }): PackagePriceCalculationResult {
   const {
     plan,
@@ -277,6 +278,7 @@ export function calculatePackageSlabPrice(params: {
     countryCode = "USA",
     globalPricing,
     couponCode,
+    appliedCoupon,
   } = params;
 
   const cCode = normalizeCountryCode(countryCode);
@@ -363,25 +365,27 @@ export function calculatePackageSlabPrice(params: {
     const baseSubtotal = truckSubtotal + trailerSubtotal;
     let baseFinalPrice = truckPayable + trailerPayable;
 
-    // 2. Coupon Validation & Discount Calculation
+    // 2. Dynamic Coupon Discount Calculation
     let couponDiscountAmount = 0;
     let couponPercent = 0;
     let couponError: string | null = null;
-    const cleanCoupon = (couponCode || "").trim().toUpperCase();
+    const cleanCoupon = (appliedCoupon?.code || couponCode || "")
+      .trim()
+      .toUpperCase();
 
-    if (cleanCoupon) {
-      if (!isMonthly) {
-        couponError = "Coupons are valid only on Monthly billing plans.";
-      } else if (cleanCoupon === "TRENO100") {
-        couponPercent = 100;
-        couponDiscountAmount = baseFinalPrice;
-        baseFinalPrice = 0;
-      } else if (cleanCoupon === "TRENO50") {
-        couponPercent = 50;
-        couponDiscountAmount = Math.round(baseFinalPrice * 0.5 * 100) / 100;
-        baseFinalPrice = Math.max(0, baseFinalPrice - couponDiscountAmount);
+    if (appliedCoupon) {
+      const calc = calculateCouponDiscount(appliedCoupon, baseFinalPrice);
+      if (!calc.meetsMinAmount) {
+        couponError = `Minimum order amount of $${appliedCoupon.minAmount} required for "${cleanCoupon}".`;
       } else {
-        couponError = "Invalid coupon code.";
+        couponDiscountAmount = calc.discountAmount;
+        couponPercent =
+          appliedCoupon.discountType === "percentage"
+            ? appliedCoupon.discountValue
+            : baseFinalPrice > 0
+            ? Math.round((calc.discountAmount / baseFinalPrice) * 100)
+            : 0;
+        baseFinalPrice = calc.finalAmount;
       }
     }
 
@@ -427,25 +431,27 @@ export function calculatePackageSlabPrice(params: {
   const baseSubtotal = legacy.subtotal * multiplier;
   let baseFinalPrice = legacy.finalPrice * multiplier;
 
-  // Coupon application on legacy fallback
+  // Dynamic coupon application on legacy fallback
   let couponDiscountAmount = 0;
   let couponPercent = 0;
   let couponError: string | null = null;
-  const cleanCoupon = (couponCode || "").trim().toUpperCase();
+  const cleanCoupon = (appliedCoupon?.code || couponCode || "")
+    .trim()
+    .toUpperCase();
 
-  if (cleanCoupon) {
-    if (!isMonthly) {
-      couponError = "Coupons are valid only on Monthly billing plans.";
-    } else if (cleanCoupon === "TRENO100") {
-      couponPercent = 100;
-      couponDiscountAmount = baseFinalPrice;
-      baseFinalPrice = 0;
-    } else if (cleanCoupon === "TRENO50") {
-      couponPercent = 50;
-      couponDiscountAmount = Math.round(baseFinalPrice * 0.5 * 100) / 100;
-      baseFinalPrice = Math.max(0, baseFinalPrice - couponDiscountAmount);
+  if (appliedCoupon) {
+    const calc = calculateCouponDiscount(appliedCoupon, baseFinalPrice);
+    if (!calc.meetsMinAmount) {
+      couponError = `Minimum order amount of $${appliedCoupon.minAmount} required for "${cleanCoupon}".`;
     } else {
-      couponError = "Invalid coupon code.";
+      couponDiscountAmount = calc.discountAmount;
+      couponPercent =
+        appliedCoupon.discountType === "percentage"
+          ? appliedCoupon.discountValue
+          : baseFinalPrice > 0
+          ? Math.round((calc.discountAmount / baseFinalPrice) * 100)
+          : 0;
+      baseFinalPrice = calc.finalAmount;
     }
   }
 

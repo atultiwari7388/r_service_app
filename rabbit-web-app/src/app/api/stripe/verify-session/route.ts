@@ -84,6 +84,8 @@ export async function GET(req: Request) {
       stripeSessionId: session.id || null,
       currentPeriodStart: currentPeriodStart || null,
       currentPeriodEnd: currentPeriodEnd || null,
+      couponId: session.metadata?.couponId || null,
+      couponCode: session.metadata?.couponCode || null,
       autoPay: true,
     });
   } catch (err: any) {

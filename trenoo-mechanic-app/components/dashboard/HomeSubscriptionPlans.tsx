@@ -22,6 +22,14 @@ import {
   fetchMechanicSubscriptionPlans,
   purchaseMechanicPlan,
 } from "@/lib/services/subscriptionService";
+import { recordAndActivateSubscription } from "@/lib/services/subscriptionActivation";
+import { Coupon } from "@/types/coupon";
+import {
+  getAvailableCoupons,
+  validateAndApplyCoupon,
+  calculateCouponDiscount,
+} from "@/lib/services/couponService";
+import PromoCouponSelector from "@/components/subscription/PromoCouponSelector";
 
 interface HomeSubscriptionPlansProps {
   mechanicId: string;
@@ -49,15 +57,26 @@ export default function HomeSubscriptionPlans({
 
   const [selectedCountry, setSelectedCountry] = useState<string>(initialCountryCode);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
+  const [availableCoupons, setAvailableCoupons] = useState<Coupon[]>([]);
+  const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
+  const [applyingCoupon, setApplyingCoupon] = useState<boolean>(false);
+  const [couponMessage, setCouponMessage] = useState<{
+    text: string;
+    isError: boolean;
+  } | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [purchasingPlanId, setPurchasingPlanId] = useState<string | null>(null);
 
-  // Load plans from Firestore / API
+  // Load plans & active dynamic coupons from Firestore
   const loadPlans = async () => {
     try {
       setLoading(true);
-      const data = await fetchMechanicSubscriptionPlans();
+      const [data, couponsData] = await Promise.all([
+        fetchMechanicSubscriptionPlans(),
+        getAvailableCoupons("mechanic"),
+      ]);
       setPlans(data);
+      setAvailableCoupons(couponsData);
     } catch (err: any) {
       console.error("Failed to load plans:", err);
       toast.error("Unable to load membership plans. Please try again.");
@@ -74,24 +93,120 @@ export default function HomeSubscriptionPlans({
     SUPPORTED_PLAN_COUNTRIES.find((c) => c.code === selectedCountry) ||
     SUPPORTED_PLAN_COUNTRIES[0];
 
+  const resolveCountryBasePrice = (plan: SubscriptionPlan) => {
+    const cp = plan.countryPrices?.[activeCountry.code];
+    const isCountryEnabled = cp?.enabled && cp?.price > 0;
+    const displayPrice = isCountryEnabled ? cp.price : plan.price;
+    const displayDiscount = isCountryEnabled
+      ? cp.discountPrice
+      : plan.discountPrice;
+    const hasDiscount =
+      displayDiscount !== undefined &&
+      displayDiscount !== null &&
+      displayDiscount > 0 &&
+      displayDiscount < displayPrice;
+    const base = hasDiscount ? Number(displayDiscount) : Number(displayPrice || 0);
+    const currency = isCountryEnabled
+      ? activeCountry.currency
+      : plan.currency || "USD";
+    const symbol = isCountryEnabled
+      ? cp.symbol || activeCountry.symbol
+      : getCurrencySymbol(plan.currency);
+    return {
+      displayPrice,
+      displayDiscount,
+      hasDiscount,
+      base,
+      currency,
+      symbol,
+    };
+  };
+
+  const handleApplyCouponCode = async (rawCode: string) => {
+    const clean = rawCode.trim().toUpperCase();
+    if (!clean) {
+      setCouponMessage({ text: "Please enter a coupon code.", isError: true });
+      return;
+    }
+
+    setApplyingCoupon(true);
+    try {
+      const paidAmounts = plans
+        .map((p) => resolveCountryBasePrice(p).base)
+        .filter((amt) => amt > 0);
+      const maxPlanAmt = paidAmounts.length > 0 ? Math.max(...paidAmounts) : 0;
+
+      const result = await validateAndApplyCoupon(clean, maxPlanAmt, "mechanic");
+      if (result.isValid && result.coupon) {
+        setAppliedCoupon(result.coupon);
+        const badge =
+          result.coupon.discountType === "percentage"
+            ? `${result.coupon.discountValue}% OFF`
+            : `${activeCountry.symbol}${result.coupon.discountValue} OFF`;
+        setCouponMessage({
+          text: `${result.coupon.code} applied! (${badge})`,
+          isError: false,
+        });
+        toast.success(`Coupon ${result.coupon.code} applied: ${badge}!`);
+      } else {
+        setCouponMessage({
+          text: result.message || "Invalid coupon code.",
+          isError: true,
+        });
+        toast.error(result.message || "Invalid coupon code.");
+      }
+    } catch (err: any) {
+      setCouponMessage({
+        text: err?.message || "Failed to validate coupon.",
+        isError: true,
+      });
+    } finally {
+      setApplyingCoupon(false);
+    }
+  };
+
+  const handleRemoveCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponMessage(null);
+    toast.success("Coupon removed.");
+  };
+
   const handlePurchase = async (plan: SubscriptionPlan) => {
     if (!mechanicId) {
       toast.error("Account information missing. Please log in again.");
       return;
     }
 
-    // Resolve country-specific pricing
-    const cp = plan.countryPrices?.[activeCountry.code];
-    const isCountryEnabled = cp?.enabled && cp?.price > 0;
+    const { displayPrice, base, currency } = resolveCountryBasePrice(plan);
+    const couponCalc = appliedCoupon
+      ? calculateCouponDiscount(appliedCoupon, base)
+      : { discountAmount: 0, finalAmount: base, meetsMinAmount: true };
+    const effectiveCoupon =
+      appliedCoupon && couponCalc.meetsMinAmount && couponCalc.discountAmount > 0
+        ? appliedCoupon
+        : null;
+    const finalPayable = effectiveCoupon ? couponCalc.finalAmount : base;
 
-    const chargePrice = isCountryEnabled ? cp.price : plan.price;
-    const chargeDiscount = isCountryEnabled ? cp.discountPrice : plan.discountPrice;
-    const chargeCurrency = isCountryEnabled ? activeCountry.currency : plan.currency || "USD";
-
-    // Direct activation for 100% free plans
-    if (plan.isFree || chargePrice === 0) {
+    // Direct activation for 100% free plans or 100% coupon discount
+    if (plan.isFree || finalPayable <= 0) {
       setPurchasingPlanId(plan.id);
       try {
+        if (effectiveCoupon) {
+          await recordAndActivateSubscription({
+            mechanicId,
+            userEmail: email || "",
+            plan,
+            amountPaidOverride: 0,
+            autoPay: false,
+            couponId: effectiveCoupon.id,
+            couponCode: effectiveCoupon.code,
+          });
+          toast.success(
+            `Coupon ${effectiveCoupon.code} activated ${plan.name} for Free!`
+          );
+          window.location.reload();
+          return;
+        }
         const result = await purchaseMechanicPlan(mechanicId, plan);
         if (result.success) {
           toast.success(result.message || "Free plan activated successfully!");
@@ -118,9 +233,11 @@ export default function HomeSubscriptionPlans({
           email: email || "",
           planName: plan.name,
           duration: plan.duration,
-          price: chargePrice,
-          discountPrice: chargeDiscount,
-          currency: chargeCurrency,
+          price: displayPrice,
+          discountPrice: finalPayable,
+          currency,
+          couponId: effectiveCoupon?.id || undefined,
+          couponCode: effectiveCoupon?.code || undefined,
         }),
       });
 
@@ -183,6 +300,21 @@ export default function HomeSubscriptionPlans({
         </div>
       </div>
 
+      {/* Dynamic Coupons Section */}
+      {!loading && (
+        <div className="max-w-4xl mx-auto">
+          <PromoCouponSelector
+            availableCoupons={availableCoupons}
+            appliedCoupon={appliedCoupon}
+            applying={applyingCoupon}
+            message={couponMessage}
+            currencySymbol={activeCountry.symbol}
+            onApplyCode={handleApplyCouponCode}
+            onRemove={handleRemoveCoupon}
+          />
+        </div>
+      )}
+
       {/* Plans List */}
       {loading ? (
         <div className="py-12 flex flex-col items-center justify-center gap-3">
@@ -232,28 +364,27 @@ export default function HomeSubscriptionPlans({
               }`}
             >
               {visiblePlans.map((plan) => {
-                // Resolve price for the selected country
-                const cp = plan.countryPrices?.[activeCountry.code];
-                const isCountryEnabled = cp?.enabled && cp?.price > 0;
+                // Resolve price for the selected country + dynamic coupon
+                const {
+                  displayPrice,
+                  displayDiscount,
+                  hasDiscount,
+                  base,
+                  symbol,
+                } = resolveCountryBasePrice(plan);
 
-                const displayPrice = isCountryEnabled ? cp.price : plan.price;
-                const displayDiscount = isCountryEnabled
-                  ? cp.discountPrice
-                  : plan.discountPrice;
-                const symbol = isCountryEnabled
-                  ? cp.symbol || activeCountry.symbol
-                  : getCurrencySymbol(plan.currency);
-
-                const hasDiscount =
-                  displayDiscount !== undefined &&
-                  displayDiscount !== null &&
-                  displayDiscount < displayPrice;
-
-                const finalPrice = hasDiscount ? displayDiscount : displayPrice;
+                const couponCalc = appliedCoupon
+                  ? calculateCouponDiscount(appliedCoupon, base)
+                  : { discountAmount: 0, finalAmount: base, meetsMinAmount: true };
+                const hasCouponSavings =
+                  Boolean(appliedCoupon) &&
+                  couponCalc.meetsMinAmount &&
+                  couponCalc.discountAmount > 0;
+                const finalPrice = hasCouponSavings ? couponCalc.finalAmount : base;
                 const isFreePlan = Boolean(plan.isFree) || finalPrice === 0;
 
                 const savingsPercent = hasDiscount
-                  ? Math.round(((displayPrice - displayDiscount!) / displayPrice) * 100)
+                  ? Math.round(((displayPrice - Number(displayDiscount || 0)) / displayPrice) * 100)
                   : 0;
 
                 const isPurchasing = purchasingPlanId === plan.id;
@@ -317,20 +448,27 @@ export default function HomeSubscriptionPlans({
                             </div>
                           ) : (
                             <div>
-                              <div className="flex items-baseline gap-2">
-                                {hasDiscount ? (
+                              <div className="flex items-baseline gap-2 flex-wrap">
+                                {hasCouponSavings || hasDiscount ? (
                                   <>
                                     <span className="text-3xl font-black text-gray-900 tracking-tight">
                                       {symbol}
-                                      {finalPrice}
+                                      {finalPrice.toFixed(2)}
                                     </span>
                                     <span className="text-sm font-semibold text-gray-400 line-through">
                                       {symbol}
-                                      {displayPrice}
+                                      {(hasCouponSavings ? base : displayPrice).toFixed(2)}
                                     </span>
-                                    <span className="ml-auto text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
-                                      Save {savingsPercent}%
-                                    </span>
+                                    {hasCouponSavings ? (
+                                      <span className="ml-auto text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                                        -{symbol}
+                                        {couponCalc.discountAmount.toFixed(2)} ({appliedCoupon?.code})
+                                      </span>
+                                    ) : (
+                                      <span className="ml-auto text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                                        Save {savingsPercent}%
+                                      </span>
+                                    )}
                                   </>
                                 ) : (
                                   <span className="text-3xl font-black text-gray-900 tracking-tight">
@@ -342,6 +480,12 @@ export default function HomeSubscriptionPlans({
                                   / {plan.duration}
                                 </span>
                               </div>
+                              {appliedCoupon && !couponCalc.meetsMinAmount && (
+                                <div className="text-[11px] font-semibold text-amber-700 mt-1">
+                                  Coupon {appliedCoupon.code} requires minimum {symbol}
+                                  {appliedCoupon.minAmount}.
+                                </div>
+                              )}
                               <div className="text-[11px] text-gray-400 font-medium mt-1">
                                 Billed in {activeCountry.currency} • Automatic Renewal
                               </div>
@@ -428,7 +572,11 @@ export default function HomeSubscriptionPlans({
                         ) : (
                           <>
                             <span>
-                              {isFreePlan ? "Activate Free Plan" : `Choose ${plan.name}`}
+                              {isFreePlan
+                                ? hasCouponSavings
+                                  ? `Activate Free (${appliedCoupon?.code})`
+                                  : "Activate Free Plan"
+                                : `Choose ${plan.name}`}
                             </span>
                             <ArrowRight className="w-4 h-4" />
                           </>

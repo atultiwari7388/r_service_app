@@ -15,6 +15,8 @@ function SuccessContent() {
   const searchParams = useSearchParams();
   const sessionId = searchParams.get("session_id");
   const mechanicId = searchParams.get("mechanicId");
+  const isFreePlan = searchParams.get("free") === "true";
+  const freePlanName = searchParams.get("planName");
 
   const [loading, setLoading] = useState(true);
   const [verifiedPlanName, setVerifiedPlanName] = useState<string>("Plan");
@@ -25,6 +27,31 @@ function SuccessContent() {
     let isMounted = true;
 
     async function verifyAndFinalize() {
+      if (isFreePlan) {
+        if (isMounted) {
+          setVerifiedPlanName(freePlanName || "Membership");
+        }
+        const currentUser = auth.currentUser;
+        const emailVerified = currentUser?.emailVerified === true;
+        if (isMounted) {
+          setIsAlreadyVerified(emailVerified);
+        }
+        if (currentUser && !emailVerified) {
+          try {
+            await sendEmailVerification(currentUser);
+          } catch (err) {
+            console.warn("Could not dispatch email verification:", err);
+          }
+          try {
+            await signOut(auth);
+          } catch (soErr) {
+            console.warn("Sign out error:", soErr);
+          }
+        }
+        if (isMounted) setLoading(false);
+        return;
+      }
+
       if (!sessionId) {
         setError("Invalid checkout session.");
         setLoading(false);
@@ -69,6 +96,9 @@ function SuccessContent() {
                 currentPeriodStart: data.currentPeriodStart,
                 currentPeriodEnd: data.currentPeriodEnd,
                 autoPay: true,
+                amountPaidOverride: data.amountPaid,
+                couponId: data.couponId || undefined,
+                couponCode: data.couponCode || undefined,
               });
             } catch (actErr) {
               console.warn("Client activation call warning:", actErr);

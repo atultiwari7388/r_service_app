@@ -14,6 +14,7 @@ interface RequestBody {
   trucksCount: number;
   trailersCount: number;
   originUrl?: string;
+  couponId?: string;
   couponCode?: string;
   isUpgrade?: boolean;
 }
@@ -154,6 +155,7 @@ export async function POST(req: Request) {
           trucksCount: String(trucksCount || 0),
           trailersCount: String(trailersCount || 0),
           amountPaid: String(finalAmount),
+          couponId: body.couponId || "",
           couponCode: body.couponCode || "",
           isUpgrade: String(body.isUpgrade || false),
         },
@@ -168,6 +170,7 @@ export async function POST(req: Request) {
         trucksCount: String(trucksCount || 0),
         trailersCount: String(trailersCount || 0),
         amountPaid: String(finalAmount),
+        couponId: body.couponId || "",
         couponCode: body.couponCode || "",
         isUpgrade: String(body.isUpgrade || false),
       },

@@ -1,8 +1,8 @@
 import { db } from "@/lib/firebase";
 import {
   doc,
+  getDoc,
   setDoc,
-  updateDoc,
   serverTimestamp,
 } from "firebase/firestore";
 import {
@@ -12,6 +12,7 @@ import {
   GlobalSubscriptionPurchase,
 } from "@/types/subscription";
 import { buildCommissionSnapshot } from "@/lib/services/commissionService";
+import { recordCouponUsage } from "@/lib/services/couponService";
 
 export interface ActivationParams {
   mechanicId: string;
@@ -24,6 +25,9 @@ export interface ActivationParams {
   currentPeriodEnd?: string; // ISO string
   currentPeriodStart?: string; // ISO string
   autoPay?: boolean;
+  amountPaidOverride?: number;
+  couponId?: string;
+  couponCode?: string;
 }
 
 /**
@@ -69,6 +73,9 @@ export async function recordAndActivateSubscription(
     currentPeriodEnd,
     currentPeriodStart,
     autoPay = true,
+    amountPaidOverride,
+    couponId,
+    couponCode,
   } = params;
 
   if (!mechanicId) {
@@ -80,15 +87,23 @@ export async function recordAndActivateSubscription(
   const nowTimestamp = Date.now();
 
   const finalAmount =
-    plan.discountPrice !== null &&
-    plan.discountPrice !== undefined &&
-    plan.discountPrice > 0
+    amountPaidOverride !== undefined
+      ? amountPaidOverride
+      : plan.discountPrice !== null &&
+        plan.discountPrice !== undefined &&
+        plan.discountPrice > 0
       ? plan.discountPrice
       : plan.price;
 
   // Determine unique document ID for idempotency (Stripe Subscription ID or Session ID)
   const purchaseId =
     stripeSubscriptionId || stripeSessionId || `sub_${nowTimestamp}_${mechanicId}`;
+
+  let isFirstActivation = true;
+  try {
+    const existingSnap = await getDoc(doc(db, "subscriptionPurchases", purchaseId));
+    isFirstActivation = !existingSnap.exists();
+  } catch {}
 
   // 1. Prepare Global Record for `subscriptionPurchases`
   const globalRecord: GlobalSubscriptionPurchase = {
@@ -207,6 +222,10 @@ export async function recordAndActivateSubscription(
       }),
       { merge: true }
     );
+
+    if (isFirstActivation && couponId) {
+      await recordCouponUsage(couponId);
+    }
 
     return {
       success: true,

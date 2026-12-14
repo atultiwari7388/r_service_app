@@ -106,6 +106,9 @@ export async function POST(req: Request) {
               currentPeriodStart,
               currentPeriodEnd,
               autoPay: true,
+              amountPaidOverride: (session.amount_total || 0) / 100,
+              couponId: session.metadata?.couponId || undefined,
+              couponCode: session.metadata?.couponCode || undefined,
             });
           }
         }

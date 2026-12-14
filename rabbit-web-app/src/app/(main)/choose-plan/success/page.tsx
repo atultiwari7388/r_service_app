@@ -148,6 +148,8 @@ function SuccessContent() {
                 currentPeriodStart: data.currentPeriodStart,
                 currentPeriodEnd: data.currentPeriodEnd,
                 autoPay: true,
+                couponId: data.couponId || undefined,
+                couponCode: data.couponCode || undefined,
               });
             } catch (actErr) {
               console.warn("Client activation call warning:", actErr);

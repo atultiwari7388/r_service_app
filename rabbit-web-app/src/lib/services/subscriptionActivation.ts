@@ -1,6 +1,7 @@
 import { db } from "@/lib/firebase";
 import {
   doc,
+  getDoc,
   setDoc,
   serverTimestamp,
 } from "firebase/firestore";
@@ -10,6 +11,7 @@ import {
   OwnerSubscriptionHistoryItem,
 } from "@/types/subscription";
 import { buildCommissionSnapshot } from "@/lib/services/commissionService";
+import { recordCouponUsage } from "@/lib/services/couponService";
 
 export interface OwnerActivationParams {
   ownerUid: string;
@@ -28,6 +30,8 @@ export interface OwnerActivationParams {
   currentPeriodEnd?: string; // ISO string
   currentPeriodStart?: string; // ISO string
   autoPay?: boolean;
+  couponId?: string;
+  couponCode?: string;
 }
 
 /**
@@ -79,6 +83,8 @@ export async function recordAndActivateOwnerSubscription(
     currentPeriodEnd,
     currentPeriodStart,
     autoPay = true,
+    couponId,
+    couponCode,
   } = params;
 
   if (!ownerUid) {
@@ -95,6 +101,12 @@ export async function recordAndActivateOwnerSubscription(
   const purchaseId =
     stripeSubscriptionId || stripeSessionId || `sub_${nowTimestamp}_${ownerUid}`;
 
+  let isFirstActivation = true;
+  try {
+    const existingSnap = await getDoc(doc(db, "subscriptionPurchases", purchaseId));
+    isFirstActivation = !existingSnap.exists();
+  } catch {}
+
   // 1. Prepare Global Record for `subscriptionPurchases`
   const globalRecord = {
     purchaseId,
@@ -109,6 +121,8 @@ export async function recordAndActivateOwnerSubscription(
     currency: currency.toUpperCase(),
     status: "active",
     autoPay,
+    couponId: couponId || undefined,
+    couponCode: couponCode || undefined,
     stripeCustomerId: stripeCustomerId || undefined,
     stripeSubscriptionId: stripeSubscriptionId || undefined,
     stripeSessionId: stripeSessionId || undefined,
@@ -222,6 +236,10 @@ export async function recordAndActivateOwnerSubscription(
       }),
       { merge: true }
     );
+
+    if (isFirstActivation && couponId) {
+      await recordCouponUsage(couponId);
+    }
 
     return {
       success: true,

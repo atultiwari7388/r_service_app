@@ -37,6 +37,11 @@ import {
   checkHasActiveSubscription,
 } from "@/lib/services/subscriptionService";
 import { recordAndActivateOwnerSubscription } from "@/lib/services/subscriptionActivation";
+import { Coupon } from "@/types/coupon";
+import {
+  getAvailableCoupons,
+  validateAndApplyCoupon,
+} from "@/lib/services/couponService";
 import CustomFleetRequestModal from "./CustomFleetRequestModal";
 
 export default function OwnerChoosePlanView() {
@@ -60,8 +65,10 @@ export default function OwnerChoosePlanView() {
   const [billingCycle, setBillingCycle] = useState<"Monthly" | "Yearly">("Monthly");
 
   // Coupon state
+  const [availableCoupons, setAvailableCoupons] = useState<Coupon[]>([]);
   const [couponCodeInput, setCouponCodeInput] = useState<string>("");
-  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
+  const [applyingCoupon, setApplyingCoupon] = useState<boolean>(false);
   const [couponMessage, setCouponMessage] = useState<{ text: string; isError: boolean } | null>(
     null
   );
@@ -138,16 +145,18 @@ export default function OwnerChoosePlanView() {
     return () => unsub();
   }, []);
 
-  // 2. Load Plans and Global Pricing
+  // 2. Load Plans, Global Pricing & Active Dynamic Coupons
   const loadData = async () => {
     try {
       setLoading(true);
-      const [plansData, pricingConfig] = await Promise.all([
+      const [plansData, pricingConfig, couponsData] = await Promise.all([
         fetchOwnerSubscriptionPlans(),
         fetchGlobalVehiclePricing(),
+        getAvailableCoupons("owner_driver"),
       ]);
       setPlans(plansData);
       setGlobalPricing(pricingConfig);
+      setAvailableCoupons(couponsData);
     } catch (err: any) {
       console.error("Error loading subscription data:", err);
       toast.error("Failed to load subscription plans. Please try again.");
@@ -262,7 +271,7 @@ export default function OwnerChoosePlanView() {
   const isAllPackagesAvailable = isTruckPackageAvailable && isTrailerPackageAvailable;
   const isValidComposition = totalVehicles > 0 && isAllPackagesAvailable;
 
-  // Exact package price calculation (with independent slabs & coupon)
+  // Exact package price calculation (with independent slabs & dynamic coupon)
   const priceCalc = useMemo(() => {
     return calculatePackageSlabPrice({
       plan: primaryPlan,
@@ -271,7 +280,8 @@ export default function OwnerChoosePlanView() {
       billingCycle,
       countryCode: userCountry,
       globalPricing,
-      couponCode: appliedCoupon,
+      couponCode: appliedCoupon?.code || null,
+      appliedCoupon,
     });
   }, [
     primaryPlan,
@@ -283,6 +293,19 @@ export default function OwnerChoosePlanView() {
     appliedCoupon,
   ]);
 
+  // Base price before coupon (sum of payable slabs or fallback)
+  const preCouponPrice = useMemo(() => {
+    const pre = calculatePackageSlabPrice({
+      plan: primaryPlan,
+      trucks: trucksCount,
+      trailers: trailersCount,
+      billingCycle,
+      countryCode: userCountry,
+      globalPricing,
+    });
+    return pre.finalPrice;
+  }, [primaryPlan, trucksCount, trailersCount, billingCycle, userCountry, globalPricing]);
+
   // Package Slab Discount & Total Savings
   const packageDiscount = Math.max(
     0,
@@ -291,45 +314,56 @@ export default function OwnerChoosePlanView() {
   const totalSavings =
     packageDiscount + (priceCalc.couponDiscountAmount || 0);
 
-  // Handle Coupon Apply
-  const handleApplyCoupon = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const clean = couponCodeInput.trim().toUpperCase();
-
+  // Handle Dynamic Coupon Apply (manual input OR click from available list)
+  const applyCouponByCode = async (rawCode: string) => {
+    const clean = rawCode.trim().toUpperCase();
     if (!clean) {
       setCouponMessage({ text: "Please enter a coupon code.", isError: true });
       return;
     }
 
-    if (billingCycle === "Yearly") {
-      setCouponMessage({
-        text: "Coupons are valid only on Monthly billing plans.",
-        isError: true,
-      });
-      return;
-    }
+    setApplyingCoupon(true);
+    try {
+      const result = await validateAndApplyCoupon(
+        clean,
+        preCouponPrice,
+        "owner_driver"
+      );
 
-    if (clean === "TRENO100") {
-      setAppliedCoupon("TRENO100");
+      if (result.isValid && result.coupon) {
+        setAppliedCoupon(result.coupon);
+        setCouponCodeInput(result.coupon.code);
+        const label =
+          result.coupon.discountType === "percentage"
+            ? `${result.coupon.discountValue}% OFF`
+            : `${priceCalc.currencySymbol}${result.coupon.discountValue} OFF`;
+        setCouponMessage({
+          text: `${result.coupon.code} applied! (${label})`,
+          isError: false,
+        });
+        toast.success(`Coupon ${result.coupon.code} applied: ${label}!`);
+      } else {
+        setCouponMessage({
+          text: result.message || "Invalid coupon code.",
+          isError: true,
+        });
+        toast.error(result.message || "Invalid coupon code.");
+      }
+    } catch (err: any) {
+      console.error("Coupon validation error:", err);
       setCouponMessage({
-        text: "TRENO100 applied! 100% OFF on your monthly plan.",
-        isError: false,
-      });
-      toast.success("Coupon TRENO100 applied: 100% OFF!");
-    } else if (clean === "TRENO50") {
-      setAppliedCoupon("TRENO50");
-      setCouponMessage({
-        text: "TRENO50 applied! 50% OFF on your monthly plan.",
-        isError: false,
-      });
-      toast.success("Coupon TRENO50 applied: 50% OFF!");
-    } else {
-      setCouponMessage({
-        text: "Invalid coupon code. Try TRENO100 or TRENO50.",
+        text: err?.message || "Failed to validate coupon code.",
         isError: true,
       });
-      toast.error("Invalid coupon code.");
+      toast.error("Could not validate coupon.");
+    } finally {
+      setApplyingCoupon(false);
     }
+  };
+
+  const handleApplyCoupon = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    await applyCouponByCode(couponCodeInput);
   };
 
   const handleRemoveCoupon = () => {
@@ -339,17 +373,8 @@ export default function OwnerChoosePlanView() {
     toast.success("Coupon removed.");
   };
 
-  // When billing cycle switches, revoke coupon if switched to yearly
   const handleBillingCycleChange = (cycle: "Monthly" | "Yearly") => {
     setBillingCycle(cycle);
-    if (cycle === "Yearly" && appliedCoupon) {
-      setAppliedCoupon(null);
-      setCouponCodeInput("");
-      setCouponMessage({
-        text: "Coupons were removed because they only apply to Monthly plans.",
-        isError: true,
-      });
-    }
   };
 
   // Handle Checkout / Activation
@@ -366,8 +391,10 @@ export default function OwnerChoosePlanView() {
     }
 
     const matchedRangeStr = `${trucksCount} Trucks, ${trailersCount} Trailers`;
+    const effectiveCoupon =
+      appliedCoupon && !priceCalc.couponError ? appliedCoupon : null;
 
-    // 1. FREE ACTIVATION FLOW (100% OFF via TRENO100)
+    // 1. FREE ACTIVATION FLOW (100% OFF via coupon)
     if (priceCalc.finalPrice === 0) {
       try {
         setPurchasingPlanId("free_activation");
@@ -383,6 +410,8 @@ export default function OwnerChoosePlanView() {
           amountPaid: 0,
           currency: priceCalc.currency,
           autoPay: false,
+          couponId: effectiveCoupon?.id,
+          couponCode: effectiveCoupon?.code,
         });
 
         toast.dismiss("free-act");
@@ -420,7 +449,8 @@ export default function OwnerChoosePlanView() {
           vehicleRange: matchedRangeStr,
           trucksCount,
           trailersCount,
-          couponCode: appliedCoupon || undefined,
+          couponId: effectiveCoupon?.id || undefined,
+          couponCode: effectiveCoupon?.code || undefined,
           isUpgrade: isAlreadySubscribed,
           originUrl: typeof window !== "undefined" ? window.location.origin : undefined,
         }),
@@ -1019,19 +1049,27 @@ export default function OwnerChoosePlanView() {
               )}
 
               {/* Applied Coupon Discount Row */}
-              {appliedCoupon && (
+              {appliedCoupon && (priceCalc.couponDiscountAmount || 0) > 0 && (
                 <div className="flex items-center justify-between text-xs text-[#58BB87] font-bold bg-emerald-50/80 p-2 rounded-lg border border-emerald-200">
                   <div className="flex items-center gap-1">
                     <Tag size={13} />
-                    <span>Coupon ({appliedCoupon}):</span>
+                    <span>Coupon ({appliedCoupon.code}):</span>
                     <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[#58BB87] text-white">
-                      {priceCalc.couponPercent}% OFF
+                      {appliedCoupon.discountType === "percentage"
+                        ? `${appliedCoupon.discountValue}% OFF`
+                        : `${priceCalc.currencySymbol}${appliedCoupon.discountValue} OFF`}
                     </span>
                   </div>
                   <span>
                     -{priceCalc.currencySymbol}
                     {(priceCalc.couponDiscountAmount || 0).toFixed(2)}
                   </span>
+                </div>
+              )}
+
+              {appliedCoupon && priceCalc.couponError && (
+                <div className="text-[11px] font-semibold text-amber-700 bg-amber-50 p-2 rounded-lg border border-amber-200">
+                  {priceCalc.couponError}
                 </div>
               )}
 
@@ -1072,17 +1110,23 @@ export default function OwnerChoosePlanView() {
               </div>
             )}
 
-            {/* Coupon Code Input Box */}
-            <div className="mb-4 bg-gray-50 border border-gray-200 rounded-xl p-3">
-              <label className="block text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1.5">
-                Have a Promo / Coupon Code?
+            {/* Coupon Code Input Box + Available Dynamic Coupons */}
+            <div className="mb-4 bg-gray-50 border border-gray-200 rounded-xl p-3 space-y-2.5">
+              <label className="block text-[10px] font-bold text-gray-700 uppercase tracking-wider">
+                Promo / Coupon Code
               </label>
 
               {appliedCoupon ? (
                 <div className="flex items-center justify-between bg-white border border-emerald-300 p-2 rounded-lg">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-[#58BB87]">
                     <CheckCircle2 size={14} />
-                    <span>Coupon "{appliedCoupon}" Active ({priceCalc.couponPercent}% OFF)</span>
+                    <span>
+                      Coupon &quot;{appliedCoupon.code}&quot; Active (
+                      {appliedCoupon.discountType === "percentage"
+                        ? `${appliedCoupon.discountValue}% OFF`
+                        : `${priceCalc.currencySymbol}${appliedCoupon.discountValue} OFF`}
+                      )
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -1096,7 +1140,7 @@ export default function OwnerChoosePlanView() {
                 <form onSubmit={handleApplyCoupon} className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="Enter TRENO100 or TRENO50"
+                    placeholder="Enter coupon code"
                     value={couponCodeInput}
                     onChange={(e) => {
                       setCouponCodeInput(e.target.value);
@@ -1106,9 +1150,10 @@ export default function OwnerChoosePlanView() {
                   />
                   <button
                     type="submit"
-                    className="px-3.5 py-1.5 bg-[#F96176] hover:bg-[#e04f63] text-white text-xs font-bold rounded-lg transition cursor-pointer shadow-xs"
+                    disabled={applyingCoupon}
+                    className="px-3.5 py-1.5 bg-[#F96176] hover:bg-[#e04f63] text-white text-xs font-bold rounded-lg transition cursor-pointer shadow-xs disabled:opacity-60"
                   >
-                    Apply
+                    {applyingCoupon ? "Checking..." : "Apply"}
                   </button>
                 </form>
               )}
@@ -1116,7 +1161,7 @@ export default function OwnerChoosePlanView() {
               {/* Coupon Alert Message */}
               {couponMessage && (
                 <p
-                  className={`mt-1.5 text-xs font-semibold ${
+                  className={`text-xs font-semibold ${
                     couponMessage.isError ? "text-red-500" : "text-[#58BB87]"
                   }`}
                 >
@@ -1124,10 +1169,72 @@ export default function OwnerChoosePlanView() {
                 </p>
               )}
 
-              <p className="mt-1.5 text-[10px] text-gray-400">
-                Monthly coupons: <strong className="text-gray-600">TRENO100</strong> (100% off) &amp;{" "}
-                <strong className="text-gray-600">TRENO50</strong> (50% off). Valid on Monthly billing only.
-              </p>
+              {/* Backend Available Coupons List */}
+              {availableCoupons.length > 0 && (
+                <div className="pt-2 border-t border-gray-200/80 space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 block">
+                    Available Promo Coupons ({availableCoupons.length})
+                  </span>
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                    {availableCoupons.map((c) => {
+                      const isThisApplied = appliedCoupon?.id === c.id;
+                      const discountLabel =
+                        c.discountType === "percentage"
+                          ? `${c.discountValue}% OFF`
+                          : `${priceCalc.currencySymbol}${c.discountValue} OFF`;
+                      const belowMin =
+                        !c.isNoLimit &&
+                        Boolean(c.minAmount) &&
+                        Number(c.minAmount) > preCouponPrice;
+
+                      return (
+                        <div
+                          key={c.id}
+                          className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs bg-white ${
+                            isThisApplied
+                              ? "border-[#58BB87] bg-emerald-50/40"
+                              : "border-gray-200"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono font-extrabold text-gray-900">
+                                {c.code}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-rose-50 text-[#F96176] border border-rose-200 text-[10px] font-bold">
+                                {discountLabel}
+                              </span>
+                              {!c.isNoLimit && c.minAmount ? (
+                                <span className="text-[10px] text-gray-400">
+                                  Min ${c.minAmount}
+                                </span>
+                              ) : null}
+                            </div>
+                            {c.description && (
+                              <p className="text-[11px] text-gray-500 truncate mt-0.5">
+                                {c.description}
+                              </p>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={applyingCoupon || isThisApplied || belowMin}
+                            onClick={() => applyCouponByCode(c.code)}
+                            className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                              isThisApplied
+                                ? "bg-[#58BB87] text-white"
+                                : "bg-rose-50 hover:bg-[#F96176] text-[#F96176] hover:text-white border border-rose-200"
+                            }`}
+                          >
+                            {isThisApplied ? "Applied" : belowMin ? "Min req" : "Apply"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Action Checkout / Free Activation Button */}
@@ -1151,8 +1258,8 @@ export default function OwnerChoosePlanView() {
                       <CheckCircle2 size={16} />
                       <span>
                         {isAlreadySubscribed
-                          ? "Activate Plan Upgrade (TRENO100 - $0.00)"
-                          : "Activate Free Plan (TRENO100 - $0.00)"}
+                          ? `Activate Plan Upgrade (${appliedCoupon?.code || "Free"} - $0.00)`
+                          : `Activate Free Plan (${appliedCoupon?.code || "Free"} - $0.00)`}
                       </span>
                     </>
                   )}

@@ -10,6 +10,8 @@ interface RequestBody {
   price?: number;
   discountPrice?: number | null;
   currency?: string;
+  couponId?: string;
+  couponCode?: string;
 }
 
 function mapDurationToStripeInterval(durationStr: string): {
@@ -59,9 +61,9 @@ export async function POST(req: Request) {
         : null;
     const planCurrency = body.currency || "USD";
 
-    // Calculate final charging price
+    // Calculate final charging price (respecting $0 when discountPrice is explicitly 0)
     const finalAmount =
-      planDiscountPrice !== null && planDiscountPrice !== undefined && planDiscountPrice > 0
+      planDiscountPrice !== null && planDiscountPrice !== undefined && planDiscountPrice >= 0
         ? planDiscountPrice
         : planPrice;
 
@@ -138,6 +140,9 @@ export async function POST(req: Request) {
           planName,
           duration: planDuration,
           userEmail: cleanEmail,
+          amountPaid: String(finalAmount),
+          couponId: body.couponId || "",
+          couponCode: body.couponCode || "",
         },
       },
       metadata: {
@@ -146,6 +151,9 @@ export async function POST(req: Request) {
         planName,
         duration: planDuration,
         userEmail: cleanEmail,
+        amountPaid: String(finalAmount),
+        couponId: body.couponId || "",
+        couponCode: body.couponCode || "",
       },
       success_url: `${appUrl}/choose-plan/success?session_id={CHECKOUT_SESSION_ID}&mechanicId=${mechanicId}`,
       cancel_url: `${appUrl}/choose-plan?mechanicId=${mechanicId}&cancelled=true`,
