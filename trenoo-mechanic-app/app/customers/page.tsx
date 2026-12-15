@@ -926,6 +926,7 @@ export default function CustomersPage() {
                 </div>
 
                 {/* Email & Duplicate Check Info */}
+                {/*
                 <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start gap-2.5">
                   <ShieldCheck className="w-4 h-4 text-[#58BB87] shrink-0 mt-0.5" />
                   <span>
@@ -935,6 +936,7 @@ export default function CustomersPage() {
                     Trenoops Mechanic template.
                   </span>
                 </div>
+                */}
 
                 <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
                   <button
