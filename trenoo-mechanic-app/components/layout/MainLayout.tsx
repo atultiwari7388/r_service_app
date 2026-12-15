@@ -22,6 +22,7 @@ interface MainLayoutProps {
 const RESTRICTED_MEMBER_ROUTES = [
   "/earnings",
   "/team",
+  "/customers",
   "/my-services",
   "/services",
   "/invoice",

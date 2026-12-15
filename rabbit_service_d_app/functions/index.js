@@ -1,5 +1,6 @@
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
+const crypto = require("crypto");
 const nodemailer = require("nodemailer");
 const { logTrackDataNotification } = require("./trackNotificationsHelper");
 
@@ -2784,3 +2785,393 @@ exports.onCustomFleetPlanRequestCreated = functions.firestore
 
     return null;
   });
+
+// ==========================================
+// WORKSHOP CUSTOMER MANAGEMENT FUNCTIONS
+// ==========================================
+
+/**
+ * Escapes user-supplied strings before embedding in HTML emails.
+ */
+function escapeHtml(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Generates a readable, high-entropy random password for new customer accounts.
+ */
+function generateCustomerPassword(length = 10) {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "@#$%&*!";
+  const allChars = upper + lower + digits + symbols;
+
+  const chars = [
+    upper[crypto.randomInt(upper.length)],
+    lower[crypto.randomInt(lower.length)],
+    digits[crypto.randomInt(digits.length)],
+    symbols[crypto.randomInt(symbols.length)],
+  ];
+
+  while (chars.length < length) {
+    chars.push(allChars[crypto.randomInt(allChars.length)]);
+  }
+
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+
+  return chars.join("");
+}
+
+/**
+ * Parses an optional date string into a Firestore Timestamp, returning null when empty/invalid.
+ */
+function parseOptionalTimestamp(rawDate) {
+  const trimmed = String(rawDate || "").trim();
+  if (!trimmed) return null;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return admin.firestore.Timestamp.fromDate(parsed);
+}
+
+/**
+ * O(1) indexed uniqueness check across Firebase Auth, `Users`, `Mechanics`, and `customers`.
+ * Uses `.where("email", "==", ...).limit(1)` + `getUserByEmail` to avoid scanning full collections.
+ */
+async function checkEmailRegisteredAcrossCollections(cleanEmail, rawTrimmedEmail) {
+  const checkCollection = async (collectionName) => {
+    const lowerSnap = await db
+      .collection(collectionName)
+      .where("email", "==", cleanEmail)
+      .limit(1)
+      .get();
+    if (!lowerSnap.empty) return true;
+
+    if (rawTrimmedEmail && rawTrimmedEmail !== cleanEmail) {
+      const exactSnap = await db
+        .collection(collectionName)
+        .where("email", "==", rawTrimmedEmail)
+        .limit(1)
+        .get();
+      if (!exactSnap.empty) return true;
+    }
+
+    return false;
+  };
+
+  const authCheckPromise = admin
+    .auth()
+    .getUserByEmail(cleanEmail)
+    .then(() => true)
+    .catch((err) => {
+      if (err && err.code === "auth/user-not-found") return false;
+      throw err;
+    });
+
+  const [inAuth, inUsers, inMechanics, inCustomers] = await Promise.all([
+    authCheckPromise,
+    checkCollection("Users"),
+    checkCollection("Mechanics"),
+    checkCollection("customers"),
+  ]);
+
+  if (inCustomers) {
+    return { exists: true, existingIn: "customers" };
+  }
+  if (inUsers) {
+    return { exists: true, existingIn: "Users" };
+  }
+  if (inMechanics) {
+    return { exists: true, existingIn: "Mechanics" };
+  }
+  if (inAuth) {
+    return { exists: true, existingIn: "Auth" };
+  }
+
+  return { exists: false, existingIn: null };
+}
+
+/**
+ * Builds the Trenoops Mechanic branded welcome email containing generated login credentials.
+ */
+function buildTrenoopsCustomerWelcomeEmail({
+  customerName,
+  workshopName,
+  email,
+  password,
+}) {
+  const safeName = escapeHtml(customerName);
+  const safeWorkshop = escapeHtml(workshopName || "Trenoops Mechanic Workshop");
+  const safeEmail = escapeHtml(email);
+  const safePassword = escapeHtml(password);
+  const year = new Date().getFullYear();
+
+  return `
+    <div style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
+      <table role="presentation" style="max-width:580px;width:100%;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+        <tr>
+          <td style="background:linear-gradient(135deg,#F96176 0%,#e0485d 100%);padding:28px 32px;text-align:center;">
+            <div style="font-size:22px;font-weight:800;color:#ffffff;letter-spacing:0.4px;">TRENOOPS MECHANIC</div>
+            <div style="font-size:12px;color:#ffe4e8;margin-top:4px;font-weight:600;letter-spacing:0.6px;text-transform:uppercase;">Customer Account Portal</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:32px;">
+            <h2 style="margin:0 0 12px 0;font-size:20px;font-weight:700;color:#0f172a;">Welcome, ${safeName}!</h2>
+            <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#475569;">
+              Your customer account has been created by <strong>${safeWorkshop}</strong> on the Trenoops Mechanic platform. Use the login credentials below to access your account.
+            </p>
+
+            <div style="background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #F96176;border-radius:10px;padding:18px 20px;margin:20px 0;">
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#64748b;margin-bottom:10px;">Your Login Credentials</div>
+              <table role="presentation" style="width:100%;border-collapse:collapse;">
+                <tr>
+                  <td style="padding:6px 0;font-size:13px;color:#64748b;width:110px;">Email:</td>
+                  <td style="padding:6px 0;font-size:14px;font-weight:700;color:#0f172a;">${safeEmail}</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 0;font-size:13px;color:#64748b;">Password:</td>
+                  <td style="padding:6px 0;font-size:15px;font-weight:800;color:#F96176;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${safePassword}</td>
+                </tr>
+              </table>
+            </div>
+
+            <div style="background-color:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:12px 16px;margin:18px 0 0 0;">
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#065f46;">
+                <strong>Security Tip:</strong> Please sign in with this temporary password and update it from your profile security settings after your first login.
+              </p>
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 32px;text-align:center;font-size:11px;color:#64748b;">
+            © ${year} Trenoops Mechanic · Regal Application LLC. All Rights Reserved.
+          </td>
+        </tr>
+      </table>
+    </div>
+  `;
+}
+
+/**
+ * Creates a Customer account (Firebase Auth + global `customers` collection) from the Workshop Owner portal.
+ * Performs O(1) indexed duplicate checks across Firebase Auth, `Users`, `Mechanics`, and `customers`,
+ * generates a random password, and emails the credentials using the Trenoops Mechanic template.
+ */
+exports.createWorkshopCustomer = functions.https.onCall(
+  async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError(
+        "unauthenticated",
+        "Owner must be logged in to create customers."
+      );
+    }
+
+    const ownerUid = context.auth.uid;
+
+    // 1. Verify caller is an authenticated Workshop Owner (not a team member)
+    const ownerDocSnap = await db.collection("Mechanics").doc(ownerUid).get();
+    if (!ownerDocSnap.exists) {
+      throw new functions.https.HttpsError(
+        "not-found",
+        "Workshop owner profile not found."
+      );
+    }
+
+    const ownerData = ownerDocSnap.data() || {};
+    if (ownerData.isTeamMember === true || ownerData.role === "member") {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "Only the Workshop Owner can create customers."
+      );
+    }
+
+    const {
+      name,
+      email,
+      secondaryEmail = "",
+      phoneNumber = "",
+      telephone = "",
+      licenseNumber = "",
+      socialSecurityNumber = "",
+      address = "",
+      city = "",
+      state = "",
+      country = "",
+      zipCode = "",
+      licenseExpiryDate = "",
+      dob = "",
+      dateOfHire = "",
+      lastDrugTest = "",
+    } = data || {};
+
+    const cleanName = String(name || "").trim();
+    const rawTrimmedEmail = String(email || "").trim();
+    const cleanEmail = rawTrimmedEmail.toLowerCase();
+    const cleanSecondaryEmail = String(secondaryEmail || "")
+      .trim()
+      .toLowerCase();
+    const cleanPhone = String(phoneNumber || "").trim();
+
+    if (!cleanName || !cleanEmail) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "Customer name and primary email are required."
+      );
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanEmail)) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "Please provide a valid primary email address."
+      );
+    }
+
+    if (cleanSecondaryEmail && !emailRegex.test(cleanSecondaryEmail)) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "Please provide a valid secondary email address."
+      );
+    }
+
+    // 2. O(1) indexed check across Auth, Users, Mechanics, customers
+    const duplicate = await checkEmailRegisteredAcrossCollections(
+      cleanEmail,
+      rawTrimmedEmail
+    );
+    if (duplicate.exists) {
+      return {
+        success: false,
+        alreadyExists: true,
+        existingIn: duplicate.existingIn,
+        message:
+          "This email is already registered. Please use a different email address.",
+      };
+    }
+
+    const generatedPassword = generateCustomerPassword(10);
+    let userRecord = null;
+
+    try {
+      // 3. Create Firebase Auth user with generated random password
+      userRecord = await admin.auth().createUser({
+        email: cleanEmail,
+        password: generatedPassword,
+        displayName: cleanName,
+      });
+
+      const now = admin.firestore.FieldValue.serverTimestamp();
+      const customerDoc = {
+        uid: userRecord.uid,
+        name: cleanName,
+        userName: cleanName,
+        email: cleanEmail,
+        secondaryEmail: cleanSecondaryEmail,
+        phoneNumber: cleanPhone,
+        telephone: String(telephone || "").trim(),
+        licenseNumber: String(licenseNumber || "").trim(),
+        socialSecurityNumber: String(socialSecurityNumber || "").trim(),
+        address: String(address || "").trim(),
+        city: String(city || "").trim(),
+        state: String(state || "").trim(),
+        country: String(country || "").trim(),
+        zipCode: String(zipCode || "").trim(),
+        postalCode: String(zipCode || "").trim(),
+        licenseExpiryDate: parseOptionalTimestamp(licenseExpiryDate),
+        licenseExpiryDateRaw: String(licenseExpiryDate || "").trim(),
+        dob: parseOptionalTimestamp(dob),
+        dobRaw: String(dob || "").trim(),
+        dateOfHire: parseOptionalTimestamp(dateOfHire),
+        dateOfHireRaw: String(dateOfHire || "").trim(),
+        lastDrugTest: parseOptionalTimestamp(lastDrugTest),
+        lastDrugTestRaw: String(lastDrugTest || "").trim(),
+        createBy: ownerUid,
+        createdBy: ownerUid,
+        createdByWorkshopName:
+          ownerData.workshopName || ownerData.userName || "",
+        role: "customer",
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      // 4. Write customer profile into global `customers` collection
+      await db.collection("customers").doc(userRecord.uid).set(customerDoc);
+
+      // 5. Email login credentials via Trenoops Mechanic template
+      let emailSent = false;
+      if (process.env.EMAIL_USER && process.env.EMAIL_PASSWORD) {
+        try {
+          await transporter.sendMail({
+            from: `"Trenoops Mechanic" <${process.env.EMAIL_USER}>`,
+            to: cleanEmail,
+            subject:
+              "Welcome to Trenoops Mechanic — Your Customer Login Credentials",
+            html: buildTrenoopsCustomerWelcomeEmail({
+              customerName: cleanName,
+              workshopName:
+                ownerData.workshopName || ownerData.userName || "",
+              email: cleanEmail,
+              password: generatedPassword,
+            }),
+          });
+          emailSent = true;
+        } catch (mailErr) {
+          console.error(
+            "[createWorkshopCustomer] Credential email failed:",
+            mailErr
+          );
+        }
+      } else {
+        console.warn(
+          "[createWorkshopCustomer] EMAIL_USER or EMAIL_PASSWORD missing; skipping credential email."
+        );
+      }
+
+      return {
+        success: true,
+        alreadyExists: false,
+        customerId: userRecord.uid,
+        emailSent,
+        message: emailSent
+          ? `Customer ${cleanName} created and login credentials sent to ${cleanEmail}.`
+          : `Customer ${cleanName} created successfully (email delivery not configured).`,
+      };
+    } catch (err) {
+      // Roll back Auth user if Firestore persistence failed
+      if (userRecord && userRecord.uid) {
+        await admin
+          .auth()
+          .deleteUser(userRecord.uid)
+          .catch(() => {});
+      }
+
+      if (err && err.code === "auth/email-already-exists") {
+        return {
+          success: false,
+          alreadyExists: true,
+          existingIn: "Auth",
+          message:
+            "This email is already registered. Please use a different email address.",
+        };
+      }
+
+      console.error("[createWorkshopCustomer] Error:", err);
+      throw new functions.https.HttpsError(
+        "internal",
+        err.message || "Failed to create customer account."
+      );
+    }
+  }
+);

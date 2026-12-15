@@ -24,6 +24,7 @@ import {
   Building2,
   Truck,
   Wallet,
+  UserCheck,
 } from "lucide-react";
 import { SIDEBAR_MENU_ITEMS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
@@ -44,6 +45,7 @@ const MENU_ICONS: Record<string, React.ReactNode> = {
   check: <CheckSquare size={18} />,
   inspections: <ClipboardCheck size={18} />,
   team: <Users size={18} />,
+  customers: <UserCheck size={18} />,
   reports: <BarChart3 size={18} />,
   export: <Download size={18} />,
 };
@@ -191,7 +193,10 @@ export default function AppSidebar() {
                 isLocked = false;
               } else if (!hasActivePlan) {
                 isLocked = true;
-              } else if (mechanic?.currentSubscription) {
+              } else if (
+                item.key !== "customers" &&
+                mechanic?.currentSubscription
+              ) {
                 const sub = mechanic.currentSubscription;
                 if (
                   sub.hasAllPagesAccess !== true &&

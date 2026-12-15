@@ -1,0 +1,32 @@
+export interface CustomerRecord {
+  uid: string;
+  name: string;
+  userName?: string;
+  email: string;
+  secondaryEmail?: string;
+  phoneNumber?: string;
+  telephone?: string;
+  licenseNumber?: string;
+  socialSecurityNumber?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  zipCode?: string;
+  postalCode?: string;
+  licenseExpiryDate?: any;
+  licenseExpiryDateRaw?: string;
+  dob?: any;
+  dobRaw?: string;
+  dateOfHire?: any;
+  dateOfHireRaw?: string;
+  lastDrugTest?: any;
+  lastDrugTestRaw?: string;
+  createBy: string;
+  createdBy?: string;
+  createdByWorkshopName?: string;
+  role?: string;
+  active?: boolean;
+  createdAt?: any;
+  updatedAt?: any;
+}
