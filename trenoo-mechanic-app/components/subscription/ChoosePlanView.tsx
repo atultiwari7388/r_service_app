@@ -677,7 +677,7 @@ export default function ChoosePlanView() {
 
       {/* Footer */}
       <footer className="relative z-10 w-full bg-white border-t border-gray-200/80 px-6 py-4 text-center text-xs text-gray-500">
-        © {new Date().getFullYear()} Treno Mechanic. All rights reserved.
+        © {new Date().getFullYear()} Treno Mechanic. All Rights Reserved.
       </footer>
     </div>
   );

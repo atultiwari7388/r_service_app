@@ -3,7 +3,12 @@
 import { useState, useEffect, useCallback } from "react";
 import { doc, getDoc, updateDoc, setDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { updatePassword, signOut } from "firebase/auth";
+import {
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword,
+  signOut,
+} from "firebase/auth";
 import { auth, db, storage } from "@/lib/firebase";
 import { useAuth } from "@/contexts/AuthContexts";
 import toast from "react-hot-toast";
@@ -66,9 +71,12 @@ export function useMechanicProfile() {
   const [subscription, setSubscription] = useState<MechanicCurrentSubscription | null>(null);
   const [isSubscriptionPurchase, setIsSubscriptionPurchase] = useState<boolean>(false);
   const [passwordState, setPasswordState] = useState({
+    currentPassword: "",
     newPassword: "",
     confirmPassword: "",
     isUpdating: false,
+    error: "",
+    success: "",
   });
 
   // Fetch languages master list from metadata/languages
@@ -331,44 +339,108 @@ export function useMechanicProfile() {
     }
   };
 
-  // Change Password
-  const handlePasswordChange = async () => {
-    if (!auth.currentUser) {
-      toast.error("No authenticated user found");
+  // Change Password (with Firebase re-authentication to prevent auth/requires-recent-login failures)
+  const handlePasswordChange = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      const msg = "No authenticated user found. Please log in again.";
+      setPasswordState((prev) => ({ ...prev, error: msg, success: "" }));
+      toast.error(msg);
+      return;
+    }
+
+    const hasPasswordProvider =
+      currentUser.providerData?.some((p) => p.providerId === "password") ?? true;
+
+    if (hasPasswordProvider && !passwordState.currentPassword) {
+      const msg = "Please enter your current password.";
+      setPasswordState((prev) => ({ ...prev, error: msg, success: "" }));
+      toast.error(msg);
       return;
     }
 
     if (passwordState.newPassword.length < 6) {
-      toast.error("New password must be at least 6 characters");
+      const msg = "New password must be at least 6 characters.";
+      setPasswordState((prev) => ({ ...prev, error: msg, success: "" }));
+      toast.error(msg);
       return;
     }
 
     if (passwordState.newPassword !== passwordState.confirmPassword) {
-      toast.error("Passwords do not match");
+      const msg = "New password and confirmation do not match.";
+      setPasswordState((prev) => ({ ...prev, error: msg, success: "" }));
+      toast.error(msg);
       return;
     }
 
-    setPasswordState((prev) => ({ ...prev, isUpdating: true }));
+    if (
+      passwordState.currentPassword &&
+      passwordState.newPassword === passwordState.currentPassword
+    ) {
+      const msg = "New password must be different from your current password.";
+      setPasswordState((prev) => ({ ...prev, error: msg, success: "" }));
+      toast.error(msg);
+      return;
+    }
+
+    setPasswordState((prev) => ({
+      ...prev,
+      isUpdating: true,
+      error: "",
+      success: "",
+    }));
     const toastId = toast.loading("Updating password...");
 
     try {
-      await updatePassword(auth.currentUser, passwordState.newPassword);
+      if (hasPasswordProvider && passwordState.currentPassword) {
+        const userEmail =
+          currentUser.email || formData.email || rawMechanic?.email || "";
+        if (!userEmail) {
+          throw new Error("Account email not found for verification.");
+        }
+        const credential = EmailAuthProvider.credential(
+          userEmail.trim(),
+          passwordState.currentPassword
+        );
+        await reauthenticateWithCredential(currentUser, credential);
+      }
+
+      await updatePassword(currentUser, passwordState.newPassword);
       toast.success("Password changed successfully!", { id: toastId });
       setPasswordState({
+        currentPassword: "",
         newPassword: "",
         confirmPassword: "",
         isUpdating: false,
+        error: "",
+        success: "Password updated successfully!",
       });
     } catch (err: any) {
       console.error("Password update error:", err);
-      if (err.code === "auth/requires-recent-login") {
-        toast.error("Please log out and sign in again before changing your password.", {
-          id: toastId,
-        });
-      } else {
-        toast.error(err.message || "Failed to update password", { id: toastId });
+      let friendlyMsg = err?.message || "Failed to update password";
+      if (
+        err?.code === "auth/wrong-password" ||
+        err?.code === "auth/invalid-credential"
+      ) {
+        friendlyMsg = "Current password is incorrect.";
+      } else if (err?.code === "auth/weak-password") {
+        friendlyMsg = "New password is too weak. Use at least 6 characters.";
+      } else if (err?.code === "auth/requires-recent-login") {
+        friendlyMsg =
+          "Please log out and sign in again before changing your password.";
+      } else if (err?.code === "auth/too-many-requests") {
+        friendlyMsg = "Too many attempts. Please wait a moment and try again.";
       }
-      setPasswordState((prev) => ({ ...prev, isUpdating: false }));
+
+      toast.error(friendlyMsg, { id: toastId });
+      setPasswordState((prev) => ({
+        ...prev,
+        isUpdating: false,
+        error: friendlyMsg,
+        success: "",
+      }));
     }
   };
 

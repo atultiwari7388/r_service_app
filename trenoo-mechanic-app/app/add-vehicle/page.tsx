@@ -253,7 +253,7 @@ export default function AddVehiclePage() {
             <ArrowLeft size={14} />
             <span>
               {returnTo === "/team"
-                ? "Back to Team & Field Dispatch"
+                ? "Back to Team Management"
                 : "Back to My Vehicles"}
             </span>
           </Link>

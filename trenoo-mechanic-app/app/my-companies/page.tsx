@@ -444,7 +444,7 @@ export default function MyCompaniesPage() {
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#F96176]">
               <Building2 size={14} />
-              <span>Workshop Profiles & Entities</span>
+              <span>Workshop Management</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mt-1">
               My Companies
@@ -686,7 +686,7 @@ export default function MyCompaniesPage() {
                       {editingCompanyId ? "Edit Company" : "Add New Company"}
                     </h3>
                     <p className="text-xs text-gray-500">
-                      Register your workshop or mobile service entity details
+                      Enter your workshop or roadside service business details.
                     </p>
                   </div>
                 </div>

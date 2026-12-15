@@ -1,7 +1,7 @@
 export const APP_CONFIG = {
   name: "Treno Mechanic Fleet & Trailer Platform",
   companyName: "Regal Application LLC",
-  copyright: "© Regal Application LLC, All Right Reserved.",
+  copyright: "© Regal Application LLC, All Rights Reserved.",
   contact: {
     email: "team@trenoops.com",
     address: "California, 93711, USA",

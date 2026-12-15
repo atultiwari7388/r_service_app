@@ -28,6 +28,8 @@ import {
   RefreshCw,
   Clock,
   Wrench,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { useMechanicProfile } from "@/lib/hooks/useMechanicProfile";
 import Link from "next/link";
@@ -134,6 +136,9 @@ export default function MechanicProfileView() {
 
   const [showDeactivateModal, setShowDeactivateModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [showCurrentPw, setShowCurrentPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
 
   const renewalDate = getRenewalDate(subscription);
   const daysRemaining = getDaysRemaining(renewalDate);
@@ -1137,51 +1142,133 @@ export default function MechanicProfileView() {
               Change Portal Password
             </h2>
             <p className="text-xs text-gray-500">
-              Ensure your account uses a secure password of at least 6
+              Verify your current password and enter a new password of at least 6
               characters
             </p>
           </div>
 
-          <div className="max-w-md space-y-4">
+          <form onSubmit={handlePasswordChange} className="max-w-md space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                Current Password
+              </label>
+              <div className="relative">
+                <input
+                  type={showCurrentPw ? "text" : "password"}
+                  value={passwordState.currentPassword}
+                  onChange={(e) =>
+                    setPasswordState((prev) => ({
+                      ...prev,
+                      currentPassword: e.target.value,
+                      error: "",
+                      success: "",
+                    }))
+                  }
+                  placeholder="Enter current password"
+                  autoComplete="current-password"
+                  className="w-full px-4 py-2.5 pr-10 rounded-xl border border-gray-200 focus:border-[#F96176] focus:ring-2 focus:ring-[#F96176]/20 text-sm font-medium text-gray-800 transition outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentPw((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                  aria-label="Toggle current password visibility"
+                >
+                  {showCurrentPw ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-gray-700 uppercase tracking-wider">
                 New Password
               </label>
-              <input
-                type="password"
-                value={passwordState.newPassword}
-                onChange={(e) =>
-                  setPasswordState((prev) => ({
-                    ...prev,
-                    newPassword: e.target.value,
-                  }))
-                }
-                placeholder="••••••••"
-                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:ring-2 focus:ring-[#F96176]/20 text-sm font-medium text-gray-800 transition outline-none"
-              />
+              <div className="relative">
+                <input
+                  type={showNewPw ? "text" : "password"}
+                  value={passwordState.newPassword}
+                  onChange={(e) =>
+                    setPasswordState((prev) => ({
+                      ...prev,
+                      newPassword: e.target.value,
+                      error: "",
+                      success: "",
+                    }))
+                  }
+                  placeholder="••••••••"
+                  autoComplete="new-password"
+                  className="w-full px-4 py-2.5 pr-10 rounded-xl border border-gray-200 focus:border-[#F96176] focus:ring-2 focus:ring-[#F96176]/20 text-sm font-medium text-gray-800 transition outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPw((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                  aria-label="Toggle new password visibility"
+                >
+                  {showNewPw ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
             </div>
 
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-gray-700 uppercase tracking-wider">
                 Confirm New Password
               </label>
-              <input
-                type="password"
-                value={passwordState.confirmPassword}
-                onChange={(e) =>
-                  setPasswordState((prev) => ({
-                    ...prev,
-                    confirmPassword: e.target.value,
-                  }))
-                }
-                placeholder="••••••••"
-                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:ring-2 focus:ring-[#F96176]/20 text-sm font-medium text-gray-800 transition outline-none"
-              />
+              <div className="relative">
+                <input
+                  type={showConfirmPw ? "text" : "password"}
+                  value={passwordState.confirmPassword}
+                  onChange={(e) =>
+                    setPasswordState((prev) => ({
+                      ...prev,
+                      confirmPassword: e.target.value,
+                      error: "",
+                      success: "",
+                    }))
+                  }
+                  placeholder="••••••••"
+                  autoComplete="new-password"
+                  className="w-full px-4 py-2.5 pr-10 rounded-xl border border-gray-200 focus:border-[#F96176] focus:ring-2 focus:ring-[#F96176]/20 text-sm font-medium text-gray-800 transition outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPw((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                  aria-label="Toggle confirm password visibility"
+                >
+                  {showConfirmPw ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
             </div>
 
+            {passwordState.error && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{passwordState.error}</span>
+              </div>
+            )}
+
+            {passwordState.success && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-700 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{passwordState.success}</span>
+              </div>
+            )}
+
             <button
-              type="button"
-              onClick={handlePasswordChange}
+              type="submit"
               disabled={passwordState.isUpdating}
               className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#F96176] text-white font-semibold text-sm shadow-xs hover:bg-[#e0485d] active:scale-95 transition-all cursor-pointer disabled:opacity-50"
             >
@@ -1192,7 +1279,7 @@ export default function MechanicProfileView() {
               )}
               Update Password
             </button>
-          </div>
+          </form>
         </div>
       )}
 

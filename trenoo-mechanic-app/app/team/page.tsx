@@ -41,7 +41,7 @@ import AddTeamMemberModal from "@/components/team/AddTeamMemberModal";
 import EditTeamMemberModal from "@/components/team/EditTeamMemberModal";
 import DeleteTeamMemberModal from "@/components/team/DeleteTeamMemberModal";
 import toast from "react-hot-toast";
-import { formatUSPhoneNumber } from "@/lib/utils";
+import { formatUSPhoneNumber, formatLocationTitleCase } from "@/lib/utils";
 
 export default function TeamPage() {
   const auth = useAuth();
@@ -172,12 +172,12 @@ export default function TeamPage() {
     return () => unsubscribe();
   }, [currentUser?.uid]);
 
-  // Extract unique operating cities
+  // Extract unique operating cities normalized to Title Case
   const operatingCities = Array.from(
     new Set(
       members
-        .map((m) => m.baseCity || m.city)
-        .filter((city): city is string => Boolean(city && city.trim()))
+        .map((m) => formatLocationTitleCase(m.baseCity || m.city))
+        .filter((city): city is string => Boolean(city))
     )
   );
 
@@ -190,7 +190,8 @@ export default function TeamPage() {
       member.phoneNumber ||
       ""
     ).toLowerCase();
-    const memberCity = (member.baseCity || member.city || "").toLowerCase();
+    const formattedCity = formatLocationTitleCase(member.baseCity || member.city);
+    const memberCity = formattedCity.toLowerCase();
     const q = searchQuery.toLowerCase().trim();
 
     const matchesSearch =
@@ -202,7 +203,7 @@ export default function TeamPage() {
 
     const matchesCity =
       selectedCityFilter === "All" ||
-      (member.baseCity || member.city) === selectedCityFilter;
+      formattedCity === selectedCityFilter;
 
     return matchesSearch && matchesCity;
   });
@@ -253,7 +254,7 @@ export default function TeamPage() {
             </div>
             <div>
               <span className="text-xs font-semibold text-gray-400">
-                Total Mechanic
+                Total Mechanics
               </span>
               <p className="text-xl sm:text-2xl font-extrabold text-gray-900">
                 {totalCount}
@@ -332,7 +333,7 @@ export default function TeamPage() {
             </button>
             {operatingCities.map((city) => {
               const count = members.filter(
-                (m) => (m.baseCity || m.city) === city
+                (m) => formatLocationTitleCase(m.baseCity || m.city) === city
               ).length;
               return (
                 <button
@@ -425,7 +426,10 @@ export default function TeamPage() {
                         .map((n) => n[0])
                         .join("")
                         .toUpperCase() || "T";
-                    const city = member.baseCity || member.city || "Unassigned";
+                    const rawCity = member.baseCity || member.city || "";
+                    const city = rawCity.trim()
+                      ? formatLocationTitleCase(rawCity)
+                      : "Unassigned";
                     const isActive = member.active !== false;
                     const isBusy = !!member.currentActiveJobId;
                     const isToggling = togglingUid === member.uid;

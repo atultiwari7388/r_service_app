@@ -28,3 +28,15 @@ export function formatUSPhoneNumber(input: string): string {
   if (raw.length <= 6) return `(${raw.slice(0, 3)}) ${raw.slice(3)}`;
   return `(${raw.slice(0, 3)}) ${raw.slice(3, 6)}-${raw.slice(6, 10)}`;
 }
+
+/**
+ * Normalizes city/region names into clean Title Case (e.g. "FRESNO" -> "Fresno",
+ * "north america" -> "North America") regardless of stored database casing.
+ */
+export function formatLocationTitleCase(value?: string | null): string {
+  const cleaned = (value || "").trim().replace(/\s+/g, " ");
+  if (!cleaned) return "";
+  return cleaned.replace(/\S+/g, (word) => {
+    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  });
+}
