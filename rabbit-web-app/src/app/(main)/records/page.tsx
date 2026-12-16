@@ -80,6 +80,7 @@ import {
   FaEye,
   FaHistory,
 } from "react-icons/fa";
+import { Gauge, X } from "lucide-react";
 import ExportDataDialog from "@/components/records/ExportDataDialog";
 import AddOtherExpenseModal, {
   OtherExpenseRecord,
@@ -235,6 +236,43 @@ const getVehicleLastReadingDate = (
 
   const formatted = formatDateSafe(String(dateVal));
   return formatted && formatted.trim() !== "" ? formatted : null;
+};
+
+const getVehiclePreviousReading = (
+  vehicle: VehicleTypes | null | undefined,
+  vehicleType?: string
+): number => {
+  if (!vehicle) return 0;
+  const resolvedType = (vehicleType || vehicle.vehicleType || "").toLowerCase();
+  const isTruck = resolvedType === "truck" || resolvedType.includes("truck");
+
+  if (isTruck) {
+    const direct = Number(vehicle.currentMiles || 0);
+    if (!isNaN(direct) && direct > 0) return direct;
+    if (
+      Array.isArray(vehicle.currentMilesArray) &&
+      vehicle.currentMilesArray.length > 0
+    ) {
+      for (let i = vehicle.currentMilesArray.length - 1; i >= 0; i--) {
+        const val = Number((vehicle.currentMilesArray[i] as any)?.miles || 0);
+        if (!isNaN(val) && val > 0) return val;
+      }
+    }
+    return 0;
+  }
+
+  const directHours = Number(vehicle.hoursReading || vehicle.currentMiles || 0);
+  if (!isNaN(directHours) && directHours > 0) return directHours;
+  if (
+    Array.isArray(vehicle.hoursReadingArray) &&
+    vehicle.hoursReadingArray.length > 0
+  ) {
+    for (let i = vehicle.hoursReadingArray.length - 1; i >= 0; i--) {
+      const val = Number((vehicle.hoursReadingArray[i] as any)?.hours || 0);
+      if (!isNaN(val) && val > 0) return val;
+    }
+  }
+  return 0;
 };
 
 interface Vehicle {
@@ -1676,7 +1714,17 @@ export default function RecordsPage() {
     setSelectedVehicleData(null);
     setSelectedPackages(new Set());
 
-    if (!effectiveUserId || !value) return;
+    if (!effectiveUserId || !value) {
+      setSelectedVehicleType("");
+      return;
+    }
+
+    // Populate immediately from local state so previous mileage/hours displays without flicker
+    const immediateMatch = selectableVehicles.find((v) => v.id === value);
+    if (immediateMatch) {
+      setSelectedVehicleData(immediateMatch);
+      setSelectedVehicleType(immediateMatch.vehicleType);
+    }
 
     // Carrier Fleet Mode lookup
     if (vehicleScope === "carrier") {
@@ -1705,21 +1753,20 @@ export default function RecordsPage() {
       const vehicleDoc = await getDoc(vehicleRef);
 
       if (vehicleDoc.exists()) {
-        const vehicleData = vehicleDoc.data() as VehicleTypes;
+        const vehicleData = {
+          id: vehicleDoc.id,
+          ...vehicleDoc.data(),
+        } as VehicleTypes;
         setSelectedVehicleData(vehicleData);
         setSelectedVehicleType(vehicleData.vehicleType);
-      } else {
-        const matched = selectableVehicles.find((v) => v.id === value);
-        if (matched) {
-          setSelectedVehicleData(matched);
-          setSelectedVehicleType(matched.vehicleType);
-        } else {
-          toast.error("Vehicle data not found.");
-        }
+      } else if (!immediateMatch) {
+        toast.error("Vehicle data not found.");
       }
     } catch (error) {
       console.error("Error fetching vehicle data:", error);
-      toast.error("Failed to fetch vehicle data.");
+      if (!immediateMatch) {
+        toast.error("Failed to fetch vehicle data.");
+      }
     }
   };
 
@@ -5075,11 +5122,27 @@ export default function RecordsPage() {
 
           {/** Add mile */}
           <button
-            onClick={() =>
-              userData?.isView || userData?.isAdd
-                ? setShowAddMiles(true)
-                : toast.error("You don't have permission to add miles/hours.")
-            }
+            onClick={() => {
+              if (!(userData?.isView || userData?.isAdd)) {
+                toast.error("You don't have permission to add miles/hours.");
+                return;
+              }
+              setTodayMiles("");
+              setShowLowerMileageConfirm(false);
+              setLowerMileageInfo(null);
+              if (quickVehicleFilter !== "all") {
+                const matched = selectableVehicles.find(
+                  (v) =>
+                    v.id === quickVehicleFilter ||
+                    (v.vehicleNumber || "").toLowerCase().trim() ===
+                      quickVehicleFilter.toLowerCase().trim()
+                );
+                if (matched) {
+                  handleVehicleSelect(matched.id);
+                }
+              }
+              setShowAddMiles(true);
+            }}
             className="bg-[#8B5CF6] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#7C3AED] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap"
           >
             <IoMdAdd className="text-base" /> Update Miles/Hours
@@ -5744,178 +5807,235 @@ export default function RecordsPage() {
         </DialogActions>
       </Dialog>
 
-      {/* Add Miles Dialog Box */}
+      {/* Update Miles / Hours Popup (matching mobile rabbit_service_d_app modal) */}
       <Dialog
         open={showAddMiles}
-        onClose={() => setShowAddMiles(false)}
-        maxWidth="md"
+        onClose={() => {
+          setShowAddMiles(false);
+          setShowLowerMileageConfirm(false);
+          setLowerMileageInfo(null);
+        }}
+        maxWidth="xs"
         fullWidth
+        PaperProps={{
+          sx: {
+            borderRadius: "24px",
+            maxWidth: "420px",
+            width: "100%",
+            p: 0,
+            boxShadow: "0 20px 50px rgba(0, 0, 0, 0.18)",
+          },
+        }}
       >
-        <DialogTitle className="bg-[#58BB87] text-white">
-          Add Miles/Hours
-        </DialogTitle>
-        <DialogContent>
-          <Card className="mt-4 shadow-lg rounded-lg">
-            <CardContent>
-              <div className="mb-4 flex justify-center">
-                <VehicleScopeSelector
-                  value={vehicleScope}
-                  onChange={(s) => {
-                    setVehicleScope(s);
-                    setSelectedVehicle("");
-                    setSelectedVehicleData(null);
-                  }}
-                  size="sm"
-                  carrierCount={carrierVehicles.length}
-                />
-              </div>
-              <div className="mb-4">
-                <FormControl fullWidth className="mb-4">
-                  <InputLabel>Select Vehicle</InputLabel>
-
-                  <Select
-                    value={selectedVehicle}
-                    onChange={(e: any) => handleVehicleSelect(e.target.value)}
-                    className="rounded-lg"
-                    sx={{ minHeight: "56px" }}
-                    label="Select Vehicle"
-                  >
-                    {[...selectableVehicles]
-                      .sort((a, b) =>
-                        alphanumericSort(a.vehicleNumber, b.vehicleNumber)
-                      )
-                      .map((vehicle) => {
-                        const isAssigned = !!vehicle.isAssignedToOther;
-                      const borrower =
-                        vehicle.sharedWith?.borrowerCompanyName ||
-                        vehicle.sharedWith?.borrowerName ||
-                        "Other";
-                      return (
-                        <MenuItem
-                          key={vehicle.id}
-                          value={vehicle.id}
-                        >
-                          {vehicle.vehicleNumber} ({vehicle.companyName})
-                          {isAssigned ? ` [Lent to ${borrower}]` : ""}
-                        </MenuItem>
-                      );
-                    })}
-                  </Select>
-                </FormControl>
-              </div>
-
-              {selectedVehicleType && (
-                <>
-                  <TextField
-                    fullWidth
-                    label={
-                      selectedVehicleType === "Truck"
-                        ? "Miles/Hours"
-                        : "Hours/Miles"
-                    }
-                    type="number"
-                    value={todayMiles}
-                    onChange={(e: any) => setTodayMiles(e.target.value)}
-                    className="mb-1 rounded-lg"
-                  />
-                  {selectedVehicleData && (
-                    <div className="space-y-2 mb-4 mt-1">
-                      <div className="flex items-center justify-between gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <FaHistory className="text-emerald-600 flex-shrink-0" />
-                          <span>
-                            {(() => {
-                              const lastDate =
-                                getVehicleLastReadingDate(selectedVehicleData);
-                              const isTruck = selectedVehicleType === "Truck";
-                              return lastDate
-                                ? isTruck
-                                  ? `Last Mileage on ${lastDate}`
-                                  : `Last Hours on ${lastDate}`
-                                : "No previous update recorded";
-                            })()}
-                          </span>
-                        </div>
-                        {(() => {
-                          const currentVal = Number(
-                            selectedVehicleType === "Truck"
-                              ? selectedVehicleData.currentMiles || 0
-                              : selectedVehicleData.hoursReading || 0
-                          );
-                          const unit =
-                            selectedVehicleType === "Truck" ? "mi" : "hrs";
-                          return currentVal > 0 ? (
-                            <span className="font-semibold text-emerald-800">
-                              Previous: {currentVal.toLocaleString()} {unit}
-                            </span>
-                          ) : null;
-                        })()}
-                      </div>
-
-                      {(() => {
-                        const currentVal = Number(
-                          selectedVehicleType === "Truck"
-                            ? selectedVehicleData.currentMiles || 0
-                            : selectedVehicleData.hoursReading || 0
-                        );
-                        const enteredVal = Number(todayMiles);
-                        const unit =
-                          selectedVehicleType === "Truck" ? "mi" : "hrs";
-                        if (
-                          todayMiles.trim() !== "" &&
-                          !isNaN(enteredVal) &&
-                          currentVal > 0 &&
-                          enteredVal < currentVal
-                        ) {
-                          return (
-                            <div className="text-xs text-amber-800 bg-amber-50 border border-amber-300 rounded px-2.5 py-2 font-medium">
-                              Warning: Entered reading (
-                              {enteredVal.toLocaleString()} {unit}) is lower than
-                              the previous reading (
-                              {currentVal.toLocaleString()} {unit}). You will be
-                              asked to confirm this correction before saving.
-                            </div>
-                          );
-                        }
-                        return null;
-                      })()}
-                    </div>
-                  )}
-                </>
-              )}
-            </CardContent>
-          </Card>
-        </DialogContent>
-        <DialogActions>
-          <Button
+        <div className="relative bg-white p-6 sm:p-7 space-y-5">
+          {/* Close Button */}
+          <button
+            type="button"
             onClick={() => {
               setShowAddMiles(false);
               setShowLowerMileageConfirm(false);
               setLowerMileageInfo(null);
             }}
-            className="text-gray-600 hover:text-gray-800"
+            aria-label="Close"
+            className="absolute right-4 top-4 p-1.5 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
           >
-            Cancel
-          </Button>
+            <X className="w-4 h-4" />
+          </button>
 
-          {isMilesSaving ? (
-            <CircularProgress />
-          ) : (
-            <Button
-              onClick={() => handleAddMiles(false)}
-              variant="contained"
-              color="primary"
-              className="bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition duration-300"
-            >
-              {isMilesSaving
-                ? "Saving..."
-                : selectedVehicleType === "Truck"
-                ? "Save Miles"
-                : "Save Hours"}
-              {/* Save {selectedVehicleType === "Truck" ? "Miles" : "Hours"} */}
-            </Button>
+          {/* Header */}
+          <div className="text-center pt-1">
+            <h2 className="text-2xl font-extrabold text-gray-900 tracking-tight">
+              Update Miles / Hours
+            </h2>
+            <p className="text-sm text-gray-500 mt-1">
+              Keep your maintenance reminders accurate.
+            </p>
+          </div>
+
+          {carrierVehicles.length > 0 && (
+            <div className="flex justify-center">
+              <VehicleScopeSelector
+                value={vehicleScope}
+                onChange={(s) => {
+                  setVehicleScope(s);
+                  setSelectedVehicle("");
+                  setSelectedVehicleData(null);
+                  setSelectedVehicleType("");
+                  setTodayMiles("");
+                }}
+                size="sm"
+                carrierCount={carrierVehicles.length}
+              />
+            </div>
           )}
-        </DialogActions>
+
+          {/* Vehicle Select */}
+          <div>
+            <label className="block text-sm font-bold text-gray-900 mb-1.5">
+              Vehicle
+            </label>
+            <FormControl fullWidth size="small">
+              <Select
+                displayEmpty
+                value={selectedVehicle}
+                onChange={(e: any) => handleVehicleSelect(e.target.value)}
+                sx={{
+                  borderRadius: "12px",
+                  minHeight: "48px",
+                  backgroundColor: "#fff",
+                  fontWeight: 600,
+                  fontSize: "0.925rem",
+                }}
+                renderValue={(val: unknown) => {
+                  const id = String(val || "");
+                  if (!id) {
+                    return (
+                      <span className="text-gray-400 font-normal">
+                        Select Vehicle
+                      </span>
+                    );
+                  }
+                  const v = selectableVehicles.find((item) => item.id === id);
+                  if (!v) return "Select Vehicle";
+                  return `${v.vehicleNumber} (${v.companyName})`;
+                }}
+              >
+                <MenuItem value="" disabled>
+                  Select Vehicle
+                </MenuItem>
+                {[...selectableVehicles]
+                  .sort((a, b) =>
+                    alphanumericSort(a.vehicleNumber, b.vehicleNumber)
+                  )
+                  .map((vehicle) => {
+                    const isAssigned = !!vehicle.isAssignedToOther;
+                    const borrower =
+                      vehicle.sharedWith?.borrowerCompanyName ||
+                      vehicle.sharedWith?.borrowerName ||
+                      "Other";
+                    return (
+                      <MenuItem key={vehicle.id} value={vehicle.id}>
+                        {vehicle.vehicleNumber} ({vehicle.companyName})
+                        {isAssigned ? ` [Lent to ${borrower}]` : ""}
+                      </MenuItem>
+                    );
+                  })}
+              </Select>
+            </FormControl>
+          </div>
+
+          {/* Last Recorded Pill + Current Reading Input */}
+          {selectedVehicle && selectedVehicleType && (
+            <>
+              {(() => {
+                const isTruck =
+                  selectedVehicleType.toLowerCase() === "truck" ||
+                  selectedVehicleType.toLowerCase().includes("truck");
+                const unit = isTruck ? "mi" : "hrs";
+                const prevVal = getVehiclePreviousReading(
+                  selectedVehicleData,
+                  selectedVehicleType
+                );
+                const lastDate = getVehicleLastReadingDate(selectedVehicleData);
+                const enteredVal = Number(todayMiles);
+                const isLowerReading =
+                  todayMiles.trim() !== "" &&
+                  !isNaN(enteredVal) &&
+                  prevVal > 0 &&
+                  enteredVal < prevVal;
+
+                return (
+                  <div className="space-y-4">
+                    {/* Mint Green Last Recorded Pill */}
+                    <div className="rounded-xl bg-[#E7F6EC] border border-[#C6ECD5] px-4 py-3 text-center">
+                      <div className="flex items-center justify-center gap-2 text-[#166534] font-bold text-sm">
+                        <Gauge className="w-5 h-5 text-[#22A45D] flex-shrink-0" />
+                        <span>
+                          Last recorded:{" "}
+                          {prevVal > 0
+                            ? `${prevVal.toLocaleString()} ${unit}`
+                            : `0 ${unit}`}
+                        </span>
+                      </div>
+                      {lastDate && (
+                        <div className="text-[11px] font-medium text-[#15803D]/80 mt-0.5">
+                          {isTruck
+                            ? `Last Mileage on ${lastDate}`
+                            : `Last Hours on ${lastDate}`}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Odometer / Hours Input */}
+                    <div>
+                      <label className="block text-sm font-bold text-gray-900 mb-1.5">
+                        {isTruck
+                          ? "Current Odometer (mi)"
+                          : "Current Hours (hrs)"}
+                      </label>
+                      <input
+                        type="number"
+                        value={todayMiles}
+                        onChange={(e) => setTodayMiles(e.target.value)}
+                        placeholder="Enter current reading"
+                        className="w-full px-4 py-3 rounded-xl border border-gray-300 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#2FB45A] focus:border-[#2FB45A] transition"
+                      />
+                      <p className="text-xs text-gray-500 mt-1.5">
+                        Enter the total reading, not today&apos;s usage.
+                      </p>
+                    </div>
+
+                    {/* Live Lower-Reading Warning */}
+                    {isLowerReading && (
+                      <div className="text-xs text-amber-800 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 font-medium">
+                        Warning: Entered reading ({enteredVal.toLocaleString()}{" "}
+                        {unit}) is lower than the previous reading (
+                        {prevVal.toLocaleString()} {unit}). You will be asked to
+                        confirm this correction before saving.
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </>
+          )}
+
+          {/* Save Reading CTA */}
+          <div className="pt-1 space-y-3">
+            <button
+              type="button"
+              onClick={() => handleAddMiles(false)}
+              disabled={isMilesSaving || !selectedVehicle || !todayMiles.trim()}
+              className="w-full py-3.5 rounded-xl bg-[#2FB45A] hover:bg-[#279b4d] disabled:bg-emerald-300 disabled:cursor-not-allowed text-white font-bold text-base shadow-sm transition cursor-pointer flex items-center justify-center gap-2"
+            >
+              {isMilesSaving ? (
+                <>
+                  <CircularProgress size={18} color="inherit" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                <span>Save Reading</span>
+              )}
+            </button>
+
+            <div className="text-center space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddMiles(false);
+                  setShowLowerMileageConfirm(false);
+                  setLowerMileageInfo(null);
+                }}
+                className="text-sm font-semibold text-gray-500 hover:text-gray-800 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <p className="text-xs text-gray-500">
+                You can update miles / hours anytime.
+              </p>
+            </div>
+          </div>
+        </div>
       </Dialog>
 
       {/* Lower Mileage / Hours Confirmation Dialog */}
@@ -6352,14 +6472,21 @@ export default function RecordsPage() {
                     />
                     {(() => {
                       const lastDate = getVehicleLastReadingDate(selectedVehicleData);
-                      const readingStr = String(selectedVehicleData.currentMiles ?? miles ?? "").trim();
-                      if (!readingStr || readingStr === "0") return null;
+                      const prevMilesVal = getVehiclePreviousReading(selectedVehicleData, "Truck");
+                      if (prevMilesVal <= 0 && !lastDate) return null;
                       return (
-                        <div className="flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1 mt-1.5">
-                          <FaHistory className="text-emerald-600 flex-shrink-0" />
-                          <span>
-                            {lastDate ? `Last Mileage on ${lastDate}` : `Last Mileage: ${readingStr} miles`}
-                          </span>
+                        <div className="flex items-center justify-between gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5 mt-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <FaHistory className="text-emerald-600 flex-shrink-0" />
+                            <span>
+                              {lastDate ? `Last Mileage on ${lastDate}` : "Last recorded mileage"}
+                            </span>
+                          </div>
+                          {prevMilesVal > 0 && (
+                            <span className="font-semibold text-emerald-800">
+                              Previous: {prevMilesVal.toLocaleString()} mi
+                            </span>
+                          )}
                         </div>
                       );
                     })()}
@@ -6382,14 +6509,21 @@ export default function RecordsPage() {
                         />
                         {(() => {
                           const lastDate = getVehicleLastReadingDate(selectedVehicleData);
-                          const readingStr = String(selectedVehicleData.hoursReading ?? hours ?? "").trim();
-                          if (!readingStr || readingStr === "0") return null;
+                          const prevHoursVal = getVehiclePreviousReading(selectedVehicleData, "Trailer");
+                          if (prevHoursVal <= 0 && !lastDate) return null;
                           return (
-                            <div className="flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1 mt-1.5">
-                              <FaHistory className="text-emerald-600 flex-shrink-0" />
-                              <span>
-                                {lastDate ? `Last Hours on ${lastDate}` : `Last Hours: ${readingStr} hours`}
-                              </span>
+                            <div className="flex items-center justify-between gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5 mt-1.5">
+                              <div className="flex items-center gap-1.5">
+                                <FaHistory className="text-emerald-600 flex-shrink-0" />
+                                <span>
+                                  {lastDate ? `Last Hours on ${lastDate}` : "Last recorded hours"}
+                                </span>
+                              </div>
+                              {prevHoursVal > 0 && (
+                                <span className="font-semibold text-emerald-800">
+                                  Previous: {prevHoursVal.toLocaleString()} hrs
+                                </span>
+                              )}
                             </div>
                           );
                         })()}
