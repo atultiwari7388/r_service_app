@@ -30,18 +30,11 @@ import {
   Fingerprint,
   BadgeInfo,
 } from "lucide-react";
+import { FLEET_VEHICLE_TYPES } from "@/lib/constants";
 import { isTeamMemberProfile } from "@/lib/jobWorkflow";
 
 // Exact vehicle types matching mobile AddEditVehicleScreen (rabbit_shop_app)
-const VEHICLE_TYPES = [
-  "Service Truck",
-  "Service Van",
-  "Pickup Truck",
-  "Tow Truck / Wrecker",
-  "Flatbed Tow Truck",
-  "Service / Equipment Trailer",
-  "Other",
-];
+const VEHICLE_TYPES = [...FLEET_VEHICLE_TYPES];
 
 interface CompanyOption {
   id: string;

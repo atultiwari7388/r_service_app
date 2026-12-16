@@ -70,6 +70,7 @@ interface ServiceData {
 
 interface VehicleData {
   companyName: string;
+  myCompany?: string;
   vehicleNumber: string;
   year?: string | null;
   dot?: string | null;
@@ -1562,11 +1563,19 @@ export default function MyVehicleDetailsScreen() {
       <div className="bg-white rounded-lg shadow-md p-6 mb-8">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <p className="text-gray-600">
-            Company Name:{" "}
+            Vehicle Make:{" "}
             <span className="font-semibold">
               {vehicleData?.companyName || ""}
             </span>
           </p>
+          {vehicleData?.myCompany && (
+            <p className="text-gray-600">
+              Company:{" "}
+              <span className="font-semibold">
+                {vehicleData.myCompany}
+              </span>
+            </p>
+          )}
           <p className="text-gray-600">
             Vehicle Number:{" "}
             <span className="font-semibold">

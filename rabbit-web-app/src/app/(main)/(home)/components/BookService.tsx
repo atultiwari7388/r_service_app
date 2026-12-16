@@ -1883,7 +1883,7 @@ const BookingSection: React.FC = () => {
           {/* Right Section: Form */}
           <div className="w-full max-w-md lg:w-[420px] bg-white/90 backdrop-blur-md border border-gray-300 rounded-xl shadow-xl p-4 sm:p-8 space-y-1 mt-5 overflow-hidden box-border">
             <h1 className="text-xl font-semibold text-center text-gray-800 mb-5">
-              Find Nearby Mechanics in Seconds
+              Find a Roadside Mechanic in One Click
             </h1>
 
             <form className="space-y-6">
@@ -2463,12 +2463,12 @@ const BookingSection: React.FC = () => {
                 onChange={handleDemoInputChange}
                 className="w-full rounded-lg border border-gray-300 p-3 focus:outline-none focus:ring-2 focus:ring-[#F96176]"
               >
-                <option value="">Number of Truck</option>
-                <option value="1-5">1-5</option>
-                <option value="5-10">5-10</option>
-                <option value="10-20">10-20</option>
-                <option value="20-30">20-30</option>
-                <option value="30+">30+</option>
+                <option value="">Number of Trucks</option>
+                <option value="1-5">1–5</option>
+                <option value="6-10">6–10</option>
+                <option value="11-20">11–20</option>
+                <option value="21-30">21–30</option>
+                <option value="31+">31+</option>
               </select>
               <textarea
                 name="message"

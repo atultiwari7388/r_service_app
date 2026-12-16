@@ -527,35 +527,7 @@ export default function EditVehicleScreen() {
         }
       }
 
-      const currentMilesArray = originalVehicleData?.currentMilesArray || [];
-      const hoursReadingArray = originalVehicleData?.hoursReadingArray || [];
-
-      if (selectedVehicleType === "Truck" && currentReading) {
-        const milesNum = parseInt(currentReading);
-        if (!isNaN(milesNum)) {
-          const lastMiles = currentMilesArray.slice(-1)[0]?.miles;
-          if (lastMiles !== milesNum) {
-            currentMilesArray.push({
-              miles: milesNum,
-              date: new Date().toISOString(),
-            });
-          }
-        }
-      }
-
-      if (selectedVehicleType === "Trailer" && hoursReading) {
-        const hoursNum = parseInt(hoursReading);
-        if (!isNaN(hoursNum)) {
-          const lastHours = hoursReadingArray.slice(-1)[0]?.hours;
-          if (lastHours !== hoursNum) {
-            hoursReadingArray.push({
-              hours: hoursNum,
-              date: new Date().toISOString(),
-            });
-          }
-        }
-      }
-
+      // Preserve existing mileage and hours readings intact (not edited on this form)
       const updateData: UpdateData<DocumentData> = {
         vehicleType: selectedVehicleType,
         companyName: selectedCompany.toUpperCase(),
@@ -569,21 +541,14 @@ export default function EditVehicleScreen() {
         updatedAt: serverTimestamp(),
         nextNotificationMiles,
         services,
-        currentMilesArray,
-        hoursReadingArray,
         myCompany: selectedMyCompanyName || "",
         mycomId: selectedMyCompanyId || "",
       };
 
       if (selectedVehicleType === "Truck") {
-        updateData.currentMiles = currentReading || "";
-        updateData.prevMilesValue = currentReading || "";
         updateData.oilChangeDate = null;
-        updateData.hoursReading = "";
       } else if (selectedVehicleType === "Trailer") {
-        updateData.currentMiles = "";
         updateData.oilChangeDate = oilChangeDate || "";
-        updateData.hoursReading = hoursReading || "";
       }
 
       const batch = writeBatch(db);
@@ -692,13 +657,17 @@ export default function EditVehicleScreen() {
             </select>
           </div>
 
-          {/* Company Selection */}
+          {/* Vehicle Make Selection (UI label only; persists to companyName) */}
           <div>
             <label
               htmlFor="company"
               className="block text-sm font-medium text-gray-700 mb-2"
             >
-              Company Name (Make/Brand) *
+              {selectedVehicleType === "Truck"
+                ? "Truck Make *"
+                : selectedVehicleType === "Trailer"
+                ? "Trailer Make *"
+                : "Vehicle Make *"}
             </label>
             <select
               id="company"
@@ -707,7 +676,7 @@ export default function EditVehicleScreen() {
               className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F96176] focus:border-transparent"
               disabled={!selectedVehicleType || loading}
             >
-              <option value="">Select a company</option>
+              <option value="">Select a make</option>
               {companyList.map((company, index) => (
                 <option key={index} value={company}>
                   {company}
@@ -804,48 +773,6 @@ export default function EditVehicleScreen() {
               disabled={loading}
             />
           </div>
-
-          {/* Current Miles for Truck */}
-          {selectedVehicleType === "Truck" && (
-            <div>
-              <label
-                htmlFor="currentReading"
-                className="block text-sm font-medium text-gray-700 mb-2"
-              >
-                Current Miles (Optional)
-              </label>
-              <input
-                type="number"
-                id="currentReading"
-                value={currentReading}
-                onChange={(e) => setCurrentReading(e.target.value)}
-                className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F96176] focus:border-transparent"
-                placeholder="Enter current miles"
-                disabled={loading}
-              />
-            </div>
-          )}
-
-          {/* Hours Reading for Trailer */}
-          {selectedVehicleType === "Trailer" && (
-            <div>
-              <label
-                htmlFor="hoursReading"
-                className="block text-sm font-medium text-gray-700 mb-2"
-              >
-                Hours Reading (Optional)
-              </label>
-              <input
-                type="number"
-                id="hoursReading"
-                value={hoursReading}
-                onChange={(e) => setHoursReading(e.target.value)}
-                className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F96176] focus:border-transparent"
-                placeholder="Enter hours reading"
-                disabled={loading}
-              />
-            </div>
-          )}
 
           {/* VIN */}
           <div>

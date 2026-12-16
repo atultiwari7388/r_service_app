@@ -228,7 +228,7 @@ export default function AppSidebar() {
           icon: <Car size={16} />,
         },
         {
-          label: "Carriers Vehicles",
+          label: "Carrier Vehicles",
           href: "/account/carriers-vehicles",
           icon: <Truck size={16} />,
           visible: userData?.role === "Owner" || userData?.role === "SubOwner",
@@ -391,7 +391,7 @@ export default function AppSidebar() {
         <Link
           href="/"
           className="h-10 w-10 rounded-xl bg-[#1C2541] flex items-center justify-center text-white hover:bg-[#273469] transition shadow-md"
-          title="Rabbit App"
+          title="Trenoops"
         >
           <Image
             src="/logo-new.png"

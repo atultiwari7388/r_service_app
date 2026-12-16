@@ -45,7 +45,13 @@ interface NormalizedLoad {
   loadNumber: string;
   customer: string;
   status: string;
-  statusGroup: "Completed" | "Active" | "Ready" | "Pre-Planned" | "Other";
+  statusGroup:
+    | "Completed"
+    | "Active"
+    | "Ready"
+    | "Pre-Planned"
+    | "Booked"
+    | "Other";
   truck: string;
   truckId: string;
   trailer: string;
@@ -223,10 +229,12 @@ export default function DispatchReportsPage() {
         )
       );
 
-      const rawDocs = loadsSnap.docs.map((d) => ({
-        id: d.id,
-        ...d.data(),
-      })) as Array<Record<string, any>>;
+      const rawDocs = (
+        loadsSnap.docs.map((d) => ({
+          id: d.id,
+          ...d.data(),
+        })) as Array<Record<string, any>>
+      ).filter((record) => !record.isDuplicate);
 
       // 2. Fetch Driver info & Vehicle info
       const driverMap: Record<string, string> = {};
@@ -266,7 +274,6 @@ export default function DispatchReportsPage() {
               const cName = (vData.companyName || "").trim();
               const myComp = (vData.myCompany || "").trim();
               if (myComp) companiesSet.add(myComp);
-              if (cName) companiesSet.add(cName);
 
               const lentOutTag = vData.isAssignedToOther ? " [Lent Out]" : "";
               if (vNum && cName) {
@@ -292,7 +299,6 @@ export default function DispatchReportsPage() {
           const cName = (vData.companyName || "").trim();
           const myComp = (vData.myCompany || "").trim();
           if (myComp) companiesSet.add(myComp);
-          if (cName) companiesSet.add(cName);
 
           const lentOutTag = vData.isAssignedToOther ? " [Lent Out]" : "";
           if (vNum && cName) {
@@ -390,12 +396,13 @@ export default function DispatchReportsPage() {
           if (!isNaN(parsed.getTime())) dateObj = parsed;
         }
 
-        // Status group
+        // Status group (aligned identically with TruckDispatchScreen View Load)
         const statusStr = String(record.status || "Draft").trim();
         let statusGroup: NormalizedLoad["statusGroup"] = "Other";
         const lowerStatus = statusStr.toLowerCase();
         if (
           lowerStatus === "completed" ||
+          lowerStatus === "completed toun" ||
           lowerStatus === "delivered" ||
           lowerStatus === "paid" ||
           lowerStatus === "invoiced"
@@ -409,8 +416,13 @@ export default function DispatchReportsPage() {
           statusGroup = "Active";
         } else if (lowerStatus === "assigned" || lowerStatus === "ready") {
           statusGroup = "Ready";
-        } else if (lowerStatus === "draft" || lowerStatus === "posted") {
+        } else if (
+          lowerStatus === "draft" ||
+          lowerStatus === "pre-planned"
+        ) {
           statusGroup = "Pre-Planned";
+        } else if (lowerStatus === "booked" || lowerStatus === "posted") {
+          statusGroup = "Booked";
         }
 
         // Truck & Trailer
@@ -788,6 +800,9 @@ export default function DispatchReportsPage() {
           return false;
         }
         if (quickStatusFilter === "pre-planned" && load.statusGroup !== "Pre-Planned") {
+          return false;
+        }
+        if (quickStatusFilter === "booked" && load.statusGroup !== "Booked") {
           return false;
         }
       }
@@ -1383,7 +1398,8 @@ export default function DispatchReportsPage() {
               <option value="completed">Completed Only</option>
               <option value="active">Active / In Transit</option>
               <option value="ready">Ready / Assigned</option>
-              <option value="pre-planned">Pre-Planned / Draft</option>
+              <option value="pre-planned">Draft / Pre-Planned</option>
+              <option value="booked">Booked / Posted</option>
             </select>
 
             {/* Driver Filter Dropdown */}

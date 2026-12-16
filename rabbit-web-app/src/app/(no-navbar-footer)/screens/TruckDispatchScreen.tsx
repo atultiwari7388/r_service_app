@@ -123,6 +123,7 @@ interface DispatchLoadRecord {
   driverId?: string;
   weight?: string;
   totalCustomerRate?: number;
+  revenue?: number;
   totalCarrierPay?: number;
   primaryFees?: number;
   documents?: DispatchDocumentRecord[];
@@ -180,27 +181,31 @@ interface VehicleRecord {
 const resolveStatusGroup = (
   status?: string
 ): LoadData["statusGroup"] => {
-  switch (status) {
-    case "Draft":
+  const normalized = (status || "").trim().toLowerCase();
+  switch (normalized) {
+    case "draft":
+    case "pre-planned":
       return "Pre-Planned";
-    case "Posted":
+    case "posted":
+    case "booked":
       return "Booked";
-    case "Assigned":
+    case "assigned":
+    case "ready":
       return "Ready";
-    case "In Transit":
+    case "in transit":
+    case "active":
+    case "picked up":
       return "Active";
-    case "Delivered":
-    case "Completed Toun":
+    case "delivered":
+    case "completed":
+    case "completed toun":
+    case "paid":
+    case "invoiced":
       return "Completed";
-    case "Booked":
-    case "Pre-Planned":
-    case "Ready":
-    case "Active":
-    case "Completed":
-    case "Missing BOL":
-      return status;
+    case "missing bol":
+      return "Missing BOL";
     default:
-      return "Booked";
+      return "Pre-Planned";
   }
 };
 
@@ -399,7 +404,8 @@ export default function TruckDispatchScreen({
   const tabDefinitions = [
     { id: "all", label: "All" },
     { id: "booked", label: "Booked" },
-    { id: "pre-planned", label: "Pre-Planned" },
+    { id: "pre-planned", label: "Draft / Pre-Planned" },
+    { id: "ready", label: "Ready" },
     { id: "active", label: "Active" },
     { id: "completed", label: "Completed" },
   ];
@@ -524,7 +530,7 @@ export default function TruckDispatchScreen({
           Number(record.tonu || 0) +
           Number(record.accessorials || 0);
         const customerRate = Number(
-          record.totalCustomerRate || revenue || primaryFee || 0
+          record.totalCustomerRate || record.revenue || revenue || primaryFee || 0
         );
         const carrierPay = Number(record.totalCarrierPay || 0);
         const status = record.status || "Draft";
@@ -697,8 +703,8 @@ export default function TruckDispatchScreen({
   const activeLoadsCount = allLoads.filter(
     (item) => item.statusGroup === "Active"
   ).length;
-  const readyLoadsCount = allLoads.filter((item) =>
-    ["Ready", "Booked", "Pre-Planned"].includes(item.statusGroup)
+  const readyLoadsCount = allLoads.filter(
+    (item) => item.statusGroup === "Ready"
   ).length;
   const totalRateAmount = allLoads.reduce(
     (sum, item) => sum + Number(item.rate || 0),

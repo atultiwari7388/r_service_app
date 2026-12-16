@@ -260,10 +260,14 @@ interface ServiceData {
 interface ServiceRecord {
   id: string;
   vehicleId: string;
+  myCompany?: string;
+  mycomId?: string;
   vehicleDetails: {
     vehicleNumber: string;
     vehicleType: string;
     companyName: string;
+    myCompany?: string;
+    mycomId?: string;
     engineNumber: string;
     currentMiles?: string;
     nextNotificationMiles?: Array<{
@@ -839,6 +843,13 @@ export default function RecordsPage() {
   // Add Miles Form State
   const [showAddMiles, setShowAddMiles] = useState(false);
   const [showPopup, setShowPopup] = useState(false);
+  const [showLowerMileageConfirm, setShowLowerMileageConfirm] = useState(false);
+  const [lowerMileageInfo, setLowerMileageInfo] = useState<{
+    currentReading: number;
+    enteredValue: number;
+    unit: string;
+    vehicleNumber: string;
+  } | null>(null);
 
   const [todayMiles, setTodayMiles] = useState("");
   const [selectedVehicleType, setSelectedVehicleType] = useState("");
@@ -1333,7 +1344,7 @@ export default function RecordsPage() {
     }
   };
 
-  const handleAddMiles = async () => {
+  const handleAddMiles = async (confirmLowerBypass = false) => {
     setIsMilesSaving(true);
     if (!selectedVehicle || !todayMiles || !effectiveUserId) {
       toast.error("Please select a vehicle and enter miles/hours.");
@@ -1352,9 +1363,26 @@ export default function RecordsPage() {
           setIsMilesSaving(false);
           return;
         }
-        const enteredValue = parseInt(todayMiles);
+        const enteredValue = parseInt(todayMiles, 10);
         if (isNaN(enteredValue) || enteredValue < 0) {
           toast.error("Please enter a valid mileage number.");
+          setIsMilesSaving(false);
+          return;
+        }
+
+        const currentCarrierReading = Number(cv.currentMiles || 0);
+        if (
+          !confirmLowerBypass &&
+          currentCarrierReading > 0 &&
+          enteredValue < currentCarrierReading
+        ) {
+          setLowerMileageInfo({
+            currentReading: currentCarrierReading,
+            enteredValue,
+            unit: cv.vehicleType === "Truck" ? "mi" : "hrs",
+            vehicleNumber: cv.vehicleNumber || "",
+          });
+          setShowLowerMileageConfirm(true);
           setIsMilesSaving(false);
           return;
         }
@@ -1377,6 +1405,8 @@ export default function RecordsPage() {
           );
         }
 
+        setShowLowerMileageConfirm(false);
+        setLowerMileageInfo(null);
         setShowAddMiles(false);
         setTodayMiles("");
         setSelectedVehicle("");
@@ -1433,18 +1463,36 @@ export default function RecordsPage() {
         selectedVehicleType === "Truck" ? "miles" : "hours";
 
       const currentReading = parseInt(
-        vehicleDoc.data()[currentReadingField] || "0"
+        vehicleDoc.data()[currentReadingField] || "0",
+        10
       );
-      const enteredValue = parseInt(todayMiles);
+      const enteredValue = parseInt(todayMiles, 10);
 
-      // if (enteredValue < currentReading) {
-      //   toast.error(
-      //     `${
-      //       selectedVehicleType === "Truck" ? "Miles" : "Hours"
-      //     } cannot be less than the current value.`
-      //   );
-      //   return;
-      // }
+      if (isNaN(enteredValue) || enteredValue < 0) {
+        toast.error(
+          `Please enter a valid ${
+            selectedVehicleType === "Truck" ? "miles" : "hours"
+          } reading.`
+        );
+        setIsMilesSaving(false);
+        return;
+      }
+
+      if (
+        !confirmLowerBypass &&
+        currentReading > 0 &&
+        enteredValue < currentReading
+      ) {
+        setLowerMileageInfo({
+          currentReading,
+          enteredValue,
+          unit: selectedVehicleType === "Truck" ? "mi" : "hrs",
+          vehicleNumber: vehicleData.vehicleNumber || "",
+        });
+        setShowLowerMileageConfirm(true);
+        setIsMilesSaving(false);
+        return;
+      }
 
       const data = {
         updatedAt: new Date().toISOString().split("T")[0],
@@ -1605,6 +1653,8 @@ export default function RecordsPage() {
           selectedVehicleType === "Truck" ? "Miles" : "Hours"
         } updated successfully!`
       );
+      setShowLowerMileageConfirm(false);
+      setLowerMileageInfo(null);
       setTodayMiles("");
       setShowAddMiles(false);
       setSelectedVehicle("");
@@ -1963,12 +2013,43 @@ export default function RecordsPage() {
     return { assignedVehicleIds: ids, assignedVehicleNumbers: nums };
   }, [assignedVehicles, displayVehicles, isSubOwner, userData]);
 
-  // Derived unique company list for quick filter
+  // Match a vehicle strictly by its Fleet Company (myCompany / mycomId),
+  // separate from Vehicle Make (companyName: Freightliner, Volvo, Kenworth, etc.)
+  const matchesFleetCompany = useCallback(
+    (
+      vehicle: Partial<VehicleTypes> | null | undefined,
+      selectedCompany: string
+    ) => {
+      if (!vehicle) return false;
+      const target = selectedCompany.toLowerCase().trim();
+      const matchedCompany = companies.find(
+        (c) =>
+          c.companyName?.trim().toLowerCase() === target ||
+          c.id === selectedCompany
+      );
+      const vMyComp = (vehicle.myCompany || "").toLowerCase().trim();
+      if (vMyComp && vMyComp === target) return true;
+      if (
+        matchedCompany &&
+        vehicle.mycomId &&
+        vehicle.mycomId === matchedCompany.id
+      ) {
+        return true;
+      }
+      return false;
+    },
+    [companies]
+  );
+
+  // Derived unique fleet company list for quick filter (strictly Fleet Companies, not Vehicle Makes)
   const availableCompanies = useMemo(() => {
     const map = new Map<string, string>();
     if (userRole === "SubOwner") {
       displayVehicles.forEach((v) => {
-        const cName = (v.companyName || v.myCompany || "").trim();
+        const linkedCompany = v.mycomId
+          ? companies.find((c) => c.id === v.mycomId)?.companyName
+          : "";
+        const cName = (v.myCompany || linkedCompany || "").trim();
         if (cName) {
           map.set(cName.toLowerCase(), cName);
         }
@@ -1980,13 +2061,17 @@ export default function RecordsPage() {
         }
       });
       vehicles.forEach((v) => {
-        const cName = (v.companyName || v.myCompany || "").trim();
+        const cName = (v.myCompany || "").trim();
         if (cName) {
           map.set(cName.toLowerCase(), cName);
         }
       });
       records.forEach((r) => {
-        const cName = (r?.vehicleDetails?.companyName || "").trim();
+        const cName = (
+          r?.myCompany ||
+          r?.vehicleDetails?.myCompany ||
+          ""
+        ).trim();
         if (cName) {
           map.set(cName.toLowerCase(), cName);
         }
@@ -2011,49 +2096,29 @@ export default function RecordsPage() {
       );
     }
 
-    const targetCompanyLower = quickCompanyFilter.toLowerCase().trim();
-    const matchedCompany = companies.find(
-      (c) =>
-        c.companyName?.trim().toLowerCase() === targetCompanyLower ||
-        c.id === quickCompanyFilter
+    const filtered = list.filter((v) =>
+      matchesFleetCompany(v, quickCompanyFilter)
     );
-
-    const filtered = list.filter((v) => {
-      const vCompName = (v.companyName || v.myCompany || "")
-        .toLowerCase()
-        .trim();
-      if (vCompName && vCompName === targetCompanyLower) return true;
-      if (matchedCompany && v.mycomId && v.mycomId === matchedCompany.id)
-        return true;
-      return false;
-    });
 
     return [...filtered].sort((a, b) =>
       alphanumericSort(a.vehicleNumber, b.vehicleNumber)
     );
-  }, [displayVehicles, quickCompanyFilter, quickTypeFilter, companies]);
+  }, [
+    displayVehicles,
+    quickCompanyFilter,
+    quickTypeFilter,
+    matchesFleetCompany,
+  ]);
 
   // Handle Quick Company filter change with smart vehicle reset
   const handleQuickCompanyFilterChange = (selectedCompany: string) => {
     setQuickCompanyFilter(selectedCompany);
     if (selectedCompany !== "all" && quickVehicleFilter !== "all") {
-      const targetCompanyLower = selectedCompany.toLowerCase().trim();
-      const matchedCompany = companies.find(
-        (c) =>
-          c.companyName?.trim().toLowerCase() === targetCompanyLower ||
-          c.id === selectedCompany
-      );
       const vehicleExistsInCompany = displayVehicles.some((v) => {
         const isThisVehicle =
           v.vehicleNumber === quickVehicleFilter || v.id === quickVehicleFilter;
         if (!isThisVehicle) return false;
-        const vCompName = (v.companyName || v.myCompany || "")
-          .toLowerCase()
-          .trim();
-        if (vCompName && vCompName === targetCompanyLower) return true;
-        if (matchedCompany && v.mycomId && v.mycomId === matchedCompany.id)
-          return true;
-        return false;
+        return matchesFleetCompany(v, selectedCompany);
       });
 
       if (!vehicleExistsInCompany) {
@@ -2114,19 +2179,7 @@ export default function RecordsPage() {
 
           // Quick Company filter
           if (quickCompanyFilter !== "all") {
-            const target = quickCompanyFilter.toLowerCase().trim();
-            const matchedCompany = companies.find(
-              (c) =>
-                c.companyName?.trim().toLowerCase() === target ||
-                c.id === quickCompanyFilter
-            );
-            const vCompName = (v.companyName || v.myCompany || "")
-              .toLowerCase()
-              .trim();
-            const matchesComp =
-              vCompName === target ||
-              (matchedCompany && v.mycomId && v.mycomId === matchedCompany.id);
-            if (!matchesComp) return false;
+            if (!matchesFleetCompany(v, quickCompanyFilter)) return false;
           }
 
           // Quick Vehicle filter
@@ -2157,7 +2210,7 @@ export default function RecordsPage() {
       quickCompanyFilter,
       quickVehicleFilter,
       quickSearchText,
-      companies,
+      matchesFleetCompany,
     ]
   );
 
@@ -2339,26 +2392,46 @@ export default function RecordsPage() {
 
           if (!matchesSearchDialog) return false;
 
-          // Quick Company Filter
+          // Quick Company Filter (matches Fleet Company via myCompany / mycomId)
           if (quickCompanyFilter !== "all") {
             const target = quickCompanyFilter.toLowerCase().trim();
-            const recComp = (record.vehicleDetails?.companyName || "")
-              .toLowerCase()
-              .trim();
-            const matchedVeh = vehicles.find(
-              (v) =>
-                v.id === record.vehicleId ||
-                (v.vehicleNumber || "").toLowerCase() ===
-                  (record.vehicleDetails?.vehicleNumber || "").toLowerCase()
+            const matchedCompany = companies.find(
+              (c) =>
+                c.companyName?.trim().toLowerCase() === target ||
+                c.id === quickCompanyFilter
             );
-            const vehComp = (
-              matchedVeh?.companyName ||
-              matchedVeh?.myCompany ||
+            const recMyComp = (
+              record.myCompany ||
+              record.vehicleDetails?.myCompany ||
               ""
             )
               .toLowerCase()
               .trim();
-            if (recComp !== target && vehComp !== target) {
+            const recMyComId =
+              record.mycomId || record.vehicleDetails?.mycomId || "";
+            const recVehNum = (record.vehicleDetails?.vehicleNumber || "")
+              .toLowerCase()
+              .trim();
+            const matchedVeh =
+              displayVehicles.find(
+                (v) =>
+                  v.id === record.vehicleId ||
+                  (v.vehicleNumber || "").toLowerCase().trim() === recVehNum
+              ) ||
+              vehicles.find(
+                (v) =>
+                  v.id === record.vehicleId ||
+                  (v.vehicleNumber || "").toLowerCase().trim() === recVehNum
+              );
+
+            const recMatches =
+              (recMyComp && recMyComp === target) ||
+              (Boolean(matchedCompany) && recMyComId === matchedCompany?.id);
+            const vehMatches = matchedVeh
+              ? matchesFleetCompany(matchedVeh, quickCompanyFilter)
+              : false;
+
+            if (!recMatches && !vehMatches) {
               return false;
             }
           }
@@ -2506,7 +2579,9 @@ export default function RecordsPage() {
       quickSearchText,
       quickSortOption,
       displayVehicles,
+      vehicles,
       companies,
+      matchesFleetCompany,
     ]
   );
 
@@ -2551,6 +2626,8 @@ export default function RecordsPage() {
         return {
           id: doc.id,
           vehicleId: data.vehicleId || "",
+          myCompany: data.myCompany || vehDetails.myCompany || "",
+          mycomId: data.mycomId || vehDetails.mycomId || "",
           vehicleDetails: vehDetails,
           services: Array.isArray(data.services) ? data.services : [],
           date: data.date || "",
@@ -4026,6 +4103,7 @@ export default function RecordsPage() {
       setDate(formatDateSafe(record.date));
       setWorkshopName(record.workshopName || "");
       setInvoice(record.invoice || "");
+      setDescription(record.description || "");
       setInvoiceAmount(record.invoiceAmount || "");
       setExistingImageUrl(record.imageUrl || null);
       setImagePreview(record.imageUrl || null);
@@ -4219,6 +4297,7 @@ export default function RecordsPage() {
       setDate(todayFormatted);
       setWorkshopName(record.workshopName || "");
       setInvoice(record.invoice || "");
+      setDescription(record.description || "");
       setInvoiceAmount(record.invoiceAmount || "");
       setExistingImageUrl(record.imageUrl || null);
       setImagePreview(record.imageUrl || null);
@@ -4613,7 +4692,7 @@ export default function RecordsPage() {
       {
         accessorFn: (row) => row.vehicleDetails?.companyName || "",
         id: "companyName",
-        header: "Company",
+        header: "Vehicle Make",
         size: 130,
         Cell: ({ row }) => (
           <span>{row.original.vehicleDetails?.companyName || "-"}</span>
@@ -5740,17 +5819,66 @@ export default function RecordsPage() {
                     className="mb-1 rounded-lg"
                   />
                   {selectedVehicleData && (
-                    <div className="flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1 mb-4 mt-1">
-                      <FaHistory className="text-emerald-600 flex-shrink-0" />
-                      <span>
+                    <div className="space-y-2 mb-4 mt-1">
+                      <div className="flex items-center justify-between gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <FaHistory className="text-emerald-600 flex-shrink-0" />
+                          <span>
+                            {(() => {
+                              const lastDate =
+                                getVehicleLastReadingDate(selectedVehicleData);
+                              const isTruck = selectedVehicleType === "Truck";
+                              return lastDate
+                                ? isTruck
+                                  ? `Last Mileage on ${lastDate}`
+                                  : `Last Hours on ${lastDate}`
+                                : "No previous update recorded";
+                            })()}
+                          </span>
+                        </div>
                         {(() => {
-                          const lastDate = getVehicleLastReadingDate(selectedVehicleData);
-                          const isTruck = selectedVehicleType === "Truck";
-                          return lastDate
-                            ? (isTruck ? `Last Mileage on ${lastDate}` : `Last Hours on ${lastDate}`)
-                            : "No previous update recorded";
+                          const currentVal = Number(
+                            selectedVehicleType === "Truck"
+                              ? selectedVehicleData.currentMiles || 0
+                              : selectedVehicleData.hoursReading || 0
+                          );
+                          const unit =
+                            selectedVehicleType === "Truck" ? "mi" : "hrs";
+                          return currentVal > 0 ? (
+                            <span className="font-semibold text-emerald-800">
+                              Previous: {currentVal.toLocaleString()} {unit}
+                            </span>
+                          ) : null;
                         })()}
-                      </span>
+                      </div>
+
+                      {(() => {
+                        const currentVal = Number(
+                          selectedVehicleType === "Truck"
+                            ? selectedVehicleData.currentMiles || 0
+                            : selectedVehicleData.hoursReading || 0
+                        );
+                        const enteredVal = Number(todayMiles);
+                        const unit =
+                          selectedVehicleType === "Truck" ? "mi" : "hrs";
+                        if (
+                          todayMiles.trim() !== "" &&
+                          !isNaN(enteredVal) &&
+                          currentVal > 0 &&
+                          enteredVal < currentVal
+                        ) {
+                          return (
+                            <div className="text-xs text-amber-800 bg-amber-50 border border-amber-300 rounded px-2.5 py-2 font-medium">
+                              Warning: Entered reading (
+                              {enteredVal.toLocaleString()} {unit}) is lower than
+                              the previous reading (
+                              {currentVal.toLocaleString()} {unit}). You will be
+                              asked to confirm this correction before saving.
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                   )}
                 </>
@@ -5760,7 +5888,11 @@ export default function RecordsPage() {
         </DialogContent>
         <DialogActions>
           <Button
-            onClick={() => setShowAddMiles(false)}
+            onClick={() => {
+              setShowAddMiles(false);
+              setShowLowerMileageConfirm(false);
+              setLowerMileageInfo(null);
+            }}
             className="text-gray-600 hover:text-gray-800"
           >
             Cancel
@@ -5770,7 +5902,7 @@ export default function RecordsPage() {
             <CircularProgress />
           ) : (
             <Button
-              onClick={handleAddMiles}
+              onClick={() => handleAddMiles(false)}
               variant="contained"
               color="primary"
               className="bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition duration-300"
@@ -5783,6 +5915,71 @@ export default function RecordsPage() {
               {/* Save {selectedVehicleType === "Truck" ? "Miles" : "Hours"} */}
             </Button>
           )}
+        </DialogActions>
+      </Dialog>
+
+      {/* Lower Mileage / Hours Confirmation Dialog */}
+      <Dialog
+        open={showLowerMileageConfirm}
+        onClose={() => {
+          setShowLowerMileageConfirm(false);
+          setLowerMileageInfo(null);
+        }}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle className="bg-amber-500 text-white font-semibold">
+          Confirm Lower Reading
+        </DialogTitle>
+        <DialogContent className="pt-4">
+          <div className="space-y-3 pt-2 text-sm text-gray-700">
+            <p>
+              The reading you entered for{" "}
+              <span className="font-semibold text-gray-900">
+                {lowerMileageInfo?.vehicleNumber || "this vehicle"}
+              </span>{" "}
+              is lower than the previous recorded reading.
+            </p>
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-1 text-xs">
+              <div className="flex justify-between">
+                <span className="text-gray-600">Previous Reading:</span>
+                <span className="font-bold text-gray-900">
+                  {lowerMileageInfo?.currentReading.toLocaleString()}{" "}
+                  {lowerMileageInfo?.unit}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-600">Entered Reading:</span>
+                <span className="font-bold text-amber-800">
+                  {lowerMileageInfo?.enteredValue.toLocaleString()}{" "}
+                  {lowerMileageInfo?.unit}
+                </span>
+              </div>
+            </div>
+            <p className="text-xs text-gray-500">
+              Please double-check for typos, or confirm if this is an intentional
+              odometer/hour-meter correction.
+            </p>
+          </div>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setShowLowerMileageConfirm(false);
+              setLowerMileageInfo(null);
+            }}
+            className="text-gray-600"
+          >
+            Edit Reading
+          </Button>
+          <Button
+            onClick={() => handleAddMiles(true)}
+            variant="contained"
+            color="warning"
+            disabled={isMilesSaving}
+          >
+            Confirm Correction
+          </Button>
         </DialogActions>
       </Dialog>
 

@@ -223,7 +223,7 @@ const Footer: React.FC = () => {
               >
                 Regal Application LLC
               </a>
-              , All Right Reserved.
+              , All Rights Reserved.
             </p>
           </div>
         </div>

@@ -29,6 +29,16 @@ export const APP_CONFIG = {
   },
 };
 
+export const FLEET_VEHICLE_TYPES = [
+  "Service Truck",
+  "Service Van",
+  "Pickup Truck",
+  "Tow Truck / Wrecker",
+  "Flatbed Tow Truck",
+  "Service / Equipment Trailer",
+  "Other",
+] as const;
+
 export interface SidebarMenuItem {
   key: string;
   label: string;
@@ -93,12 +103,12 @@ export const SIDEBAR_MENU_ITEMS: SidebarMenuItem[] = [
     href: "/team",
     description: "Heavy duty diesel technicians, trailer specialists, shop bays",
   },
-  {
-    key: "customers",
-    label: "Customers",
-    href: "/customers",
-    description: "Create and manage fleet customer and driver accounts",
-  },
+  // {
+  //   key: "customers",
+  //   label: "Customers",
+  //   href: "/customers",
+  //   description: "Create and manage fleet customer and driver accounts",
+  // },
   {
     key: "reports",
     label: "Reports",

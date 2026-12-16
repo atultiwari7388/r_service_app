@@ -196,7 +196,7 @@ export default function CarriersVehiclesPage() {
               </span>
             </div>
             <h1 className="text-2xl md:text-3xl font-bold text-gray-900 mt-2">
-              Carriers Vehicles
+              Carrier Vehicles
             </h1>
             <p className="text-sm text-gray-600 mt-1">
               Manage vehicles assigned out to partner carriers or allocated to your operating fleet.

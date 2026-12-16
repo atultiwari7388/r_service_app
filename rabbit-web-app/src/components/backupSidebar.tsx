@@ -338,7 +338,7 @@ export default function backupSidebar() {
         <Link
           href="/"
           className="h-10 w-10 rounded-xl bg-[#1C2541] flex items-center justify-center text-white hover:bg-[#273469] transition shadow-md"
-          title="Rabbit App"
+          title="Trenoops"
         >
           <Image
             src="/logo-new.png"
