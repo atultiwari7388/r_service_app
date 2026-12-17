@@ -2851,23 +2851,32 @@ function parseOptionalTimestamp(rawDate) {
 /**
  * O(1) indexed uniqueness check across Firebase Auth, `Users`, `Mechanics`, and `customers`.
  * Uses `.where("email", "==", ...).limit(1)` + `getUserByEmail` to avoid scanning full collections.
+ * Accepts optional `excludeUid` so editing a customer skips its own record.
  */
-async function checkEmailRegisteredAcrossCollections(cleanEmail, rawTrimmedEmail) {
+async function checkEmailRegisteredAcrossCollections(
+  cleanEmail,
+  rawTrimmedEmail,
+  excludeUid = null
+) {
   const checkCollection = async (collectionName) => {
     const lowerSnap = await db
       .collection(collectionName)
       .where("email", "==", cleanEmail)
-      .limit(1)
+      .limit(2)
       .get();
-    if (!lowerSnap.empty) return true;
+    if (lowerSnap.docs.some((docSnap) => docSnap.id !== excludeUid)) {
+      return true;
+    }
 
     if (rawTrimmedEmail && rawTrimmedEmail !== cleanEmail) {
       const exactSnap = await db
         .collection(collectionName)
         .where("email", "==", rawTrimmedEmail)
-        .limit(1)
+        .limit(2)
         .get();
-      if (!exactSnap.empty) return true;
+      if (exactSnap.docs.some((docSnap) => docSnap.id !== excludeUid)) {
+        return true;
+      }
     }
 
     return false;
@@ -2876,7 +2885,7 @@ async function checkEmailRegisteredAcrossCollections(cleanEmail, rawTrimmedEmail
   const authCheckPromise = admin
     .auth()
     .getUserByEmail(cleanEmail)
-    .then(() => true)
+    .then((userRecord) => (excludeUid && userRecord.uid === excludeUid ? false : true))
     .catch((err) => {
       if (err && err.code === "auth/user-not-found") return false;
       throw err;
@@ -2904,6 +2913,62 @@ async function checkEmailRegisteredAcrossCollections(cleanEmail, rawTrimmedEmail
 
   return { exists: false, existingIn: null };
 }
+
+/**
+ * Normalizes Personal + Company details shared by customer creation & update callables.
+ */
+function buildCustomerRegistrationPayload(data = {}) {
+  const cleanZip = String(data.zipCode || data.postalCode || "").trim();
+  return {
+    companyName: String(data.companyName || "").trim(),
+    country: String(data.country || "USA").trim(),
+    dot: String(data.dot || "").trim(),
+    mc: String(data.mc || "").trim(),
+    nsc: String(data.nsc || "").trim(),
+    cvor: String(data.cvor || "").trim(),
+    nir: String(data.nir || "").trim(),
+    cbsa: String(data.cbsa || "").trim(),
+    rfc: String(data.rfc || "").trim(),
+    ftp: String(data.ftp || "").trim(),
+    voln: String(data.voln || "").trim(),
+    abn: String(data.abn || "").trim(),
+    hva: String(data.hva || "").trim(),
+    address: String(data.address || "").trim(),
+    city: String(data.city || "").trim(),
+    state: String(data.state || "").trim(),
+    zipCode: cleanZip,
+    postalCode: cleanZip,
+  };
+}
+
+/**
+ * Real-time callable to check if an email already exists across Auth, Users, Mechanics, and customers.
+ */
+exports.checkCustomerEmailAvailability = functions.https.onCall(
+  async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError(
+        "unauthenticated",
+        "Authentication is required."
+      );
+    }
+
+    const rawEmail = String(data?.email || "").trim();
+    const cleanEmail = rawEmail.toLowerCase();
+    const excludeUid = data?.excludeUid ? String(data.excludeUid).trim() : null;
+
+    if (!cleanEmail) {
+      return { exists: false, existingIn: null };
+    }
+
+    const result = await checkEmailRegisteredAcrossCollections(
+      cleanEmail,
+      rawEmail,
+      excludeUid
+    );
+    return result;
+  }
+);
 
 /**
  * Builds the Trenoops Mechanic branded welcome email containing generated login credentials.
@@ -3003,34 +3068,28 @@ exports.createWorkshopCustomer = functions.https.onCall(
     const {
       name,
       email,
-      secondaryEmail = "",
       phoneNumber = "",
-      telephone = "",
-      licenseNumber = "",
-      socialSecurityNumber = "",
-      address = "",
-      city = "",
-      state = "",
-      country = "",
-      zipCode = "",
-      licenseExpiryDate = "",
-      dob = "",
-      dateOfHire = "",
-      lastDrugTest = "",
     } = data || {};
 
     const cleanName = String(name || "").trim();
     const rawTrimmedEmail = String(email || "").trim();
     const cleanEmail = rawTrimmedEmail.toLowerCase();
-    const cleanSecondaryEmail = String(secondaryEmail || "")
-      .trim()
-      .toLowerCase();
     const cleanPhone = String(phoneNumber || "").trim();
+    const companyPayload = buildCustomerRegistrationPayload(data);
 
-    if (!cleanName || !cleanEmail) {
+    if (
+      !cleanName ||
+      !cleanEmail ||
+      !cleanPhone ||
+      !companyPayload.companyName ||
+      !companyPayload.address ||
+      !companyPayload.city ||
+      !companyPayload.state ||
+      !companyPayload.country
+    ) {
       throw new functions.https.HttpsError(
         "invalid-argument",
-        "Customer name and primary email are required."
+        "Please fill all required personal and company fields."
       );
     }
 
@@ -3038,14 +3097,7 @@ exports.createWorkshopCustomer = functions.https.onCall(
     if (!emailRegex.test(cleanEmail)) {
       throw new functions.https.HttpsError(
         "invalid-argument",
-        "Please provide a valid primary email address."
-      );
-    }
-
-    if (cleanSecondaryEmail && !emailRegex.test(cleanSecondaryEmail)) {
-      throw new functions.https.HttpsError(
-        "invalid-argument",
-        "Please provide a valid secondary email address."
+        "Please provide a valid email address."
       );
     }
 
@@ -3081,25 +3133,8 @@ exports.createWorkshopCustomer = functions.https.onCall(
         name: cleanName,
         userName: cleanName,
         email: cleanEmail,
-        secondaryEmail: cleanSecondaryEmail,
         phoneNumber: cleanPhone,
-        telephone: String(telephone || "").trim(),
-        licenseNumber: String(licenseNumber || "").trim(),
-        socialSecurityNumber: String(socialSecurityNumber || "").trim(),
-        address: String(address || "").trim(),
-        city: String(city || "").trim(),
-        state: String(state || "").trim(),
-        country: String(country || "").trim(),
-        zipCode: String(zipCode || "").trim(),
-        postalCode: String(zipCode || "").trim(),
-        licenseExpiryDate: parseOptionalTimestamp(licenseExpiryDate),
-        licenseExpiryDateRaw: String(licenseExpiryDate || "").trim(),
-        dob: parseOptionalTimestamp(dob),
-        dobRaw: String(dob || "").trim(),
-        dateOfHire: parseOptionalTimestamp(dateOfHire),
-        dateOfHireRaw: String(dateOfHire || "").trim(),
-        lastDrugTest: parseOptionalTimestamp(lastDrugTest),
-        lastDrugTestRaw: String(lastDrugTest || "").trim(),
+        ...companyPayload,
         createBy: ownerUid,
         createdBy: ownerUid,
         createdByWorkshopName:
@@ -3175,6 +3210,160 @@ exports.createWorkshopCustomer = functions.https.onCall(
       throw new functions.https.HttpsError(
         "internal",
         err.message || "Failed to create customer account."
+      );
+    }
+  }
+);
+
+/**
+ * Updates an existing Customer record (and Auth email/displayName if changed).
+ */
+exports.updateWorkshopCustomer = functions.https.onCall(
+  async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError(
+        "unauthenticated",
+        "Owner must be logged in to update customers."
+      );
+    }
+
+    const ownerUid = context.auth.uid;
+    const ownerDocSnap = await db.collection("Mechanics").doc(ownerUid).get();
+    if (!ownerDocSnap.exists) {
+      throw new functions.https.HttpsError(
+        "not-found",
+        "Workshop owner profile not found."
+      );
+    }
+
+    const ownerData = ownerDocSnap.data() || {};
+    if (ownerData.isTeamMember === true || ownerData.role === "member") {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "Only the Workshop Owner can update customers."
+      );
+    }
+
+    const cleanCustomerId = String(data?.customerId || "").trim();
+    const cleanName = String(data?.name || "").trim();
+    const rawTrimmedEmail = String(data?.email || "").trim();
+    const cleanEmail = rawTrimmedEmail.toLowerCase();
+    const cleanPhone = String(data?.phoneNumber || "").trim();
+    const companyPayload = buildCustomerRegistrationPayload(data);
+
+    if (!cleanCustomerId) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "Customer ID is required."
+      );
+    }
+
+    if (
+      !cleanName ||
+      !cleanEmail ||
+      !cleanPhone ||
+      !companyPayload.companyName ||
+      !companyPayload.address ||
+      !companyPayload.city ||
+      !companyPayload.state ||
+      !companyPayload.country
+    ) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "Please fill all required personal and company fields."
+      );
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanEmail)) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "Please provide a valid email address."
+      );
+    }
+
+    const customerRef = db.collection("customers").doc(cleanCustomerId);
+    const customerSnap = await customerRef.get();
+    if (!customerSnap.exists) {
+      throw new functions.https.HttpsError("not-found", "Customer not found.");
+    }
+
+    const existingCustomer = customerSnap.data() || {};
+    const recordCreator =
+      existingCustomer.createBy || existingCustomer.createdBy || "";
+    if (recordCreator !== ownerUid) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "You do not have permission to edit this customer."
+      );
+    }
+
+    const previousEmail = String(existingCustomer.email || "")
+      .trim()
+      .toLowerCase();
+    const emailChanged = cleanEmail !== previousEmail;
+
+    if (emailChanged) {
+      const duplicate = await checkEmailRegisteredAcrossCollections(
+        cleanEmail,
+        rawTrimmedEmail,
+        cleanCustomerId
+      );
+      if (duplicate.exists) {
+        return {
+          success: false,
+          alreadyExists: true,
+          existingIn: duplicate.existingIn,
+          message:
+            "This email is already registered. Please use a different email address.",
+        };
+      }
+    }
+
+    try {
+      const authUpdate = { displayName: cleanName };
+      if (emailChanged) {
+        authUpdate.email = cleanEmail;
+      }
+      await admin.auth().updateUser(cleanCustomerId, authUpdate).catch((err) => {
+        if (err && err.code === "auth/email-already-exists") {
+          throw err;
+        }
+        if (err && err.code !== "auth/user-not-found") {
+          throw err;
+        }
+      });
+
+      await customerRef.update({
+        name: cleanName,
+        userName: cleanName,
+        email: cleanEmail,
+        phoneNumber: cleanPhone,
+        ...companyPayload,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      return {
+        success: true,
+        alreadyExists: false,
+        customerId: cleanCustomerId,
+        message: `Customer ${cleanName} updated successfully.`,
+      };
+    } catch (err) {
+      if (err && err.code === "auth/email-already-exists") {
+        return {
+          success: false,
+          alreadyExists: true,
+          existingIn: "Auth",
+          message:
+            "This email is already registered. Please use a different email address.",
+        };
+      }
+
+      console.error("[updateWorkshopCustomer] Error:", err);
+      throw new functions.https.HttpsError(
+        "internal",
+        err.message || "Failed to update customer."
       );
     }
   }

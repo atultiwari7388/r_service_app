@@ -103,12 +103,12 @@ export const SIDEBAR_MENU_ITEMS: SidebarMenuItem[] = [
     href: "/team",
     description: "Heavy duty diesel technicians, trailer specialists, shop bays",
   },
-  // {
-  //   key: "customers",
-  //   label: "Customers",
-  //   href: "/customers",
-  //   description: "Create and manage fleet customer and driver accounts",
-  // },
+  {
+    key: "customers",
+    label: "Customers",
+    href: "/customers",
+    description: "Create and manage fleet customer and driver accounts",
+  },
   {
     key: "reports",
     label: "Reports",

@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import MainLayout from "@/components/layout/MainLayout";
 import {
   UserCheck,
@@ -9,90 +15,92 @@ import {
   Mail,
   Phone,
   MapPin,
-  Calendar,
-  CreditCard,
   ShieldCheck,
   Eye,
-  EyeOff,
+  Edit3,
   X,
   Loader2,
   User as UserIcon,
+  Building2,
+  Globe,
   Lock,
+  AlertCircle,
+  CheckCircle2,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContexts";
 import { db, functions } from "@/lib/firebase";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
+import {
+  collection,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  where,
+} from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { CustomerRecord } from "@/types/customer";
 import { isTeamMemberProfile } from "@/lib/jobWorkflow";
-import { SUPPORTED_COUNTRIES } from "@/lib/countryFields";
+import {
+  COUNTRY_REGISTRATION_FIELDS,
+  CountryRegistrationFieldKey,
+  normalizeCountry,
+  SUPPORTED_COUNTRIES,
+} from "@/lib/countryFields";
 import { formatLocationTitleCase, formatUSPhoneNumber } from "@/lib/utils";
 import toast from "react-hot-toast";
 
 interface CustomerFormState {
   name: string;
   email: string;
-  secondaryEmail: string;
   phoneNumber: string;
-  telephone: string;
-  licenseNumber: string;
-  socialSecurityNumber: string;
+  companyName: string;
+  country: string;
+  dot: string;
+  mc: string;
+  nsc: string;
+  cvor: string;
+  nir: string;
+  cbsa: string;
+  rfc: string;
+  ftp: string;
+  voln: string;
+  abn: string;
+  hva: string;
   address: string;
   city: string;
   state: string;
-  country: string;
   zipCode: string;
-  licenseExpiryDate: string;
-  dob: string;
-  dateOfHire: string;
-  lastDrugTest: string;
 }
 
 const INITIAL_FORM_STATE: CustomerFormState = {
   name: "",
   email: "",
-  secondaryEmail: "",
   phoneNumber: "",
-  telephone: "",
-  licenseNumber: "",
-  socialSecurityNumber: "",
+  companyName: "",
+  country: "USA",
+  dot: "",
+  mc: "",
+  nsc: "",
+  cvor: "",
+  nir: "",
+  cbsa: "",
+  rfc: "",
+  ftp: "",
+  voln: "",
+  abn: "",
+  hva: "",
   address: "",
   city: "",
   state: "",
-  country: "USA",
   zipCode: "",
-  licenseExpiryDate: "",
-  dob: "",
-  dateOfHire: "",
-  lastDrugTest: "",
 };
 
-function formatCustomerDate(value: any, rawFallback?: string): string {
-  let date: Date | null = null;
-  if (value && typeof value.toDate === "function") {
-    date = value.toDate();
-  } else if (value && typeof value.seconds === "number") {
-    date = new Date(value.seconds * 1000);
-  } else if (typeof value === "string" && value.trim()) {
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) date = parsed;
-  } else if (rawFallback && rawFallback.trim()) {
-    const parsed = new Date(rawFallback);
-    if (!Number.isNaN(parsed.getTime())) date = parsed;
-  }
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  if (!date || Number.isNaN(date.getTime())) return "N/A";
-  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(date.getUTCDate()).padStart(2, "0");
-  const year = date.getUTCFullYear();
-  return `${month}/${day}/${year}`;
-}
-
-function maskSSN(ssn?: string): string {
-  const clean = (ssn || "").trim();
-  if (!clean) return "N/A";
-  if (clean.length <= 4) return clean;
-  return `***-**-${clean.slice(-4)}`;
+interface EmailCheckResult {
+  status: "idle" | "checking" | "available" | "exists";
+  existingIn: string | null;
+  checkedEmail: string;
 }
 
 export default function CustomersPage() {
@@ -106,16 +114,25 @@ export default function CustomersPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCityFilter, setSelectedCityFilter] = useState("All");
 
-  // Create customer modal state
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  // Add / Edit modal state
+  const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] =
+    useState<CustomerRecord | null>(null);
   const [formState, setFormState] =
     useState<CustomerFormState>(INITIAL_FORM_STATE);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Real-time email check state across Users, Mechanics, customers
+  const [emailCheck, setEmailCheck] = useState<EmailCheckResult>({
+    status: "idle",
+    existingIn: null,
+    checkedEmail: "",
+  });
+  const emailCheckSeqRef = useRef(0);
+
   // Customer details preview modal state
   const [viewingCustomer, setViewingCustomer] =
     useState<CustomerRecord | null>(null);
-  const [showFullSSN, setShowFullSSN] = useState(false);
 
   useEffect(() => {
     if (!currentUser?.uid || isMember) {
@@ -179,12 +196,13 @@ export default function CustomersPage() {
       return [
         c.name,
         c.email,
-        c.secondaryEmail,
         c.phoneNumber,
-        c.telephone,
-        c.licenseNumber,
+        c.companyName,
+        c.dot,
+        c.mc,
         cityFormatted,
         c.state,
+        c.zipCode || c.postalCode,
       ]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
@@ -198,66 +216,329 @@ export default function CustomersPage() {
     setFormState((prev) => ({ ...prev, [key]: value }));
   };
 
-  const handleCloseAddModal = () => {
-    if (isSubmitting) return;
-    setIsAddModalOpen(false);
+  /**
+   * Queries Users, Mechanics, and customers (O(1) indexed limit(1)/limit(2))
+   * to verify whether an email is already registered anywhere in the database.
+   */
+  const verifyEmailUniqueness = useCallback(
+    async (
+      rawEmail: string,
+      excludeUid?: string | null,
+      showToastOnDuplicate = false
+    ): Promise<{ exists: boolean; existingIn: string | null }> => {
+      const trimmed = rawEmail.trim();
+      const normalized = trimmed.toLowerCase();
+
+      if (!normalized || !EMAIL_REGEX.test(normalized)) {
+        setEmailCheck({ status: "idle", existingIn: null, checkedEmail: "" });
+        return { exists: false, existingIn: null };
+      }
+
+      // Skip uniqueness check if editing customer's unchanged email
+      if (
+        excludeUid &&
+        editingCustomer?.email &&
+        editingCustomer.email.trim().toLowerCase() === normalized
+      ) {
+        setEmailCheck({
+          status: "available",
+          existingIn: null,
+          checkedEmail: normalized,
+        });
+        return { exists: false, existingIn: null };
+      }
+
+      const seq = ++emailCheckSeqRef.current;
+      setEmailCheck({
+        status: "checking",
+        existingIn: null,
+        checkedEmail: normalized,
+      });
+
+      const queryCollectionByEmail = async (colName: string): Promise<boolean> => {
+        const lowerSnap = await getDocs(
+          query(
+            collection(db, colName),
+            where("email", "==", normalized),
+            limit(2)
+          )
+        );
+        if (lowerSnap.docs.some((d) => d.id !== excludeUid)) {
+          return true;
+        }
+
+        if (trimmed !== normalized) {
+          const exactSnap = await getDocs(
+            query(
+              collection(db, colName),
+              where("email", "==", trimmed),
+              limit(2)
+            )
+          );
+          if (exactSnap.docs.some((d) => d.id !== excludeUid)) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      try {
+        const [inUsers, inMechanics, inCustomers] = await Promise.all([
+          queryCollectionByEmail("Users"),
+          queryCollectionByEmail("Mechanics"),
+          queryCollectionByEmail("customers"),
+        ]);
+
+        if (seq !== emailCheckSeqRef.current) {
+          return { exists: false, existingIn: null };
+        }
+
+        const matchedCollection = inCustomers
+          ? "customers"
+          : inUsers
+          ? "Users"
+          : inMechanics
+          ? "Mechanics"
+          : null;
+
+        if (matchedCollection) {
+          setEmailCheck({
+            status: "exists",
+            existingIn: matchedCollection,
+            checkedEmail: normalized,
+          });
+          if (showToastOnDuplicate) {
+            toast.error(
+              `This email is already registered in ${matchedCollection}. Please use a different email.`
+            );
+          }
+          return { exists: true, existingIn: matchedCollection };
+        }
+
+        setEmailCheck({
+          status: "available",
+          existingIn: null,
+          checkedEmail: normalized,
+        });
+        return { exists: false, existingIn: null };
+      } catch (clientErr) {
+        // Fallback to server callable if client rules restrict any collection read
+        try {
+          const checkFn = httpsCallable(
+            functions,
+            "checkCustomerEmailAvailability"
+          );
+          const res: any = await checkFn({
+            email: trimmed,
+            excludeUid: excludeUid || null,
+          });
+
+          if (seq !== emailCheckSeqRef.current) {
+            return { exists: false, existingIn: null };
+          }
+
+          if (res?.data?.exists) {
+            const existingIn = res.data.existingIn || "database";
+            setEmailCheck({
+              status: "exists",
+              existingIn,
+              checkedEmail: normalized,
+            });
+            if (showToastOnDuplicate) {
+              toast.error(
+                `This email is already registered in ${existingIn}. Please use a different email.`
+              );
+            }
+            return { exists: true, existingIn };
+          }
+
+          setEmailCheck({
+            status: "available",
+            existingIn: null,
+            checkedEmail: normalized,
+          });
+          return { exists: false, existingIn: null };
+        } catch (callableErr) {
+          console.warn(
+            "Email uniqueness check fallback failed:",
+            clientErr,
+            callableErr
+          );
+          if (seq === emailCheckSeqRef.current) {
+            setEmailCheck({ status: "idle", existingIn: null, checkedEmail: "" });
+          }
+          return { exists: false, existingIn: null };
+        }
+      }
+    },
+    [editingCustomer?.email]
+  );
+
+  // Debounced live email uniqueness check whenever mechanic owner enters email
+  useEffect(() => {
+    if (!isFormModalOpen) return;
+
+    const normalized = formState.email.trim().toLowerCase();
+    if (!normalized || !EMAIL_REGEX.test(normalized)) {
+      emailCheckSeqRef.current++;
+      setEmailCheck({ status: "idle", existingIn: null, checkedEmail: "" });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      verifyEmailUniqueness(
+        formState.email,
+        editingCustomer?.uid || null,
+        false
+      );
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [
+    formState.email,
+    isFormModalOpen,
+    editingCustomer?.uid,
+    verifyEmailUniqueness,
+  ]);
+
+  const handleOpenAddModal = () => {
+    setEditingCustomer(null);
+    setFormState(INITIAL_FORM_STATE);
+    emailCheckSeqRef.current++;
+    setEmailCheck({ status: "idle", existingIn: null, checkedEmail: "" });
+    setIsFormModalOpen(true);
   };
 
-  const handleCreateCustomer = async (e: React.FormEvent) => {
+  const handleOpenEditModal = (customer: CustomerRecord) => {
+    setEditingCustomer(customer);
+    setFormState({
+      name: customer.name || customer.userName || "",
+      email: customer.email || "",
+      phoneNumber: customer.phoneNumber || "",
+      companyName: customer.companyName || "",
+      country: customer.country ? normalizeCountry(customer.country) : "USA",
+      dot: customer.dot || "",
+      mc: customer.mc || "",
+      nsc: customer.nsc || "",
+      cvor: customer.cvor || "",
+      nir: customer.nir || "",
+      cbsa: customer.cbsa || "",
+      rfc: customer.rfc || "",
+      ftp: customer.ftp || "",
+      voln: customer.voln || "",
+      abn: customer.abn || "",
+      hva: customer.hva || "",
+      address: customer.address || "",
+      city: customer.city || "",
+      state: customer.state || "",
+      zipCode: customer.zipCode || customer.postalCode || "",
+    });
+    emailCheckSeqRef.current++;
+    setEmailCheck({ status: "idle", existingIn: null, checkedEmail: "" });
+    setIsFormModalOpen(true);
+  };
+
+  const handleCloseFormModal = () => {
+    if (isSubmitting) return;
+    setIsFormModalOpen(false);
+    setEditingCustomer(null);
+    emailCheckSeqRef.current++;
+    setEmailCheck({ status: "idle", existingIn: null, checkedEmail: "" });
+  };
+
+  const handleSubmitCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
 
     const cleanName = formState.name.trim();
     const cleanEmail = formState.email.trim().toLowerCase();
-    const cleanSecondary = formState.secondaryEmail.trim().toLowerCase();
+    const cleanPhone = formState.phoneNumber.trim();
+    const cleanCompany = formState.companyName.trim();
+    const cleanAddress = formState.address.trim();
+    const cleanCity = formState.city.trim();
+    const cleanState = formState.state.trim();
+    const cleanCountry = formState.country.trim() || "USA";
 
-    if (!cleanName) {
-      toast.error("Customer name is required.");
+    if (
+      !cleanName ||
+      !cleanEmail ||
+      !cleanPhone ||
+      !cleanCompany ||
+      !cleanAddress ||
+      !cleanCity ||
+      !cleanState ||
+      !cleanCountry
+    ) {
+      toast.error("Please fill all required personal and company fields.");
       return;
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
-      toast.error("Please enter a valid primary email address.");
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      toast.error("Please enter a valid email address.");
       return;
     }
 
-    if (cleanSecondary && !emailRegex.test(cleanSecondary)) {
-      toast.error("Please enter a valid secondary email address.");
+    // Re-verify across Users, Mechanics, customers before saving
+    const dupCheck = await verifyEmailUniqueness(
+      cleanEmail,
+      editingCustomer?.uid || null,
+      true
+    );
+    if (dupCheck.exists) {
       return;
     }
 
     setIsSubmitting(true);
+    const isEditing = Boolean(editingCustomer?.uid);
     const toastId = toast.loading(
-      "Checking email availability & creating customer..."
+      isEditing
+        ? "Updating customer account..."
+        : "Checking email availability & creating customer..."
     );
 
+    const payload = {
+      name: cleanName,
+      email: cleanEmail,
+      phoneNumber: cleanPhone,
+      companyName: cleanCompany,
+      country: cleanCountry,
+      dot: formState.dot.trim(),
+      mc: formState.mc.trim(),
+      nsc: formState.nsc.trim(),
+      cvor: formState.cvor.trim(),
+      nir: formState.nir.trim(),
+      cbsa: formState.cbsa.trim(),
+      rfc: formState.rfc.trim(),
+      ftp: formState.ftp.trim(),
+      voln: formState.voln.trim(),
+      abn: formState.abn.trim(),
+      hva: formState.hva.trim(),
+      address: cleanAddress,
+      city: cleanCity,
+      state: cleanState,
+      zipCode: formState.zipCode.trim(),
+      postalCode: formState.zipCode.trim(),
+    };
+
     try {
-      const createCustomerFn = httpsCallable(
-        functions,
-        "createWorkshopCustomer"
+      const fnName = isEditing
+        ? "updateWorkshopCustomer"
+        : "createWorkshopCustomer";
+      const callableFn = httpsCallable(functions, fnName);
+      const response: any = await callableFn(
+        isEditing
+          ? { ...payload, customerId: editingCustomer!.uid }
+          : payload
       );
-      const response: any = await createCustomerFn({
-        name: cleanName,
-        email: cleanEmail,
-        secondaryEmail: cleanSecondary,
-        phoneNumber: formState.phoneNumber.trim(),
-        telephone: formState.telephone.trim(),
-        licenseNumber: formState.licenseNumber.trim(),
-        socialSecurityNumber: formState.socialSecurityNumber.trim(),
-        address: formState.address.trim(),
-        city: formState.city.trim(),
-        state: formState.state.trim(),
-        country: formState.country.trim(),
-        zipCode: formState.zipCode.trim(),
-        licenseExpiryDate: formState.licenseExpiryDate,
-        dob: formState.dob,
-        dateOfHire: formState.dateOfHire,
-        lastDrugTest: formState.lastDrugTest,
-      });
 
       const data = response?.data || {};
 
       if (data.alreadyExists || data.success === false) {
+        setEmailCheck({
+          status: "exists",
+          existingIn: data.existingIn || null,
+          checkedEmail: cleanEmail,
+        });
         toast.error(
           data.message ||
             "This email is already registered. Please use another email.",
@@ -267,15 +548,25 @@ export default function CustomersPage() {
       }
 
       toast.success(
-        data.message || `Customer ${cleanName} created successfully!`,
+        data.message ||
+          (isEditing
+            ? `Customer ${cleanName} updated successfully!`
+            : `Customer ${cleanName} created successfully!`),
         { id: toastId, duration: 5000 }
       );
       setFormState(INITIAL_FORM_STATE);
-      setIsAddModalOpen(false);
+      setEditingCustomer(null);
+      setIsFormModalOpen(false);
     } catch (err: any) {
-      console.error("Create customer error:", err);
+      console.error(
+        isEditing ? "Update customer error:" : "Create customer error:",
+        err
+      );
       toast.error(
-        err?.message || "Failed to create customer. Please try again.",
+        err?.message ||
+          (isEditing
+            ? "Failed to update customer. Please try again."
+            : "Failed to create customer. Please try again."),
         { id: toastId }
       );
     } finally {
@@ -300,6 +591,9 @@ export default function CustomersPage() {
     );
   }
 
+  const normalizedCountry = normalizeCountry(formState.country);
+  const countryFields = COUNTRY_REGISTRATION_FIELDS[normalizedCountry] || [];
+
   return (
     <MainLayout>
       <div className="py-8 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-8">
@@ -321,7 +615,7 @@ export default function CustomersPage() {
 
           <button
             type="button"
-            onClick={() => setIsAddModalOpen(true)}
+            onClick={handleOpenAddModal}
             className="px-4 py-2.5 rounded-xl bg-[#F96176] hover:bg-[#e0485d] text-white font-bold text-xs sm:text-sm transition flex items-center gap-2 shadow-md shadow-[#F96176]/20 cursor-pointer"
           >
             <Plus size={16} />
@@ -380,7 +674,7 @@ export default function CustomersPage() {
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Search by name, email, phone, license or city..."
+              placeholder="Search by name, company, email, DOT, MC, or city..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:border-[#F96176] transition"
@@ -464,7 +758,7 @@ export default function CustomersPage() {
             ) : (
               <button
                 type="button"
-                onClick={() => setIsAddModalOpen(true)}
+                onClick={handleOpenAddModal}
                 className="px-4 py-2 rounded-xl bg-[#F96176] text-white text-xs font-bold hover:bg-[#e0485d] transition inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <Plus className="w-4 h-4" /> Add First Customer
@@ -478,11 +772,10 @@ export default function CustomersPage() {
                 <thead>
                   <tr className="bg-gray-50/80 border-b border-gray-200/80 text-[11px] font-bold uppercase tracking-wider text-gray-500">
                     <th className="py-3.5 px-4 sm:px-6">Customer</th>
+                    <th className="py-3.5 px-4">Company Details</th>
                     <th className="py-3.5 px-4">Contact</th>
-                    <th className="py-3.5 px-4">License &amp; Compliance</th>
                     <th className="py-3.5 px-4">Location</th>
-                    <th className="py-3.5 px-4">Hire / Drug Test</th>
-                    <th className="py-3.5 px-4 sm:px-6 text-right">Details</th>
+                    <th className="py-3.5 px-4 sm:px-6 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-xs sm:text-sm">
@@ -503,6 +796,10 @@ export default function CustomersPage() {
                       .filter(Boolean)
                       .join(", ");
 
+                    const custCountry = normalizeCountry(customer.country);
+                    const regFields =
+                      COUNTRY_REGISTRATION_FIELDS[custCountry] || [];
+
                     return (
                       <tr
                         key={customer.uid}
@@ -521,11 +818,32 @@ export default function CustomersPage() {
                                 <Mail className="w-3 h-3 shrink-0 text-gray-400" />
                                 {customer.email}
                               </p>
-                              {customer.secondaryEmail && (
-                                <p className="text-[10px] text-gray-400 truncate max-w-[200px]">
-                                  Alt: {customer.secondaryEmail}
-                                </p>
-                              )}
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-4 px-4">
+                          <div className="space-y-1 text-xs">
+                            <p className="font-bold text-gray-800 flex items-center gap-1.5">
+                              <Building2 className="w-3.5 h-3.5 text-[#F96176] shrink-0" />
+                              <span className="truncate max-w-[180px]">
+                                {customer.companyName || "N/A"}
+                              </span>
+                            </p>
+                            <div className="flex flex-wrap gap-1">
+                              {regFields.map((rf) => {
+                                const val =
+                                  customer[rf.key as keyof CustomerRecord];
+                                if (!val) return null;
+                                return (
+                                  <span
+                                    key={rf.key}
+                                    className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 text-[10px] font-semibold"
+                                  >
+                                    {rf.badgeLabel}: {String(val)}
+                                  </span>
+                                );
+                              })}
                             </div>
                           </div>
                         </td>
@@ -543,28 +861,10 @@ export default function CustomersPage() {
                                 </span>
                               </a>
                             ) : (
-                              <span className="text-gray-400 italic">No phone</span>
+                              <span className="text-gray-400 italic">
+                                No phone
+                              </span>
                             )}
-                            {customer.telephone && (
-                              <p className="text-[11px] text-gray-500">
-                                Tel: {formatUSPhoneNumber(customer.telephone)}
-                              </p>
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="py-4 px-4">
-                          <div className="space-y-1 text-xs">
-                            <p className="font-semibold text-gray-800">
-                              {customer.licenseNumber || "No License #"}
-                            </p>
-                            <p className="text-[11px] text-gray-500">
-                              Exp:{" "}
-                              {formatCustomerDate(
-                                customer.licenseExpiryDate,
-                                customer.licenseExpiryDateRaw
-                              )}
-                            </p>
                           </div>
                         </td>
 
@@ -572,15 +872,19 @@ export default function CustomersPage() {
                           <div className="space-y-0.5 text-xs">
                             <p className="font-medium text-gray-800 flex items-center gap-1">
                               <MapPin className="w-3.5 h-3.5 text-[#F96176] shrink-0" />
-                              <span className="truncate max-w-[160px]">
+                              <span className="truncate max-w-[170px]">
                                 {locationSummary || "Not specified"}
                               </span>
                             </p>
-                            {(customer.country || customer.zipCode) && (
-                              <p className="text-[11px] text-gray-400 pl-4.5">
+                            {(customer.address ||
+                              customer.country ||
+                              customer.zipCode ||
+                              customer.postalCode) && (
+                              <p className="text-[11px] text-gray-400 pl-4.5 truncate max-w-[200px]">
                                 {[
-                                  formatLocationTitleCase(customer.country),
+                                  customer.address,
                                   customer.zipCode || customer.postalCode,
+                                  customer.country,
                                 ]
                                   .filter(Boolean)
                                   .join(" · ")}
@@ -589,41 +893,25 @@ export default function CustomersPage() {
                           </div>
                         </td>
 
-                        <td className="py-4 px-4">
-                          <div className="space-y-1 text-[11px] text-gray-600">
-                            <p>
-                              Hired:{" "}
-                              <span className="font-semibold text-gray-800">
-                                {formatCustomerDate(
-                                  customer.dateOfHire,
-                                  customer.dateOfHireRaw
-                                )}
-                              </span>
-                            </p>
-                            <p>
-                              Drug Test:{" "}
-                              <span className="font-semibold text-gray-800">
-                                {formatCustomerDate(
-                                  customer.lastDrugTest,
-                                  customer.lastDrugTestRaw
-                                )}
-                              </span>
-                            </p>
-                          </div>
-                        </td>
-
                         <td className="py-4 px-4 sm:px-6 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowFullSSN(false);
-                              setViewingCustomer(customer);
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-gray-200 hover:border-[#F96176] text-gray-700 hover:text-[#F96176] hover:bg-rose-50/50 text-xs font-semibold transition cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(customer)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-gray-200 hover:border-[#58BB87] text-gray-700 hover:text-[#58BB87] hover:bg-emerald-50/50 text-xs font-semibold transition cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setViewingCustomer(customer)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-gray-200 hover:border-[#F96176] text-gray-700 hover:text-[#F96176] hover:bg-rose-50/50 text-xs font-semibold transition cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -634,28 +922,37 @@ export default function CustomersPage() {
           </div>
         )}
 
-        {/* ADD CUSTOMER MODAL */}
-        {isAddModalOpen && (
+        {/* ADD / EDIT CUSTOMER MODAL (Matches rabbit-web-app /sign-up fields without password input) */}
+        {isFormModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-            <div className="bg-white rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl border border-gray-100 my-8">
+            <div className="bg-white rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl border border-gray-100 my-8">
               <div className="px-6 sm:px-8 py-5 border-b border-gray-100 flex items-center justify-between bg-gradient-to-r from-rose-50/70 via-white to-emerald-50/50">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-[#F96176] text-white flex items-center justify-center shadow-xs">
-                    <UserCheck className="w-5 h-5" />
+                  <div
+                    className={`w-10 h-10 rounded-2xl text-white flex items-center justify-center shadow-xs ${
+                      editingCustomer ? "bg-[#58BB87]" : "bg-[#F96176]"
+                    }`}
+                  >
+                    {editingCustomer ? (
+                      <Edit3 className="w-5 h-5" />
+                    ) : (
+                      <UserCheck className="w-5 h-5" />
+                    )}
                   </div>
                   <div>
                     <h2 className="text-lg sm:text-xl font-bold text-gray-900">
-                      Add New Customer
+                      {editingCustomer ? "Edit Customer" : "Add New Customer"}
                     </h2>
                     <p className="text-xs text-gray-500">
-                      A random password will be generated and emailed to the
-                      customer automatically.
+                      {editingCustomer
+                        ? "Update customer personal and company details."
+                        : "A random password will be generated and emailed to the customer automatically."}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={handleCloseAddModal}
+                  onClick={handleCloseFormModal}
                   disabled={isSubmitting}
                   className="p-2 rounded-xl hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition cursor-pointer"
                 >
@@ -664,19 +961,29 @@ export default function CustomersPage() {
               </div>
 
               <form
-                onSubmit={handleCreateCustomer}
-                className="p-6 sm:p-8 max-h-[78vh] overflow-y-auto space-y-6 text-xs"
+                onSubmit={handleSubmitCustomer}
+                className="p-6 sm:p-8 max-h-[78vh] overflow-y-auto space-y-7 text-xs"
               >
-                {/* Section 1: Basic & Contact */}
+                {/* ================= 1. PERSONAL DETAILS SECTION ================= */}
                 <div className="space-y-4">
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-gray-500 border-b border-gray-100 pb-2">
-                    <UserIcon className="w-3.5 h-3.5 text-[#F96176]" />
-                    <span>Identity &amp; Contact Information</span>
+                  <div className="flex items-center gap-2 pb-2.5 border-b border-gray-200">
+                    <div className="p-1.5 rounded-lg bg-[#F96176]/10 text-[#F96176]">
+                      <UserIcon className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-gray-900">
+                        Personal Details
+                      </h3>
+                      <p className="text-[11px] text-gray-500">
+                        Customer profile and contact information
+                      </p>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">
+                    {/* Full Name */}
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
                         Full Name <span className="text-rose-500">*</span>
                       </label>
                       <input
@@ -684,223 +991,133 @@ export default function CustomersPage() {
                         required
                         value={formState.name}
                         onChange={(e) => updateField("name", e.target.value)}
-                        placeholder="e.g. John Doe"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
+                        placeholder="John Doe"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
                       />
                     </div>
 
+                    {/* Email Address */}
                     <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">
-                        Email <span className="text-rose-500">*</span>
+                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
+                        Email Address <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="email"
                         required
                         value={formState.email}
                         onChange={(e) => updateField("email", e.target.value)}
-                        placeholder="customer@example.com"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
+                        onBlur={() => {
+                          if (formState.email.trim()) {
+                            verifyEmailUniqueness(
+                              formState.email,
+                              editingCustomer?.uid || null,
+                              true
+                            );
+                          }
+                        }}
+                        placeholder="john@example.com"
+                        className={`w-full px-3.5 py-2.5 rounded-xl border bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:outline-none transition ${
+                          emailCheck.status === "exists"
+                            ? "border-rose-400 focus:border-rose-500"
+                            : emailCheck.status === "available"
+                            ? "border-emerald-400 focus:border-emerald-500"
+                            : "border-gray-200 focus:border-[#F96176]"
+                        }`}
                       />
+                      {emailCheck.status === "checking" && (
+                        <p className="text-[11px] text-gray-500 flex items-center gap-1.5">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Checking email across Users, Mechanics &amp; Customers...</span>
+                        </p>
+                      )}
+                      {emailCheck.status === "exists" && (
+                        <p className="text-[11px] font-semibold text-rose-600 flex items-center gap-1.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Already registered in {emailCheck.existingIn || "database"}. Please use another email.
+                          </span>
+                        </p>
+                      )}
+                      {emailCheck.status === "available" && (
+                        <p className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Email is available</span>
+                        </p>
+                      )}
                     </div>
 
+                    {/* Phone Number */}
                     <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">
-                        Secondary Email
-                      </label>
-                      <input
-                        type="email"
-                        value={formState.secondaryEmail}
-                        onChange={(e) =>
-                          updateField("secondaryEmail", e.target.value)
-                        }
-                        placeholder="secondary@example.com"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">
-                        Phone Number
+                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
+                        Phone Number <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="tel"
+                        required
                         value={formState.phoneNumber}
                         onChange={(e) =>
                           updateField(
                             "phoneNumber",
-                            formatUSPhoneNumber(e.target.value)
+                            normalizedCountry === "USA" ||
+                              normalizedCountry === "Canada"
+                              ? formatUSPhoneNumber(e.target.value)
+                              : e.target.value
                           )
                         }
                         placeholder="(555) 123-4567"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5 sm:col-span-2">
-                      <label className="font-bold text-gray-700">
-                        Telephone
-                      </label>
-                      <input
-                        type="tel"
-                        value={formState.telephone}
-                        onChange={(e) =>
-                          updateField(
-                            "telephone",
-                            formatUSPhoneNumber(e.target.value)
-                          )
-                        }
-                        placeholder="(555) 987-6543"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
                       />
                     </div>
                   </div>
                 </div>
 
-                {/* Section 2: License, SSN & Dates */}
+                {/* ================= 2. COMPANY DETAILS SECTION ================= */}
                 <div className="space-y-4">
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-gray-500 border-b border-gray-100 pb-2">
-                    <CreditCard className="w-3.5 h-3.5 text-[#58BB87]" />
-                    <span>License &amp; Compliance Records</span>
+                  <div className="flex items-center gap-2 pb-2.5 border-b border-gray-200">
+                    <div className="p-1.5 rounded-lg bg-[#F96176]/10 text-[#F96176]">
+                      <Building2 className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-gray-900">
+                        Company Details
+                      </h3>
+                      <p className="text-[11px] text-gray-500">
+                        Primary company information and credentials
+                      </p>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">
-                        License Number
+                    {/* Company Name */}
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
+                        Company Name <span className="text-rose-500">*</span>
                       </label>
                       <input
                         type="text"
-                        value={formState.licenseNumber}
+                        required
+                        value={formState.companyName}
                         onChange={(e) =>
-                          updateField("licenseNumber", e.target.value)
+                          updateField("companyName", e.target.value)
                         }
-                        placeholder="CDL / License Number"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
+                        placeholder="Apex Freight Logistics LLC"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">
-                        Social Security Number
+                    {/* Country */}
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-gray-400" />
+                        <span>
+                          Country <span className="text-rose-500">*</span>
+                        </span>
                       </label>
-                      <input
-                        type="text"
-                        value={formState.socialSecurityNumber}
-                        onChange={(e) =>
-                          updateField("socialSecurityNumber", e.target.value)
-                        }
-                        placeholder="XXX-XX-XXXX"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700 flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                        <span>License Expiry Date</span>
-                      </label>
-                      <input
-                        type="date"
-                        value={formState.licenseExpiryDate}
-                        onChange={(e) =>
-                          updateField("licenseExpiryDate", e.target.value)
-                        }
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700 flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                        <span>Date of Birth (DOB)</span>
-                      </label>
-                      <input
-                        type="date"
-                        value={formState.dob}
-                        onChange={(e) => updateField("dob", e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700 flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                        <span>Date of Hire</span>
-                      </label>
-                      <input
-                        type="date"
-                        value={formState.dateOfHire}
-                        onChange={(e) =>
-                          updateField("dateOfHire", e.target.value)
-                        }
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700 flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                        <span>Last Drug Test</span>
-                      </label>
-                      <input
-                        type="date"
-                        value={formState.lastDrugTest}
-                        onChange={(e) =>
-                          updateField("lastDrugTest", e.target.value)
-                        }
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 3: Address */}
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-gray-500 border-b border-gray-100 pb-2">
-                    <MapPin className="w-3.5 h-3.5 text-[#F96176]" />
-                    <span>Address &amp; Location</span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5 sm:col-span-2">
-                      <label className="font-bold text-gray-700">Address</label>
-                      <input
-                        type="text"
-                        value={formState.address}
-                        onChange={(e) => updateField("address", e.target.value)}
-                        placeholder="Street address, suite, etc."
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">City</label>
-                      <input
-                        type="text"
-                        value={formState.city}
-                        onChange={(e) => updateField("city", e.target.value)}
-                        placeholder="e.g. Fresno"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">State</label>
-                      <input
-                        type="text"
-                        value={formState.state}
-                        onChange={(e) => updateField("state", e.target.value)}
-                        placeholder="e.g. California / CA"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">Country</label>
                       <select
+                        required
                         value={formState.country}
                         onChange={(e) => updateField("country", e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white focus:border-[#F96176] focus:outline-none"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
                       >
                         {SUPPORTED_COUNTRIES.map((c) => (
                           <option key={c} value={c}>
@@ -910,38 +1127,107 @@ export default function CustomersPage() {
                       </select>
                     </div>
 
+                    {/* Country-Specific Optional Registration Fields (DOT, MC, etc.) */}
+                    {countryFields.map((field) => (
+                      <div
+                        key={field.key}
+                        className={`space-y-1.5 ${
+                          countryFields.length === 1 ? "sm:col-span-2" : ""
+                        }`}
+                      >
+                        <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
+                          {field.label}{" "}
+                          <span className="text-gray-400 font-normal normal-case">
+                            ({field.optional ? "Optional" : "Required"})
+                          </span>
+                        </label>
+                        <input
+                          type="text"
+                          value={
+                            formState[
+                              field.key as CountryRegistrationFieldKey
+                            ] || ""
+                          }
+                          onChange={(e) =>
+                            updateField(
+                              field.key as CountryRegistrationFieldKey,
+                              e.target.value
+                            )
+                          }
+                          placeholder={field.placeholder}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
+                        />
+                      </div>
+                    ))}
+
+                    {/* Street Address */}
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
+                        Street Address <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formState.address}
+                        onChange={(e) => updateField("address", e.target.value)}
+                        placeholder="123 Logistics Parkway"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
+                      />
+                    </div>
+
+                    {/* City */}
                     <div className="space-y-1.5">
-                      <label className="font-bold text-gray-700">
-                        Zip Code
+                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
+                        City <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formState.city}
+                        onChange={(e) => updateField("city", e.target.value)}
+                        placeholder="Dallas"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
+                      />
+                    </div>
+
+                    {/* State */}
+                    <div className="space-y-1.5">
+                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
+                        State <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formState.state}
+                        onChange={(e) => updateField("state", e.target.value)}
+                        placeholder="TX"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
+                      />
+                    </div>
+
+                    {/* ZIP Code */}
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
+                        ZIP Code{" "}
+                        <span className="text-gray-400 font-normal normal-case">
+                          (Optional)
+                        </span>
                       </label>
                       <input
                         type="text"
                         value={formState.zipCode}
                         onChange={(e) => updateField("zipCode", e.target.value)}
-                        placeholder="e.g. 93711"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-[#F96176] focus:outline-none"
+                        placeholder="e.g. 75201"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
                       />
                     </div>
                   </div>
                 </div>
 
-                {/* Email & Duplicate Check Info */}
-                {/*
-                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start gap-2.5">
-                  <ShieldCheck className="w-4 h-4 text-[#58BB87] shrink-0 mt-0.5" />
-                  <span>
-                    Email uniqueness is verified across Users, Mechanics, and
-                    Customers before creation. Once created, a random password
-                    is generated and sent to the primary email using the
-                    Trenoops Mechanic template.
-                  </span>
-                </div>
-                */}
-
-                <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
+                <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
                   <button
                     type="button"
-                    onClick={handleCloseAddModal}
+                    onClick={handleCloseFormModal}
                     disabled={isSubmitting}
                     className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold transition cursor-pointer disabled:opacity-50"
                   >
@@ -949,18 +1235,36 @@ export default function CustomersPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={isSubmitting}
-                    className="px-6 py-2.5 rounded-xl bg-[#F96176] hover:bg-[#e0485d] text-white font-bold shadow-md shadow-[#F96176]/20 transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                    disabled={
+                      isSubmitting ||
+                      emailCheck.status === "exists" ||
+                      emailCheck.status === "checking"
+                    }
+                    className={`px-6 py-2.5 rounded-xl text-white font-bold shadow-md transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                      editingCustomer
+                        ? "bg-[#58BB87] hover:bg-[#49a373] shadow-[#58BB87]/20"
+                        : "bg-[#F96176] hover:bg-[#e0485d] shadow-[#F96176]/20"
+                    }`}
                   >
                     {isSubmitting ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Creating Customer...</span>
+                        <span>
+                          {editingCustomer
+                            ? "Updating Customer..."
+                            : "Creating Customer..."}
+                        </span>
                       </>
                     ) : (
                       <>
-                        <Plus className="w-4 h-4" />
-                        <span>Create Customer</span>
+                        {editingCustomer ? (
+                          <CheckCircle2 className="w-4 h-4" />
+                        ) : (
+                          <Plus className="w-4 h-4" />
+                        )}
+                        <span>
+                          {editingCustomer ? "Update Customer" : "Create Customer"}
+                        </span>
                       </>
                     )}
                   </button>
@@ -980,107 +1284,96 @@ export default function CustomersPage() {
                     {viewingCustomer.name || viewingCustomer.userName}
                   </h3>
                   <p className="text-xs text-gray-500">
-                    {viewingCustomer.email}
+                    {viewingCustomer.companyName || viewingCustomer.email}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setViewingCustomer(null)}
-                  className="p-2 rounded-xl hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewingCustomer;
+                      setViewingCustomer(null);
+                      handleOpenEditModal(target);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#58BB87] font-bold text-xs transition cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewingCustomer(null)}
+                    className="p-2 rounded-xl hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
               </div>
 
-              <div className="p-6 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
-                <div className="grid grid-cols-2 gap-3">
-                  <DetailItem
-                    label="Primary Email"
-                    value={viewingCustomer.email}
-                  />
-                  <DetailItem
-                    label="Secondary Email"
-                    value={viewingCustomer.secondaryEmail || "N/A"}
-                  />
-                  <DetailItem
-                    label="Phone Number"
-                    value={
-                      viewingCustomer.phoneNumber
-                        ? formatUSPhoneNumber(viewingCustomer.phoneNumber)
-                        : "N/A"
-                    }
-                  />
-                  <DetailItem
-                    label="Telephone"
-                    value={
-                      viewingCustomer.telephone
-                        ? formatUSPhoneNumber(viewingCustomer.telephone)
-                        : "N/A"
-                    }
-                  />
-                  <DetailItem
-                    label="License Number"
-                    value={viewingCustomer.licenseNumber || "N/A"}
-                  />
-                  <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
-                    <p className="text-[10px] font-bold uppercase text-gray-400">
-                      Social Security Number
-                    </p>
-                    <div className="flex items-center justify-between mt-1">
-                      <span className="font-semibold text-gray-800">
-                        {showFullSSN
-                          ? viewingCustomer.socialSecurityNumber || "N/A"
-                          : maskSSN(viewingCustomer.socialSecurityNumber)}
-                      </span>
-                      {viewingCustomer.socialSecurityNumber && (
-                        <button
-                          type="button"
-                          onClick={() => setShowFullSSN((v) => !v)}
-                          className="text-gray-500 hover:text-[#F96176] cursor-pointer"
-                          title={showFullSSN ? "Hide SSN" : "Reveal SSN"}
-                        >
-                          {showFullSSN ? (
-                            <EyeOff className="w-3.5 h-3.5" />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      )}
-                    </div>
+              <div className="p-6 space-y-5 text-xs max-h-[75vh] overflow-y-auto">
+                <div className="space-y-2.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                    Personal Details
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <DetailItem
+                      label="Full Name"
+                      value={
+                        viewingCustomer.name ||
+                        viewingCustomer.userName ||
+                        "N/A"
+                      }
+                    />
+                    <DetailItem
+                      label="Email Address"
+                      value={viewingCustomer.email || "N/A"}
+                    />
+                    <DetailItem
+                      label="Phone Number"
+                      value={
+                        viewingCustomer.phoneNumber
+                          ? formatUSPhoneNumber(viewingCustomer.phoneNumber)
+                          : "N/A"
+                      }
+                    />
                   </div>
-                  <DetailItem
-                    label="License Expiry Date"
-                    value={formatCustomerDate(
-                      viewingCustomer.licenseExpiryDate,
-                      viewingCustomer.licenseExpiryDateRaw
-                    )}
-                  />
-                  <DetailItem
-                    label="Date of Birth (DOB)"
-                    value={formatCustomerDate(
-                      viewingCustomer.dob,
-                      viewingCustomer.dobRaw
-                    )}
-                  />
-                  <DetailItem
-                    label="Date of Hire"
-                    value={formatCustomerDate(
-                      viewingCustomer.dateOfHire,
-                      viewingCustomer.dateOfHireRaw
-                    )}
-                  />
-                  <DetailItem
-                    label="Last Drug Test"
-                    value={formatCustomerDate(
-                      viewingCustomer.lastDrugTest,
-                      viewingCustomer.lastDrugTestRaw
-                    )}
-                  />
+                </div>
+
+                <div className="space-y-2.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                    Company Details
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <DetailItem
+                      label="Company Name"
+                      value={viewingCustomer.companyName || "N/A"}
+                    />
+                    <DetailItem
+                      label="Country"
+                      value={viewingCustomer.country || "USA"}
+                    />
+                    {(
+                      COUNTRY_REGISTRATION_FIELDS[
+                        normalizeCountry(viewingCustomer.country)
+                      ] || []
+                    ).map((rf) => (
+                      <DetailItem
+                        key={rf.key}
+                        label={rf.label}
+                        value={
+                          String(
+                            viewingCustomer[rf.key as keyof CustomerRecord] ||
+                              ""
+                          ) || "N/A"
+                        }
+                      />
+                    ))}
+                  </div>
                 </div>
 
                 <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100 space-y-1">
                   <p className="text-[10px] font-bold uppercase text-gray-400">
-                    Address
+                    Company Address
                   </p>
                   <p className="font-semibold text-gray-800">
                     {[
@@ -1088,7 +1381,7 @@ export default function CustomersPage() {
                       formatLocationTitleCase(viewingCustomer.city),
                       viewingCustomer.state,
                       viewingCustomer.zipCode || viewingCustomer.postalCode,
-                      formatLocationTitleCase(viewingCustomer.country),
+                      viewingCustomer.country,
                     ]
                       .filter(Boolean)
                       .join(", ") || "N/A"}
