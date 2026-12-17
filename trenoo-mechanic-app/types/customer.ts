@@ -1,6 +1,6 @@
 export interface CustomerRecord {
   uid: string;
-  name: string;
+  name?: string;
   userName?: string;
   email: string;
   phoneNumber?: string;
@@ -27,11 +27,16 @@ export interface CustomerRecord {
   telephone?: string;
   licenseNumber?: string;
   socialSecurityNumber?: string;
-  createBy: string;
+  accountSource?: "mechanic" | "self" | string;
+  createdByMechanicId?: string | null;
+  createBy?: string;
   createdBy?: string;
   createdByWorkshopName?: string;
+  createdFrom?: string;
   role?: string;
   active?: boolean;
   createdAt?: any;
   updatedAt?: any;
+  created_at?: any;
+  updated_at?: any;
 }

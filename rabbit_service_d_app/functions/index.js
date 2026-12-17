@@ -2979,7 +2979,7 @@ function buildTrenoopsCustomerWelcomeEmail({
   email,
   password,
 }) {
-  const safeName = escapeHtml(customerName);
+  const safeName = escapeHtml(customerName || "Valued Customer");
   const safeWorkshop = escapeHtml(workshopName || "Trenoops Mechanic Workshop");
   const safeEmail = escapeHtml(email);
   const safePassword = escapeHtml(password);
@@ -2998,7 +2998,7 @@ function buildTrenoopsCustomerWelcomeEmail({
           <td style="padding:32px;">
             <h2 style="margin:0 0 12px 0;font-size:20px;font-weight:700;color:#0f172a;">Welcome, ${safeName}!</h2>
             <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#475569;">
-              Your customer account has been created by <strong>${safeWorkshop}</strong> on the Trenoops Mechanic platform. Use the login credentials below to access your account.
+              Your Trenoops fleet customer account has been created by <strong>${safeWorkshop}</strong>. Use the login credentials below to sign in on the Trenoops web or mobile app.
             </p>
 
             <div style="background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #F96176;border-radius:10px;padding:18px 20px;margin:20px 0;">
@@ -3017,7 +3017,7 @@ function buildTrenoopsCustomerWelcomeEmail({
 
             <div style="background-color:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:12px 16px;margin:18px 0 0 0;">
               <p style="margin:0;font-size:12px;line-height:1.5;color:#065f46;">
-                <strong>Security Tip:</strong> Please sign in with this temporary password and update it from your profile security settings after your first login.
+                <strong>First Sign-In &amp; Security:</strong> When you log in with these credentials for the first time, you will receive an email verification link to confirm your email address. After verifying, please update your temporary password from your profile settings.
               </p>
             </div>
           </td>
@@ -3033,7 +3033,8 @@ function buildTrenoopsCustomerWelcomeEmail({
 }
 
 /**
- * Creates a Customer account (Firebase Auth + global `customers` collection) from the Workshop Owner portal.
+ * Creates a Fleet Customer account (Firebase Auth unverified + `Users` Owner doc + `myCompanies`)
+ * from the Workshop Owner portal.
  * Performs O(1) indexed duplicate checks across Firebase Auth, `Users`, `Mechanics`, and `customers`,
  * generates a random password, and emails the credentials using the Trenoops Mechanic template.
  */
@@ -3066,19 +3067,16 @@ exports.createWorkshopCustomer = functions.https.onCall(
     }
 
     const {
-      name,
       email,
       phoneNumber = "",
     } = data || {};
 
-    const cleanName = String(name || "").trim();
     const rawTrimmedEmail = String(email || "").trim();
     const cleanEmail = rawTrimmedEmail.toLowerCase();
     const cleanPhone = String(phoneNumber || "").trim();
     const companyPayload = buildCustomerRegistrationPayload(data);
 
     if (
-      !cleanName ||
       !cleanEmail ||
       !cleanPhone ||
       !companyPayload.companyName ||
@@ -3118,35 +3116,112 @@ exports.createWorkshopCustomer = functions.https.onCall(
 
     const generatedPassword = generateCustomerPassword(10);
     let userRecord = null;
+    const workshopName = ownerData.workshopName || ownerData.userName || "";
 
     try {
-      // 3. Create Firebase Auth user with generated random password
+      // 3. Create Firebase Auth user (emailVerified stays false; customer verifies on first login)
       userRecord = await admin.auth().createUser({
         email: cleanEmail,
         password: generatedPassword,
-        displayName: cleanName,
+        emailVerified: false,
       });
 
+      const uid = userRecord.uid;
       const now = admin.firestore.FieldValue.serverTimestamp();
-      const customerDoc = {
-        uid: userRecord.uid,
-        name: cleanName,
-        userName: cleanName,
+      const nowDate = new Date();
+
+      const userDocData = {
+        uid: uid,
+        status: "active",
         email: cleanEmail,
-        phoneNumber: cleanPhone,
-        ...companyPayload,
-        createBy: ownerUid,
-        createdBy: ownerUid,
-        createdByWorkshopName:
-          ownerData.workshopName || ownerData.userName || "",
-        role: "customer",
+        email2: "",
         active: true,
+        isAnonymous: false,
+        isGuest: false,
+        isProfileComplete: true,
+        userName: "",
+        name: "",
+        phoneNumber: cleanPhone,
+        telephoneNumber: "",
+        ...companyPayload,
+        licNumber: "",
+        licExpDate: nowDate,
+        dob: nowDate,
+        lastDrugTest: nowDate,
+        dateOfHire: nowDate,
+        dateOfTermination: nowDate,
+        socialSecurity: "",
+        perMileCharge: "",
+        vehicleRange: "",
+        profilePicture:
+          "https://firebasestorage.googleapis.com/v0/b/rabbit-service-d3d90.appspot.com/o/profile.png?alt=media&token=43b149e9-b4ee-458f-8271-5946b77ff658",
+        wallet: 0,
+        created_at: nowDate,
+        updated_at: nowDate,
         createdAt: now,
         updatedAt: now,
+        createdBy: uid,
+        isTeamMember: false,
+        isMultiDeEnable: false,
+        lastAddress: "",
+        isNotificationOn: true,
+        role: "Owner",
+        teamMembers: [],
+        isOwner: true,
+        isManager: false,
+        isDriver: false,
+        isVendor: false,
+        isView: true,
+        isCheque: true,
+        payMode: "",
+        isEdit: true,
+        isDelete: true,
+        isAdd: true,
+        expensesPermission: {
+          view: true,
+          edit: true,
+          add: true,
+        },
+        currentDeviceId: null,
+        accountSource: "mechanic",
+        createdByMechanicId: ownerUid,
+        createdByWorkshopName: workshopName,
+        createdFrom: "mechanic_web",
+        lastLogin: null,
       };
 
-      // 4. Write customer profile into global `customers` collection
-      await db.collection("customers").doc(userRecord.uid).set(customerDoc);
+      // 4. Write customer Fleet Owner profile into `Users` collection + default `myCompanies` subcollection
+      await db.collection("Users").doc(uid).set(userDocData);
+
+      if (companyPayload.companyName) {
+        await db
+          .collection("Users")
+          .doc(uid)
+          .collection("myCompanies")
+          .add({
+            companyName: companyPayload.companyName,
+            dot: companyPayload.dot,
+            mc: companyPayload.mc,
+            nsc: companyPayload.nsc,
+            cvor: companyPayload.cvor,
+            nir: companyPayload.nir,
+            cbsa: companyPayload.cbsa,
+            rfc: companyPayload.rfc,
+            ftp: companyPayload.ftp,
+            voln: companyPayload.voln,
+            abn: companyPayload.abn,
+            hva: companyPayload.hva,
+            address: companyPayload.address,
+            city: companyPayload.city,
+            state: companyPayload.state,
+            country: companyPayload.country,
+            postalCode: companyPayload.postalCode,
+            isDefault: true,
+            isActive: true,
+            created_at: nowDate,
+            updated_at: nowDate,
+          });
+      }
 
       // 5. Email login credentials via Trenoops Mechanic template
       let emailSent = false;
@@ -3158,9 +3233,8 @@ exports.createWorkshopCustomer = functions.https.onCall(
             subject:
               "Welcome to Trenoops Mechanic — Your Customer Login Credentials",
             html: buildTrenoopsCustomerWelcomeEmail({
-              customerName: cleanName,
-              workshopName:
-                ownerData.workshopName || ownerData.userName || "",
+              customerName: companyPayload.companyName || cleanEmail,
+              workshopName,
               email: cleanEmail,
               password: generatedPassword,
             }),
@@ -3181,11 +3255,11 @@ exports.createWorkshopCustomer = functions.https.onCall(
       return {
         success: true,
         alreadyExists: false,
-        customerId: userRecord.uid,
+        customerId: uid,
         emailSent,
         message: emailSent
-          ? `Customer ${cleanName} created and login credentials sent to ${cleanEmail}.`
-          : `Customer ${cleanName} created successfully (email delivery not configured).`,
+          ? `Customer ${companyPayload.companyName} created and login credentials sent to ${cleanEmail}.`
+          : `Customer ${companyPayload.companyName} created successfully (email delivery not configured).`,
       };
     } catch (err) {
       // Roll back Auth user if Firestore persistence failed
@@ -3216,7 +3290,8 @@ exports.createWorkshopCustomer = functions.https.onCall(
 );
 
 /**
- * Updates an existing Customer record (and Auth email/displayName if changed).
+ * Updates an existing Customer record in `Users` (or legacy `customers`),
+ * syncs its default `myCompanies` entry, and updates Auth email if changed.
  */
 exports.updateWorkshopCustomer = functions.https.onCall(
   async (data, context) => {
@@ -3245,7 +3320,6 @@ exports.updateWorkshopCustomer = functions.https.onCall(
     }
 
     const cleanCustomerId = String(data?.customerId || "").trim();
-    const cleanName = String(data?.name || "").trim();
     const rawTrimmedEmail = String(data?.email || "").trim();
     const cleanEmail = rawTrimmedEmail.toLowerCase();
     const cleanPhone = String(data?.phoneNumber || "").trim();
@@ -3259,7 +3333,6 @@ exports.updateWorkshopCustomer = functions.https.onCall(
     }
 
     if (
-      !cleanName ||
       !cleanEmail ||
       !cleanPhone ||
       !companyPayload.companyName ||
@@ -3282,15 +3355,30 @@ exports.updateWorkshopCustomer = functions.https.onCall(
       );
     }
 
-    const customerRef = db.collection("customers").doc(cleanCustomerId);
-    const customerSnap = await customerRef.get();
+    let customerRef = db.collection("Users").doc(cleanCustomerId);
+    let customerSnap = await customerRef.get();
+    let isLegacyCollection = false;
+
     if (!customerSnap.exists) {
-      throw new functions.https.HttpsError("not-found", "Customer not found.");
+      const legacyRef = db.collection("customers").doc(cleanCustomerId);
+      const legacySnap = await legacyRef.get();
+      if (!legacySnap.exists) {
+        throw new functions.https.HttpsError(
+          "not-found",
+          "Customer not found."
+        );
+      }
+      customerRef = legacyRef;
+      customerSnap = legacySnap;
+      isLegacyCollection = true;
     }
 
     const existingCustomer = customerSnap.data() || {};
     const recordCreator =
-      existingCustomer.createBy || existingCustomer.createdBy || "";
+      existingCustomer.createdByMechanicId ||
+      existingCustomer.createBy ||
+      existingCustomer.createdBy ||
+      "";
     if (recordCreator !== ownerUid) {
       throw new functions.https.HttpsError(
         "permission-denied",
@@ -3321,33 +3409,83 @@ exports.updateWorkshopCustomer = functions.https.onCall(
     }
 
     try {
-      const authUpdate = { displayName: cleanName };
       if (emailChanged) {
-        authUpdate.email = cleanEmail;
+        await admin
+          .auth()
+          .updateUser(cleanCustomerId, {
+            email: cleanEmail,
+            emailVerified: false,
+          })
+          .catch((err) => {
+            if (err && err.code === "auth/email-already-exists") {
+              throw err;
+            }
+            if (err && err.code !== "auth/user-not-found") {
+              throw err;
+            }
+          });
       }
-      await admin.auth().updateUser(cleanCustomerId, authUpdate).catch((err) => {
-        if (err && err.code === "auth/email-already-exists") {
-          throw err;
-        }
-        if (err && err.code !== "auth/user-not-found") {
-          throw err;
-        }
-      });
 
+      const nowDate = new Date();
       await customerRef.update({
-        name: cleanName,
-        userName: cleanName,
         email: cleanEmail,
         phoneNumber: cleanPhone,
         ...companyPayload,
+        updated_at: nowDate,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
+
+      if (!isLegacyCollection && companyPayload.companyName) {
+        const defaultCompanySnap = await db
+          .collection("Users")
+          .doc(cleanCustomerId)
+          .collection("myCompanies")
+          .where("isDefault", "==", true)
+          .limit(1)
+          .get();
+
+        const companyUpdatePayload = {
+          companyName: companyPayload.companyName,
+          dot: companyPayload.dot,
+          mc: companyPayload.mc,
+          nsc: companyPayload.nsc,
+          cvor: companyPayload.cvor,
+          nir: companyPayload.nir,
+          cbsa: companyPayload.cbsa,
+          rfc: companyPayload.rfc,
+          ftp: companyPayload.ftp,
+          voln: companyPayload.voln,
+          abn: companyPayload.abn,
+          hva: companyPayload.hva,
+          address: companyPayload.address,
+          city: companyPayload.city,
+          state: companyPayload.state,
+          country: companyPayload.country,
+          postalCode: companyPayload.postalCode,
+          updated_at: nowDate,
+        };
+
+        if (!defaultCompanySnap.empty) {
+          await defaultCompanySnap.docs[0].ref.update(companyUpdatePayload);
+        } else {
+          await db
+            .collection("Users")
+            .doc(cleanCustomerId)
+            .collection("myCompanies")
+            .add({
+              ...companyUpdatePayload,
+              isDefault: true,
+              isActive: true,
+              created_at: nowDate,
+            });
+        }
+      }
 
       return {
         success: true,
         alreadyExists: false,
         customerId: cleanCustomerId,
-        message: `Customer ${cleanName} updated successfully.`,
+        message: `Customer ${companyPayload.companyName} updated successfully.`,
       };
     } catch (err) {
       if (err && err.code === "auth/email-already-exists") {

@@ -517,6 +517,9 @@ const Signup: React.FC = () => {
           add: true,
         },
         currentDeviceId: null,
+        accountSource: "self",
+        createdByMechanicId: null,
+        createdByWorkshopName: "",
         createdFrom: "web",
         lastLogin: new Date(),
       };

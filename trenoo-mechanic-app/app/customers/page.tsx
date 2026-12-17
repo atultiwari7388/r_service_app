@@ -50,7 +50,6 @@ import { formatLocationTitleCase, formatUSPhoneNumber } from "@/lib/utils";
 import toast from "react-hot-toast";
 
 interface CustomerFormState {
-  name: string;
   email: string;
   phoneNumber: string;
   companyName: string;
@@ -73,7 +72,6 @@ interface CustomerFormState {
 }
 
 const INITIAL_FORM_STATE: CustomerFormState = {
-  name: "",
   email: "",
   phoneNumber: "",
   companyName: "",
@@ -103,13 +101,22 @@ interface EmailCheckResult {
   checkedEmail: string;
 }
 
+function getTimestampMillis(value: any): number {
+  if (!value) return 0;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.seconds === "number") return value.seconds * 1000;
+  const parsed = new Date(value).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
 export default function CustomersPage() {
   const auth = useAuth();
   const currentUser = auth?.user;
   const mechanicProfile = auth?.mechanicProfile;
   const isMember = isTeamMemberProfile(mechanicProfile);
 
-  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [usersCustomers, setUsersCustomers] = useState<CustomerRecord[]>([]);
+  const [legacyCustomers, setLegacyCustomers] = useState<CustomerRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCityFilter, setSelectedCityFilter] = useState("All");
@@ -134,6 +141,8 @@ export default function CustomersPage() {
   const [viewingCustomer, setViewingCustomer] =
     useState<CustomerRecord | null>(null);
 
+  // Listen to `Users` where `createdByMechanicId == currentUser.uid`
+  // plus legacy `customers` where `createBy == currentUser.uid` during transition
   useEffect(() => {
     if (!currentUser?.uid || isMember) {
       setLoading(false);
@@ -141,11 +150,19 @@ export default function CustomersPage() {
     }
 
     setLoading(true);
-    const customersRef = collection(db, "customers");
-    const q = query(customersRef, where("createBy", "==", currentUser.uid));
+    let usersLoaded = false;
+    let legacyLoaded = false;
+    const finishIfReady = () => {
+      if (usersLoaded && legacyLoaded) {
+        setLoading(false);
+      }
+    };
 
-    const unsubscribe = onSnapshot(
-      q,
+    const unsubUsers = onSnapshot(
+      query(
+        collection(db, "Users"),
+        where("createdByMechanicId", "==", currentUser.uid)
+      ),
       (snapshot) => {
         const list: CustomerRecord[] = [];
         snapshot.forEach((docSnap) => {
@@ -154,25 +171,58 @@ export default function CustomersPage() {
             uid: docSnap.id,
           });
         });
-
-        list.sort((a, b) => {
-          const aTime = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
-          const bTime = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
-          return bTime - aTime;
-        });
-
-        setCustomers(list);
-        setLoading(false);
+        setUsersCustomers(list);
+        usersLoaded = true;
+        finishIfReady();
       },
       (err) => {
-        console.error("Error fetching customers:", err);
-        toast.error("Failed to load customers");
-        setLoading(false);
+        console.error("Error fetching Users customers:", err);
+        usersLoaded = true;
+        finishIfReady();
       }
     );
 
-    return () => unsubscribe();
+    const unsubLegacy = onSnapshot(
+      query(
+        collection(db, "customers"),
+        where("createBy", "==", currentUser.uid)
+      ),
+      (snapshot) => {
+        const list: CustomerRecord[] = [];
+        snapshot.forEach((docSnap) => {
+          list.push({
+            ...(docSnap.data() as CustomerRecord),
+            uid: docSnap.id,
+          });
+        });
+        setLegacyCustomers(list);
+        legacyLoaded = true;
+        finishIfReady();
+      },
+      () => {
+        legacyLoaded = true;
+        finishIfReady();
+      }
+    );
+
+    return () => {
+      unsubUsers();
+      unsubLegacy();
+    };
   }, [currentUser?.uid, isMember]);
+
+  const customers = useMemo(() => {
+    const merged = new Map<string, CustomerRecord>();
+    legacyCustomers.forEach((c) => merged.set(c.uid, c));
+    usersCustomers.forEach((c) => merged.set(c.uid, c));
+    return Array.from(merged.values()).sort((a, b) => {
+      const aTime =
+        getTimestampMillis(a.createdAt) || getTimestampMillis(a.created_at);
+      const bTime =
+        getTimestampMillis(b.createdAt) || getTimestampMillis(b.created_at);
+      return bTime - aTime;
+    });
+  }, [usersCustomers, legacyCustomers]);
 
   const operatingCities = useMemo(() => {
     return Array.from(
@@ -194,10 +244,11 @@ export default function CustomersPage() {
       if (!q) return true;
 
       return [
+        c.companyName,
         c.name,
+        c.userName,
         c.email,
         c.phoneNumber,
-        c.companyName,
         c.dot,
         c.mc,
         cityFormatted,
@@ -217,7 +268,7 @@ export default function CustomersPage() {
   };
 
   /**
-   * Queries Users, Mechanics, and customers (O(1) indexed limit(1)/limit(2))
+   * Queries Users, Mechanics, and customers (O(1) indexed limit(2))
    * to verify whether an email is already registered anywhere in the database.
    */
   const verifyEmailUniqueness = useCallback(
@@ -255,7 +306,9 @@ export default function CustomersPage() {
         checkedEmail: normalized,
       });
 
-      const queryCollectionByEmail = async (colName: string): Promise<boolean> => {
+      const queryCollectionByEmail = async (
+        colName: string
+      ): Promise<boolean> => {
         const lowerSnap = await getDocs(
           query(
             collection(db, colName),
@@ -293,12 +346,12 @@ export default function CustomersPage() {
           return { exists: false, existingIn: null };
         }
 
-        const matchedCollection = inCustomers
-          ? "customers"
-          : inUsers
+        const matchedCollection = inUsers
           ? "Users"
           : inMechanics
           ? "Mechanics"
+          : inCustomers
+          ? "customers"
           : null;
 
         if (matchedCollection) {
@@ -322,7 +375,6 @@ export default function CustomersPage() {
         });
         return { exists: false, existingIn: null };
       } catch (clientErr) {
-        // Fallback to server callable if client rules restrict any collection read
         try {
           const checkFn = httpsCallable(
             functions,
@@ -365,7 +417,11 @@ export default function CustomersPage() {
             callableErr
           );
           if (seq === emailCheckSeqRef.current) {
-            setEmailCheck({ status: "idle", existingIn: null, checkedEmail: "" });
+            setEmailCheck({
+              status: "idle",
+              existingIn: null,
+              checkedEmail: "",
+            });
           }
           return { exists: false, existingIn: null };
         }
@@ -412,7 +468,6 @@ export default function CustomersPage() {
   const handleOpenEditModal = (customer: CustomerRecord) => {
     setEditingCustomer(customer);
     setFormState({
-      name: customer.name || customer.userName || "",
       email: customer.email || "",
       phoneNumber: customer.phoneNumber || "",
       companyName: customer.companyName || "",
@@ -450,7 +505,6 @@ export default function CustomersPage() {
     e.preventDefault();
     if (isSubmitting) return;
 
-    const cleanName = formState.name.trim();
     const cleanEmail = formState.email.trim().toLowerCase();
     const cleanPhone = formState.phoneNumber.trim();
     const cleanCompany = formState.companyName.trim();
@@ -460,7 +514,6 @@ export default function CustomersPage() {
     const cleanCountry = formState.country.trim() || "USA";
 
     if (
-      !cleanName ||
       !cleanEmail ||
       !cleanPhone ||
       !cleanCompany ||
@@ -497,7 +550,6 @@ export default function CustomersPage() {
     );
 
     const payload = {
-      name: cleanName,
       email: cleanEmail,
       phoneNumber: cleanPhone,
       companyName: cleanCompany,
@@ -550,8 +602,8 @@ export default function CustomersPage() {
       toast.success(
         data.message ||
           (isEditing
-            ? `Customer ${cleanName} updated successfully!`
-            : `Customer ${cleanName} created successfully!`),
+            ? `Customer ${cleanCompany} updated successfully!`
+            : `Customer ${cleanCompany} created successfully!`),
         { id: toastId, duration: 5000 }
       );
       setFormState(INITIAL_FORM_STATE);
@@ -674,7 +726,7 @@ export default function CustomersPage() {
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Search by name, company, email, DOT, MC, or city..."
+              placeholder="Search by company, email, phone, DOT, MC, or city..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:border-[#F96176] transition"
@@ -780,10 +832,14 @@ export default function CustomersPage() {
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-xs sm:text-sm">
                   {filteredCustomers.map((customer) => {
-                    const displayName =
-                      customer.name || customer.userName || "Customer";
+                    const displayLabel =
+                      customer.companyName ||
+                      customer.userName ||
+                      customer.name ||
+                      customer.email ||
+                      "Customer";
                     const initials =
-                      displayName
+                      displayLabel
                         .split(" ")
                         .filter(Boolean)
                         .slice(0, 2)
@@ -811,10 +867,10 @@ export default function CustomersPage() {
                               {initials}
                             </div>
                             <div className="min-w-0">
-                              <p className="font-bold text-gray-900 truncate max-w-[180px]">
-                                {displayName}
+                              <p className="font-bold text-gray-900 truncate max-w-[200px]">
+                                {displayLabel}
                               </p>
-                              <p className="text-[11px] text-gray-500 truncate max-w-[200px] flex items-center gap-1">
+                              <p className="text-[11px] text-gray-500 truncate max-w-[210px] flex items-center gap-1">
                                 <Mail className="w-3 h-3 shrink-0 text-gray-400" />
                                 {customer.email}
                               </p>
@@ -922,7 +978,7 @@ export default function CustomersPage() {
           </div>
         )}
 
-        {/* ADD / EDIT CUSTOMER MODAL (Matches rabbit-web-app /sign-up fields without password input) */}
+        {/* ADD / EDIT CUSTOMER MODAL (Matches rabbit-web-app /sign-up without name & password inputs) */}
         {isFormModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
             <div className="bg-white rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl border border-gray-100 my-8">
@@ -945,8 +1001,8 @@ export default function CustomersPage() {
                     </h2>
                     <p className="text-xs text-gray-500">
                       {editingCustomer
-                        ? "Update customer personal and company details."
-                        : "A random password will be generated and emailed to the customer automatically."}
+                        ? "Update customer contact and company details."
+                        : "A random password will be generated and emailed automatically. Customer will verify their email on first login."}
                     </p>
                   </div>
                 </div>
@@ -975,27 +1031,12 @@ export default function CustomersPage() {
                         Personal Details
                       </h3>
                       <p className="text-[11px] text-gray-500">
-                        Customer profile and contact information
+                        Customer login email and phone contact
                       </p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* Full Name */}
-                    <div className="sm:col-span-2 space-y-1.5">
-                      <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
-                        Full Name <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={formState.name}
-                        onChange={(e) => updateField("name", e.target.value)}
-                        placeholder="John Doe"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50/70 text-sm text-gray-900 focus:bg-white focus:border-[#F96176] focus:outline-none transition"
-                      />
-                    </div>
-
                     {/* Email Address */}
                     <div className="space-y-1.5">
                       <label className="block font-bold text-gray-700 uppercase tracking-wider text-[11px]">
@@ -1027,14 +1068,19 @@ export default function CustomersPage() {
                       {emailCheck.status === "checking" && (
                         <p className="text-[11px] text-gray-500 flex items-center gap-1.5">
                           <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Checking email across Users, Mechanics &amp; Customers...</span>
+                          <span>
+                            Checking email across Users, Mechanics &amp;
+                            Customers...
+                          </span>
                         </p>
                       )}
                       {emailCheck.status === "exists" && (
                         <p className="text-[11px] font-semibold text-rose-600 flex items-center gap-1.5">
                           <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                           <span>
-                            Already registered in {emailCheck.existingIn || "database"}. Please use another email.
+                            Already registered in{" "}
+                            {emailCheck.existingIn || "database"}. Please use
+                            another email.
                           </span>
                         </p>
                       )}
@@ -1263,7 +1309,9 @@ export default function CustomersPage() {
                           <Plus className="w-4 h-4" />
                         )}
                         <span>
-                          {editingCustomer ? "Update Customer" : "Create Customer"}
+                          {editingCustomer
+                            ? "Update Customer"
+                            : "Create Customer"}
                         </span>
                       </>
                     )}
@@ -1281,10 +1329,13 @@ export default function CustomersPage() {
               <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between bg-gradient-to-r from-rose-50/60 to-white">
                 <div>
                   <h3 className="text-lg font-bold text-gray-900">
-                    {viewingCustomer.name || viewingCustomer.userName}
+                    {viewingCustomer.companyName ||
+                      viewingCustomer.userName ||
+                      viewingCustomer.name ||
+                      viewingCustomer.email}
                   </h3>
                   <p className="text-xs text-gray-500">
-                    {viewingCustomer.companyName || viewingCustomer.email}
+                    {viewingCustomer.email}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1317,14 +1368,6 @@ export default function CustomersPage() {
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <DetailItem
-                      label="Full Name"
-                      value={
-                        viewingCustomer.name ||
-                        viewingCustomer.userName ||
-                        "N/A"
-                      }
-                    />
-                    <DetailItem
                       label="Email Address"
                       value={viewingCustomer.email || "N/A"}
                     />
@@ -1334,6 +1377,22 @@ export default function CustomersPage() {
                         viewingCustomer.phoneNumber
                           ? formatUSPhoneNumber(viewingCustomer.phoneNumber)
                           : "N/A"
+                      }
+                    />
+                    <DetailItem
+                      label="Account Source"
+                      value={
+                        viewingCustomer.accountSource === "mechanic"
+                          ? "Mechanic Created"
+                          : viewingCustomer.accountSource || "Mechanic Created"
+                      }
+                    />
+                    <DetailItem
+                      label="Full Name"
+                      value={
+                        viewingCustomer.userName ||
+                        viewingCustomer.name ||
+                        "Not Set (Blank)"
                       }
                     />
                   </div>
