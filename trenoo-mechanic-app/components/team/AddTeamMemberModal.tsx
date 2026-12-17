@@ -309,14 +309,15 @@ export default function AddTeamMemberModal({
       return;
     }
 
-    const parsedLat =
-      latitude.trim() !== "" && Number.isFinite(Number(latitude))
-        ? Number(latitude)
-        : 0;
-    const parsedLng =
-      longitude.trim() !== "" && Number.isFinite(Number(longitude))
-        ? Number(longitude)
-        : 0;
+    // Latitude & Longitude commented out for now — store blank value
+    // const parsedLat =
+    //   latitude.trim() !== "" && Number.isFinite(Number(latitude))
+    //     ? Number(latitude)
+    //     : 0;
+    // const parsedLng =
+    //   longitude.trim() !== "" && Number.isFinite(Number(longitude))
+    //     ? Number(longitude)
+    //     : 0;
 
     setIsSubmitting(true);
 
@@ -332,8 +333,8 @@ export default function AddTeamMemberModal({
         address: formattedAddress.trim() || `${trimmedCity}, ${trimmedState} USA`,
         postalCode: postalCode.trim(),
         country: "USA",
-        latitude: parsedLat,
-        longitude: parsedLng,
+        latitude: "",
+        longitude: "",
         perHCharge: parsedRate,
         selectedServices,
         selectedVehicles: assignedVehicles,
@@ -344,36 +345,42 @@ export default function AddTeamMemberModal({
       const memberUid = result?.data?.memberUid;
 
       if (result?.data?.success) {
-        // Direct client-side sync to guarantee vehicle assignments in subcollection
-        if (memberUid && effectiveOwnerId && assignedVehicles.length > 0) {
-          const now = new Date();
-          for (const vId of assignedVehicles) {
-            const vData = availableVehicles.find((v) => v.id === vId);
-            if (vData) {
-              await updateDoc(
-                doc(db, "Mechanics", effectiveOwnerId, "Vehicles", vId),
-                {
-                  assignedTo: memberUid,
-                  assignedMemberName: trimmedName,
-                  assigned_at: now,
-                }
-              ).catch(() => {});
+        // Guarantee blank location coordinates and sync assigned vehicles
+        if (memberUid) {
+          if (effectiveOwnerId && assignedVehicles.length > 0) {
+            const now = new Date();
+            for (const vId of assignedVehicles) {
+              const vData = availableVehicles.find((v) => v.id === vId);
+              if (vData) {
+                await updateDoc(
+                  doc(db, "Mechanics", effectiveOwnerId, "Vehicles", vId),
+                  {
+                    assignedTo: memberUid,
+                    assignedMemberName: trimmedName,
+                    assigned_at: now,
+                  }
+                ).catch(() => {});
 
-              await setDoc(
-                doc(db, "Mechanics", memberUid, "Vehicles", vId),
-                {
-                  ...vData,
-                  assignedTo: memberUid,
-                  assignedMemberName: trimmedName,
-                  assigned_at: now,
-                },
-                { merge: true }
-              ).catch(() => {});
+                await setDoc(
+                  doc(db, "Mechanics", memberUid, "Vehicles", vId),
+                  {
+                    ...vData,
+                    assignedTo: memberUid,
+                    assignedMemberName: trimmedName,
+                    assigned_at: now,
+                  },
+                  { merge: true }
+                ).catch(() => {});
+              }
             }
           }
 
           await updateDoc(doc(db, "Mechanics", memberUid), {
             assignedVehicles: assignedVehicles,
+            location: {
+              latitude: "",
+              longitude: "",
+            },
           }).catch(() => {});
         }
 
@@ -592,7 +599,8 @@ export default function AddTeamMemberModal({
               </div>
             </div>
 
-            {/* Optional GPS Coordinates */}
+            {/* Optional GPS Coordinates (Commented out for now; storing blank value in database) */}
+            {/*
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div>
                 <label className="block text-[11px] font-semibold text-gray-600 mb-1">
@@ -621,6 +629,7 @@ export default function AddTeamMemberModal({
                 />
               </div>
             </div>
+            */}
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1.5">

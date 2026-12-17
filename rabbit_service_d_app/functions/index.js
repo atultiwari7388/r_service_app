@@ -463,13 +463,17 @@ exports.createMechanicTeamMember = functions.https.onCall(
         languages: ownerData.languages || { English: true },
         location: {
           latitude:
-            typeof data.latitude === "number"
+            data.latitude === ""
+              ? ""
+              : typeof data.latitude === "number"
               ? data.latitude
-              : ownerData.location?.latitude || 0,
+              : ownerData.location?.latitude ?? "",
           longitude:
-            typeof data.longitude === "number"
+            data.longitude === ""
+              ? ""
+              : typeof data.longitude === "number"
               ? data.longitude
-              : ownerData.location?.longitude || 0,
+              : ownerData.location?.longitude ?? "",
         },
         profilePicture:
           "https://firebasestorage.googleapis.com/v0/b/rabbit-service-d3d90.appspot.com/o/profile.png?alt=media&token=43b149e9-b4ee-458f-8271-5946b77ff658",
@@ -747,8 +751,8 @@ exports.updateMechanicTeamMember = functions.https.onCall(
       if (typeof isEnabled === "boolean") updateData.isEnabled = isEnabled;
       if (typeof active === "boolean") updateData.active = active;
       if (
-        typeof data.latitude === "number" &&
-        typeof data.longitude === "number"
+        (typeof data.latitude === "number" || data.latitude === "") &&
+        (typeof data.longitude === "number" || data.longitude === "")
       ) {
         updateData.location = {
           latitude: data.latitude,

@@ -75,8 +75,9 @@ export default function EditTeamMemberModal({
   const [baseState, setBaseState] = useState("TX");
   const [formattedAddress, setFormattedAddress] = useState("");
   const [postalCode, setPostalCode] = useState("");
-  const [latitude, setLatitude] = useState<number>(32.7767);
-  const [longitude, setLongitude] = useState<number>(-96.797);
+  // Latitude & Longitude commented out for now — store blank value
+  // const [latitude, setLatitude] = useState<string>("");
+  // const [longitude, setLongitude] = useState<string>("");
 
   const [perHCharge, setPerHCharge] = useState<number>(55);
   const [newPassword, setNewPassword] = useState("");
@@ -135,10 +136,10 @@ export default function EditTeamMemberModal({
       setPlaceQuery(addr);
       setPostalCode(member.postalCode || "");
 
-      if (member.location?.latitude && member.location?.longitude) {
-        setLatitude(member.location.latitude);
-        setLongitude(member.location.longitude);
-      }
+      // if (member.location?.latitude && member.location?.longitude) {
+      //   setLatitude(member.location.latitude);
+      //   setLongitude(member.location.longitude);
+      // }
 
       setPerHCharge(member.perHourCharge || (member as any).perHCharge || 55);
       setAllowDirectJobAcceptance(member.allowDirectJobAcceptance ?? false);
@@ -233,8 +234,8 @@ export default function EditTeamMemberModal({
         baseState: baseState.trim(),
         address: formattedAddress.trim() || `${baseCity}, ${baseState} USA`,
         postalCode: postalCode.trim(),
-        latitude: Number(latitude) || 0,
-        longitude: Number(longitude) || 0,
+        latitude: "",
+        longitude: "",
         perHCharge: Number(perHCharge) || 0,
         selectedServices,
         selectedVehicles: assignedVehicles,
@@ -292,9 +293,13 @@ export default function EditTeamMemberModal({
           }
         }
 
-        // Update member document assignedVehicles field
+        // Update member document assignedVehicles & blank location fields
         await updateDoc(doc(db, "Mechanics", member.uid), {
           assignedVehicles: assignedVehicles,
+          location: {
+            latitude: "",
+            longitude: "",
+          },
         }).catch(() => {});
       }
 
@@ -507,7 +512,8 @@ export default function EditTeamMemberModal({
               </div>
             </div>
 
-            {/* Optional GPS Coordinates */}
+            {/* Optional GPS Coordinates (Commented out for now; storing blank value in database) */}
+            {/*
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div>
                 <label className="block text-[11px] font-semibold text-gray-600 mb-1">
@@ -536,6 +542,7 @@ export default function EditTeamMemberModal({
                 />
               </div>
             </div>
+            */}
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1.5">
