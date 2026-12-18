@@ -50,6 +50,8 @@ export default function LandingNavbar() {
           behavior: "smooth",
           block: targetId.includes("download") ? "center" : "start",
         });
+      } else {
+        window.location.href = `/${href}`;
       }
     }
   };

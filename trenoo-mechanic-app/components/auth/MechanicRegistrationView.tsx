@@ -613,30 +613,32 @@ export function MechanicRegistrationView({
             <p className="text-xs text-gray-700 leading-relaxed max-w-md mx-auto">
               By continuing, you agree to our{" "}
               <a
-                href="#terms"
-                onClick={(e) => {
-                  e.preventDefault();
-                  alert(
-                    "Terms of Services: Treno Mechanic platform usage policies."
-                  );
-                }}
+                href="/terms-and-conditions"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="font-medium text-[#F96176] hover:underline cursor-pointer"
               >
                 Terms of Services
-              </a>{" "}
-              and{" "}
+              </a>
+              ,{" "}
               <a
-                href="#privacy"
-                onClick={(e) => {
-                  e.preventDefault();
-                  alert(
-                    "Privacy Policy: We protect your personal and location data."
-                  );
-                }}
+                href="/privacy-policy"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="font-medium text-[#F96176] hover:underline cursor-pointer"
               >
-                Privacy Policy.
+                Privacy Policy
               </a>
+              , and{" "}
+              <a
+                href="/suspension-policy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-[#F96176] hover:underline cursor-pointer"
+              >
+                Suspension Policy
+              </a>
+              .
             </p>
           </div>
 

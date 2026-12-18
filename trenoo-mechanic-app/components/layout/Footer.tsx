@@ -11,7 +11,7 @@ export default function Footer() {
   return (
     <footer className="bg-white text-gray-600 pt-12 pb-8 border-t border-gray-200 select-none">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10 pb-10 border-b border-gray-200">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8 pb-10 border-b border-gray-200">
           {/* Brand & Fleet Mission */}
           <div className="space-y-4">
             <Link href="/" className="inline-flex items-center group">
@@ -102,6 +102,47 @@ export default function Footer() {
             </ul>
           </div>
 
+          {/* Quick Links (Legal & Policies) */}
+          <div>
+            <h4 className="text-gray-900 text-xs font-extrabold uppercase tracking-wider mb-4 border-l-2 border-[#F96176] pl-2.5">
+              Quick Links
+            </h4>
+            <ul className="space-y-2 text-xs sm:text-sm">
+              <li>
+                <Link
+                  href="/"
+                  className="text-gray-600 hover:text-[#F96176] transition-colors"
+                >
+                  Home
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/privacy-policy"
+                  className="text-gray-600 hover:text-[#F96176] transition-colors"
+                >
+                  Privacy Policy
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/terms-and-conditions"
+                  className="text-gray-600 hover:text-[#F96176] transition-colors"
+                >
+                  Terms and Conditions
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/suspension-policy"
+                  className="text-gray-600 hover:text-[#F96176] transition-colors"
+                >
+                  Suspension Policy
+                </Link>
+              </li>
+            </ul>
+          </div>
+
           {/* Exact Address, Phone, Email */}
           <div>
             <h4 className="text-gray-900 text-xs font-extrabold uppercase tracking-wider mb-4 border-l-2 border-amber-500 pl-2.5">
@@ -162,9 +203,19 @@ export default function Footer() {
           <p className="font-medium text-gray-600">
             {copyright}
           </p>
-          <div className="flex items-center gap-4 text-gray-400">
-            <span>{contact.address}</span>
+          <div className="flex flex-wrap items-center justify-center gap-3 text-gray-400">
+            <Link href="/privacy-policy" className="hover:text-gray-700">
+              Privacy Policy
+            </Link>
             <span>•</span>
+            <Link href="/terms-and-conditions" className="hover:text-gray-700">
+              Terms &amp; Conditions
+            </Link>
+            <span>•</span>
+            <Link href="/suspension-policy" className="hover:text-gray-700">
+              Suspension Policy
+            </Link>
+            <span className="hidden sm:inline">•</span>
             <a
               href={contact.whatsappUrl}
               target="_blank"
