@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@/contexts/AuthContexts";
 import { db } from "@/lib/firebase";
 import { LoadingIndicator } from "@/utils/LoadinIndicator";
 import { doc, getDoc } from "firebase/firestore";
@@ -16,6 +17,9 @@ import {
 } from "react-icons/fa";
 
 const Footer: React.FC = () => {
+  const auth = useAuth();
+  const showAuthButtons =
+    auth?.user === null || auth?.user?.isAnonymous === true;
   const [isLoading, setIsLoading] = useState(false);
   const [contactInfo, setContactInfo] = useState<{
     contactMail?: string;
@@ -150,6 +154,22 @@ const Footer: React.FC = () => {
                 </Link>
               </li>
             </ul>
+            {showAuthButtons && (
+              <div className="flex flex-wrap gap-2.5 mt-4">
+                <Link
+                  href="/login"
+                  className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#F96176] hover:bg-[#e14a60] text-white text-xs font-semibold transition shadow-xs"
+                >
+                  Login
+                </Link>
+                <Link
+                  href="/sign-up"
+                  className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#58BB87] hover:bg-[#49a373] text-white text-xs font-semibold transition shadow-xs"
+                >
+                  Register Account
+                </Link>
+              </div>
+            )}
           </div>
           {/* Newsletter Section */}
           <div>

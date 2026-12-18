@@ -2885,7 +2885,9 @@ async function checkEmailRegisteredAcrossCollections(
   const authCheckPromise = admin
     .auth()
     .getUserByEmail(cleanEmail)
-    .then((userRecord) => (excludeUid && userRecord.uid === excludeUid ? false : true))
+    .then((userRecord) =>
+      excludeUid && userRecord.uid === excludeUid ? false : true
+    )
     .catch((err) => {
       if (err && err.code === "auth/user-not-found") return false;
       throw err;
@@ -3066,10 +3068,7 @@ exports.createWorkshopCustomer = functions.https.onCall(
       );
     }
 
-    const {
-      email,
-      phoneNumber = "",
-    } = data || {};
+    const { email, phoneNumber = "" } = data || {};
 
     const rawTrimmedEmail = String(email || "").trim();
     const cleanEmail = rawTrimmedEmail.toLowerCase();
@@ -3194,33 +3193,29 @@ exports.createWorkshopCustomer = functions.https.onCall(
       await db.collection("Users").doc(uid).set(userDocData);
 
       if (companyPayload.companyName) {
-        await db
-          .collection("Users")
-          .doc(uid)
-          .collection("myCompanies")
-          .add({
-            companyName: companyPayload.companyName,
-            dot: companyPayload.dot,
-            mc: companyPayload.mc,
-            nsc: companyPayload.nsc,
-            cvor: companyPayload.cvor,
-            nir: companyPayload.nir,
-            cbsa: companyPayload.cbsa,
-            rfc: companyPayload.rfc,
-            ftp: companyPayload.ftp,
-            voln: companyPayload.voln,
-            abn: companyPayload.abn,
-            hva: companyPayload.hva,
-            address: companyPayload.address,
-            city: companyPayload.city,
-            state: companyPayload.state,
-            country: companyPayload.country,
-            postalCode: companyPayload.postalCode,
-            isDefault: true,
-            isActive: true,
-            created_at: nowDate,
-            updated_at: nowDate,
-          });
+        await db.collection("Users").doc(uid).collection("myCompanies").add({
+          companyName: companyPayload.companyName,
+          dot: companyPayload.dot,
+          mc: companyPayload.mc,
+          nsc: companyPayload.nsc,
+          cvor: companyPayload.cvor,
+          nir: companyPayload.nir,
+          cbsa: companyPayload.cbsa,
+          rfc: companyPayload.rfc,
+          ftp: companyPayload.ftp,
+          voln: companyPayload.voln,
+          abn: companyPayload.abn,
+          hva: companyPayload.hva,
+          address: companyPayload.address,
+          city: companyPayload.city,
+          state: companyPayload.state,
+          country: companyPayload.country,
+          postalCode: companyPayload.postalCode,
+          isDefault: true,
+          isActive: true,
+          created_at: nowDate,
+          updated_at: nowDate,
+        });
       }
 
       // 5. Email login credentials via Trenoops Mechanic template
