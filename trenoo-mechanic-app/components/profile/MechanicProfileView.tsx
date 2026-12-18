@@ -33,6 +33,9 @@ import {
 } from "lucide-react";
 import { useMechanicProfile } from "@/lib/hooks/useMechanicProfile";
 import Link from "next/link";
+import { collection, onSnapshot, query, where } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { JobSettlement, summarizeSettlements } from "@/lib/commission";
 import { isTeamMemberProfile } from "@/lib/jobWorkflow";
 
 // Strict MM/DD/YYYY Date Formatter
@@ -139,6 +142,29 @@ export default function MechanicProfileView() {
   const [showCurrentPw, setShowCurrentPw] = useState(false);
   const [showNewPw, setShowNewPw] = useState(false);
   const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const [settlementRows, setSettlementRows] = useState<JobSettlement[]>([]);
+
+  useEffect(() => {
+    if (!user?.uid || isMember) return;
+    const q = query(
+      collection(db, "jobSettlements"),
+      where("workshopOwnerId", "==", user.uid)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setSettlementRows(
+          snap.docs.map((d) => ({ ...(d.data() as JobSettlement), id: d.id }))
+        );
+      },
+      (err) => console.error("Profile settlement listener error:", err)
+    );
+    return () => unsub();
+  }, [user?.uid, isMember]);
+
+  const settlementSummary = summarizeSettlements(settlementRows);
+  const availablePayout = settlementSummary.netPosition;
+  const pendingJobCompletion = settlementSummary.pendingJobCompletion;
 
   const renewalDate = getRenewalDate(subscription);
   const daysRemaining = getDaysRemaining(renewalDate);
@@ -337,18 +363,36 @@ export default function MechanicProfileView() {
             )}
 
             {/* Wallet Box */}
-            <div className="flex items-center gap-3 bg-emerald-50 px-4 py-2.5 rounded-2xl border border-emerald-200/80 shadow-2xs">
-              <div className="p-2 rounded-xl bg-emerald-100 text-[#58BB87]">
-                <Wallet className="w-5 h-5" />
+            <div className="bg-emerald-50 px-4 py-3 rounded-2xl border border-emerald-200/80 shadow-2xs space-y-2">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-emerald-100 text-[#58BB87]">
+                  <Wallet className="w-5 h-5" />
+                </div>
+                <div className="text-right flex-1">
+                  <span className="text-[10px] uppercase tracking-wider text-emerald-800 block font-bold">
+                    Total Wallet Balance
+                  </span>
+                  <span className="text-xl font-black text-emerald-950">
+                    ${wallet.toFixed(2)}
+                  </span>
+                </div>
               </div>
-              <div className="text-right">
-                <span className="text-[10px] uppercase tracking-wider text-emerald-800 block font-bold">
-                  Wallet Balance
-                </span>
-                <span className="text-xl font-black text-emerald-950">
-                  ${wallet.toFixed(2)}
-                </span>
-              </div>
+              {!isMember && (
+                <div className="pt-2 border-t border-emerald-200/70 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-emerald-800 font-medium">Available Payout</span>
+                    <span className="font-bold text-emerald-950">
+                      ${availablePayout.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-amber-800 font-medium">Pending Job Completion</span>
+                    <span className="font-bold text-amber-900">
+                      ${pendingJobCompletion.toFixed(2)}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Availability Toggle */}
@@ -802,7 +846,7 @@ export default function MechanicProfileView() {
                       )}
                     </div>
                     <p className="text-[11px] text-gray-500 font-medium">
-                      Plan activation date on Trenoo
+                      Plan activation date on Treno Mechanic
                     </p>
                   </div>
 

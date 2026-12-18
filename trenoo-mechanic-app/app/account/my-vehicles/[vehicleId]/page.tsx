@@ -133,7 +133,8 @@ export default function VehicleDetailsPage() {
                     {vehicle.vehicleNumber}
                   </h1>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    {vehicle.companyName} • {vehicle.engineName || "Standard Unit"}
+                    {vehicle.engineName || "Standard Unit"}
+                    {vehicle.myCompany ? ` • ${vehicle.myCompany}` : ""}
                   </p>
                 </div>
               </div>
@@ -179,16 +180,7 @@ export default function VehicleDetailsPage() {
 
                 <div>
                   <span className="text-gray-400 font-semibold block mb-0.5">
-                    Make / Manufacturer
-                  </span>
-                  <span className="text-sm font-bold text-gray-900">
-                    {vehicle.companyName || "N/A"}
-                  </span>
-                </div>
-
-                <div>
-                  <span className="text-gray-400 font-semibold block mb-0.5">
-                    Engine / Model
+                    Make / Model &amp; Engine
                   </span>
                   <span className="text-sm font-bold text-gray-900">
                     {vehicle.engineName || "N/A"}

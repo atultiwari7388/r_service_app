@@ -197,7 +197,7 @@ export default function MyVehiclesPage() {
                       Vehicle Number
                     </th>
                     <th scope="col" className="px-4 py-3.5">
-                      Make & Company
+                      Make / Model &amp; Workshop
                     </th>
                     <th scope="col" className="px-4 py-3.5 text-center">
                       Active Status
@@ -250,20 +250,15 @@ export default function MyVehiclesPage() {
                         )}
                       </td>
 
-                      {/* Make & Company */}
+                      {/* Make / Model & Workshop */}
                       <td className="px-4 py-4 whitespace-nowrap">
                         <div className="text-xs font-bold text-gray-800">
-                          {vehicle.companyName || "Unknown Make"}
+                          {vehicle.engineName || "Standard Unit"}
                         </div>
-                        {vehicle.myCompany && (
+                        {(vehicle.myCompany || vehicle.companyName) && (
                           <div className="text-[11px] text-gray-500 flex items-center gap-1 mt-0.5">
                             <Building2 size={11} className="text-gray-400" />
-                            <span>{vehicle.myCompany}</span>
-                          </div>
-                        )}
-                        {vehicle.engineName && (
-                          <div className="text-[10px] text-gray-400 font-medium">
-                            Engine: {vehicle.engineName}
+                            <span>{vehicle.myCompany || vehicle.companyName}</span>
                           </div>
                         )}
                       </td>

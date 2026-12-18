@@ -322,26 +322,41 @@ export function buildSettlement(input: BuildSettlementInput): JobSettlement {
 
 /** Net position per workshop: positive → platform owes workshop, negative → workshop owes platform. */
 export function summarizeSettlements(rows: JobSettlement[]) {
+  let completedJobs = 0;
+  let ongoingArrivalJobs = 0;
   let pendingPlatformOwes = 0;
   let pendingMechanicOwes = 0;
+  let pendingJobCompletion = 0;
   let platformRevenue = 0;
   let workOrderVolume = 0;
   let mechanicNet = 0;
   for (const r of rows) {
-    platformRevenue += r.platformRevenue;
-    workOrderVolume += r.workOrderAmount;
-    mechanicNet += r.mechanicNetEarning;
+    platformRevenue += r.platformRevenue || 0;
+    workOrderVolume += r.workOrderAmount || 0;
+    mechanicNet += r.mechanicNetEarning || 0;
+    if (r.status === "upfront_settled") {
+      ongoingArrivalJobs += 1;
+      if (r.direction === "platform_owes_mechanic") {
+        pendingJobCompletion += Number(r.balanceDue || 0);
+      }
+      continue;
+    }
+    completedJobs += 1;
     if (r.status !== "pending") continue;
     if (r.direction === "platform_owes_mechanic") pendingPlatformOwes += r.balanceDue;
     else pendingMechanicOwes += r.balanceDue;
   }
+  const cleanPendingJobCompletion = roundMoney(pendingJobCompletion);
+  const netPosition = roundMoney(pendingPlatformOwes - pendingMechanicOwes);
   return {
-    jobs: rows.length,
+    jobs: completedJobs,
+    ongoingArrivalJobs,
     workOrderVolume: roundMoney(workOrderVolume),
     platformRevenue: roundMoney(platformRevenue),
     mechanicNet: roundMoney(mechanicNet),
     pendingPlatformOwes: roundMoney(pendingPlatformOwes),
     pendingMechanicOwes: roundMoney(pendingMechanicOwes),
-    netPosition: roundMoney(pendingPlatformOwes - pendingMechanicOwes),
+    pendingJobCompletion: cleanPendingJobCompletion,
+    netPosition,
   };
 }

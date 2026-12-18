@@ -581,6 +581,28 @@ export async function settleCompletedJob(params: {
         : roundMoney(Math.max(0, totalJobAmount - upfrontAmount));
 
     if (finalAmount <= 0) {
+      const settlementRef = doc(db, "jobSettlements", cleanJobId);
+      try {
+        const snap = await getDoc(settlementRef);
+        if (snap.exists()) {
+          const s = snap.data() || {};
+          const balanceDue = roundMoney(Number(s.balanceDue) || 0);
+          await setDoc(
+            settlementRef,
+            {
+              finalSettled: true,
+              finalAmount: 0,
+              finalCommission: 0,
+              status: balanceDue > 0 ? "pending" : "settled",
+              completedAt: s.completedAt || new Date().toISOString(),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        }
+      } catch (finalizeErr) {
+        console.warn("settleCompletedJob finalize zero-final warning:", finalizeErr);
+      }
       await setDoc(
         doc(db, "jobs", jobDocId),
         { commissionSettled: true, finalCommissionSettled: true, settlementId: cleanJobId },

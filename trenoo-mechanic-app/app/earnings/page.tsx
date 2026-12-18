@@ -24,14 +24,35 @@ import { db } from "@/lib/firebase";
 import {
   JobSettlement,
   describeCommission,
+  roundMoney,
   summarizeSettlements,
 } from "@/lib/commission";
-import { isTeamMemberProfile } from "@/lib/jobWorkflow";
+import {
+  JOB_STATUS,
+  getAcceptedOffer,
+  getJobRelation,
+  isTeamMemberProfile,
+} from "@/lib/jobWorkflow";
+import { FirestoreJob } from "@/types/job";
 
 const money = (n: number, currency = "USD") =>
   new Intl.NumberFormat("en-US", { style: "currency", currency }).format(n || 0);
 
-type StatusFilter = "all" | "pending" | "settled";
+const toIsoDateString = (val: any): string => {
+  if (!val) return "";
+  if (typeof val === "string") return val;
+  if (typeof val?.toDate === "function") return val.toDate().toISOString();
+  if (typeof val?.seconds === "number") return new Date(val.seconds * 1000).toISOString();
+  if (val instanceof Date && !isNaN(val.getTime())) return val.toISOString();
+  return "";
+};
+
+type StatusFilter = "all" | "pending" | "settled" | "upfront_settled";
+
+interface LedgerEntry extends JobSettlement {
+  isLegacyJobFallback?: boolean;
+  displayDate?: string;
+}
 
 export default function EarningsPage() {
   const auth = useAuth();
@@ -39,7 +60,10 @@ export default function EarningsPage() {
   const isMember = isTeamMemberProfile(auth?.mechanicProfile);
 
   const [rows, setRows] = useState<JobSettlement[]>([]);
+  const [completedJobsList, setCompletedJobsList] = useState<FirestoreJob[]>([]);
+  const [liveWallet, setLiveWallet] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingCompletedJobs, setLoadingCompletedJobs] = useState(true);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [mechanicNamesById, setMechanicNamesById] = useState<Record<string, string>>({});
   const [jobMechanicNamesByJobId, setJobMechanicNamesByJobId] = useState<
@@ -175,7 +199,6 @@ export default function EarningsPage() {
       q,
       (snap) => {
         const list = snap.docs.map((d) => ({ ...(d.data() as JobSettlement), id: d.id }));
-        list.sort((a, b) => (b.completedAt || "").localeCompare(a.completedAt || ""));
         setRows(list);
         setLoading(false);
       },
@@ -187,10 +210,197 @@ export default function EarningsPage() {
     return () => unsub();
   }, [uid, isMember]);
 
-  const summary = useMemo(() => summarizeSettlements(rows), [rows]);
+  // Also listen to live owner wallet balance & completed jobs (so jobs without jobSettlements doc like legacy/cash completions still appear in Earnings -> All)
+  useEffect(() => {
+    if (!uid || isMember) return;
+
+    const unsubProfile = onSnapshot(
+      doc(db, "Mechanics", uid),
+      (snap) => {
+        if (snap.exists()) {
+          setLiveWallet(roundMoney(Number(snap.data()?.wallet || 0)));
+        }
+      },
+      (err) => console.error("mechanic wallet listener error:", err)
+    );
+
+    const qCompleted = query(
+      collection(db, "jobs"),
+      where("status", "==", JOB_STATUS.COMPLETED)
+    );
+    const unsubCompleted = onSnapshot(
+      qCompleted,
+      (snap) => {
+        const mine: FirestoreJob[] = [];
+        snap.forEach((docSnap) => {
+          const data = { ...(docSnap.data() as FirestoreJob), id: docSnap.id };
+          const { relation } = getJobRelation(data, uid);
+          if (relation === "executor" || relation === "supervisor") {
+            mine.push(data);
+          }
+        });
+        setCompletedJobsList(mine);
+        setLoadingCompletedJobs(false);
+      },
+      (err) => {
+        console.error("completed jobs listener error:", err);
+        setLoadingCompletedJobs(false);
+      }
+    );
+
+    return () => {
+      unsubProfile();
+      unsubCompleted();
+    };
+  }, [uid, isMember]);
+
+  const ledgerEntries = useMemo<LedgerEntry[]>(() => {
+    const completedByCleanId = new Map<string, FirestoreJob>();
+    for (const job of completedJobsList) {
+      const cleanId = (job.id || job.orderId || "").replace(/^#/, "").trim();
+      if (cleanId) completedByCleanId.set(cleanId, job);
+    }
+
+    const seenSettlementIds = new Set<string>();
+    const combined: LedgerEntry[] = rows.map((r) => {
+      const cleanId = (r.jobId || r.orderId || r.id || "").replace(/^#/, "").trim();
+      if (cleanId) seenSettlementIds.add(cleanId);
+      const completedJob = cleanId ? completedByCleanId.get(cleanId) : undefined;
+      const completedAtIso =
+        r.completedAt ||
+        (completedJob
+          ? toIsoDateString(
+              completedJob.customerSignOffAt ||
+                completedJob.mechanicCompletedAt ||
+                completedJob.paidAt ||
+                completedJob.orderDate ||
+                completedJob.date
+            )
+          : "");
+
+      // If the underlying job is already Completed (status 5) but settlement remained at upfront_settled, treat it as completed in ledger metrics
+      const resolvedStatus =
+        r.status === "upfront_settled" && completedJob
+          ? Number(r.balanceDue || 0) > 0
+            ? "pending"
+            : "settled"
+          : r.status;
+
+      return {
+        ...r,
+        status: resolvedStatus,
+        completedAt: completedAtIso,
+        displayDate:
+          completedAtIso ||
+          toIsoDateString(r.settledAt || r.createdAt),
+      };
+    });
+
+    // Include any completed jobs that are missing from jobSettlements (e.g. legacy / direct cash completions)
+    for (const [cleanId, job] of completedByCleanId.entries()) {
+      if (seenSettlementIds.has(cleanId)) continue;
+      const acceptedOffer = getAcceptedOffer(job);
+      const fallbackWorkOrder = roundMoney(
+        Number(
+          job.chargeBreakdown?.totalJobAmount ??
+            job.finalDiagnosedAmount ??
+            (acceptedOffer?.fixPrice ||
+              Number(acceptedOffer?.arrivalCharges || 0) +
+                Number(job.chargeBreakdown?.perHourTotal || 0)) ??
+            job.paidAmount ??
+            job.totalPaidAmount ??
+            0
+        )
+      );
+      const commission = roundMoney(Number(job.mechanicCommission || 0));
+      const netEarning = roundMoney(
+        Number(job.mechanicNetEarning ?? fallbackWorkOrder - commission)
+      );
+      const rawPayMode = String(
+        job.finalPayMode || job.upfrontPayMode || job.payMode || "cash"
+      )
+        .trim()
+        .toLowerCase();
+      const payMode: "cash" | "online" = rawPayMode === "online" ? "online" : "cash";
+      const completedAtIso = toIsoDateString(
+        job.customerSignOffAt ||
+          job.mechanicCompletedAt ||
+          job.paidAt ||
+          job.orderDate ||
+          job.date
+      );
+      const orderId = String(job.orderId || job.id || cleanId).replace(/^#/, "");
+
+      combined.push({
+        id: `legacy_${cleanId}`,
+        jobId: job.id || `#${cleanId}`,
+        orderId,
+        selectedService: String(job.selectedService || ""),
+        currency: String(job.currency || job.paidCurrency || "USD").toUpperCase(),
+        customerId: String(job.userId || ""),
+        customerName: String(job.userName || ""),
+        workshopOwnerId: uid,
+        workshopName: String(auth?.mechanicProfile?.workshopName || ""),
+        technicianId: String(job.assignedMemberId || acceptedOffer?.assignedMemberId || uid),
+        technicianName: String(
+          job.assignedMemberName || acceptedOffer?.assignedMemberName || ""
+        ),
+        workOrderAmount: fallbackWorkOrder,
+        customerServiceFee: Number(job.customerServiceFee || 0),
+        customerServiceFeeRule: job.customerServiceFeeRule || {
+          amount: 0,
+          type: "percentage",
+          rate: 0,
+          source: "none",
+        },
+        totalCharged: fallbackWorkOrder,
+        mechanicCommission: commission,
+        mechanicCommissionRule: job.mechanicCommissionRule || {
+          amount: commission,
+          type: "percentage",
+          rate: 0,
+          source: "none",
+        },
+        mechanicNetEarning: netEarning,
+        platformRevenue: commission,
+        payMode,
+        collectedBy: payMode === "online" ? "platform" : "mechanic",
+        direction:
+          payMode === "online" ? "platform_owes_mechanic" : "mechanic_owes_platform",
+        balanceDue: 0,
+        status: "settled",
+        completedAt: completedAtIso,
+        displayDate: completedAtIso,
+        isLegacyJobFallback: true,
+      });
+    }
+
+    combined.sort((a, b) =>
+      (b.displayDate || b.completedAt || "").localeCompare(
+        a.displayDate || a.completedAt || ""
+      )
+    );
+    return combined;
+  }, [rows, completedJobsList, uid, auth?.mechanicProfile?.workshopName]);
+
+  const summary = useMemo(
+    () => summarizeSettlements(ledgerEntries),
+    [ledgerEntries]
+  );
+
+  const availablePayout = summary.netPosition;
+  const pendingJobCompletion = summary.pendingJobCompletion;
+  const totalWalletBalance =
+    liveWallet !== null
+      ? liveWallet
+      : roundMoney(availablePayout + pendingJobCompletion);
+
   const visible = useMemo(
-    () => (statusFilter === "all" ? rows : rows.filter((r) => r.status === statusFilter)),
-    [rows, statusFilter]
+    () =>
+      statusFilter === "all"
+        ? ledgerEntries
+        : ledgerEntries.filter((r) => r.status === statusFilter),
+    [ledgerEntries, statusFilter]
   );
 
   return (
@@ -216,23 +426,43 @@ export default function EarningsPage() {
         ) : (
           <>
             {/* KPIs */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <Kpi label="Completed jobs" value={String(summary.jobs)} />
+            <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+              <Kpi
+                label="Completed jobs"
+                value={String(summary.jobs)}
+                hint={
+                  summary.ongoingArrivalJobs > 0
+                    ? `+ ${summary.ongoingArrivalJobs} ongoing arrival in ledger`
+                    : undefined
+                }
+              />
               <Kpi label="Work order volume" value={money(summary.workOrderVolume)} />
               <Kpi label="Your net earnings" value={money(summary.mechanicNet)} tone="green" />
               <Kpi
-                label={summary.netPosition >= 0 ? "Net payout due to you" : "Net amount you owe"}
-                value={money(Math.abs(summary.netPosition))}
-                tone={summary.netPosition >= 0 ? "green" : "rose"}
+                label={availablePayout >= 0 ? "Available Payout" : "Net amount you owe"}
+                value={money(Math.abs(availablePayout))}
+                tone={availablePayout >= 0 ? "green" : "rose"}
                 hint={`Platform owes ${money(summary.pendingPlatformOwes)} · You owe ${money(
                   summary.pendingMechanicOwes
                 )}`}
               />
+              <Kpi
+                label="Pending Job Completion"
+                value={money(pendingJobCompletion)}
+                tone={pendingJobCompletion > 0 ? "amber" : undefined}
+                hint="Ongoing arrival charges held until completion"
+              />
+              <Kpi
+                label="Total Wallet Balance"
+                value={money(totalWalletBalance)}
+                tone={totalWalletBalance >= 0 ? "green" : "rose"}
+                hint="Available Payout + Pending Completion"
+              />
             </div>
 
             {/* Filter */}
-            <div className="flex items-center gap-2">
-              {(["all", "pending", "settled"] as StatusFilter[]).map((f) => (
+            <div className="flex flex-wrap items-center gap-2">
+              {(["all", "pending", "settled", "upfront_settled"] as StatusFilter[]).map((f) => (
                 <button
                   key={f}
                   onClick={() => setStatusFilter(f)}
@@ -242,14 +472,20 @@ export default function EarningsPage() {
                       : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
                   }`}
                 >
-                  {f === "all" ? "All" : f === "pending" ? "Pending settlement" : "Settled"}
+                  {f === "all"
+                    ? "All"
+                    : f === "pending"
+                    ? "Pending settlement"
+                    : f === "settled"
+                    ? "Settled"
+                    : "Ongoing (Arrival)"}
                 </button>
               ))}
             </div>
 
             {/* Ledger */}
             <div className="bg-white rounded-2xl border border-gray-200 overflow-x-auto">
-              {loading ? (
+              {loading && loadingCompletedJobs ? (
                 <div className="py-14 flex flex-col items-center gap-2 text-gray-400 text-xs font-semibold">
                   <RefreshCw size={20} className="animate-spin text-[#F96176]" />
                   Loading settlements...
@@ -278,7 +514,9 @@ export default function EarningsPage() {
                           <div className="font-bold text-gray-900">#{r.orderId}</div>
                           <div className="text-gray-500">{r.selectedService}</div>
                           <div className="text-gray-400 text-[10px]">
-                            {r.completedAt ? new Date(r.completedAt).toLocaleString() : ""}
+                            {(r.displayDate || r.completedAt)
+                              ? new Date(r.displayDate || r.completedAt).toLocaleString()
+                              : ""}
                           </div>
                         </td>
                         <td className="py-3 px-4 text-gray-700 font-medium">
@@ -326,7 +564,7 @@ function Kpi({
 }: {
   label: string;
   value: string;
-  tone?: "green" | "rose";
+  tone?: "green" | "rose" | "amber";
   hint?: string;
 }) {
   return (
@@ -334,7 +572,13 @@ function Kpi({
       <div className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">{label}</div>
       <div
         className={`text-xl font-black mt-1 ${
-          tone === "green" ? "text-[#58BB87]" : tone === "rose" ? "text-rose-600" : "text-gray-900"
+          tone === "green"
+            ? "text-[#58BB87]"
+            : tone === "rose"
+            ? "text-rose-600"
+            : tone === "amber"
+            ? "text-amber-600"
+            : "text-gray-900"
         }`}
       >
         {value}
@@ -344,11 +588,18 @@ function Kpi({
   );
 }
 
-function BalanceBadge({ row }: { row: JobSettlement }) {
+function BalanceBadge({ row }: { row: LedgerEntry }) {
+  if (row.status === "upfront_settled") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+        <Clock size={11} /> Pending Completion ({money(row.balanceDue, row.currency)})
+      </span>
+    );
+  }
   if (row.status === "settled") {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-        <CheckCircle2 size={11} /> Settled
+        <CheckCircle2 size={11} /> {row.isLegacyJobFallback ? "Completed" : "Settled"}
       </span>
     );
   }
