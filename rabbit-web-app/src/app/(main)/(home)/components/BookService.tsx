@@ -1877,6 +1877,32 @@ const BookingSection: React.FC = () => {
                   <span className="text-gray-200">4.9/5 Rating</span>
                 </div>
               </motion.div>
+
+              {/* Demo QR Code */}
+              <motion.div
+                className="pt-6"
+                variants={itemVariants}
+              >
+                <div className="inline-flex items-center gap-4 bg-white/95 backdrop-blur-sm px-4 py-3 rounded-xl shadow-lg border border-gray-200">
+                  <div className="bg-white p-1.5 rounded-lg border border-gray-100 shrink-0">
+                    <Image
+                      src="/demo_qr_code.jpeg"
+                      alt="Demo QR Code"
+                      width={88}
+                      height={88}
+                      className="rounded object-contain"
+                    />
+                  </div>
+                  <div className="text-left">
+                    <p className="text-sm font-bold text-gray-900">
+                      Scan Demo QR Code
+                    </p>
+                    <p className="text-xs text-gray-600 mt-0.5 max-w-[220px]">
+                      Scan with your phone camera for instant access.
+                    </p>
+                  </div>
+                </div>
+              </motion.div>
             </motion.div>
           </div>
 
