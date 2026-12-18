@@ -501,17 +501,18 @@ export default function ImportVehicle() {
         : {};
 
       const currentMilesNum =
-        vehicleType === "Truck"
-          ? parseInt(data.currentMiles || "0")
-          : parseInt(data.hoursReading || "0");
+        vehicleType === "Truck" ? parseInt(data.currentMiles || "0") : 0;
 
-      const updatedMilesArray = [
-        ...(existingData.currentMilesArray || []),
-        {
-          miles: currentMilesNum,
-          date: new Date().toISOString(),
-        },
-      ];
+      const updatedMilesArray =
+        vehicleType === "Truck" && currentMilesNum > 0
+          ? [
+              ...(existingData.currentMilesArray || []),
+              {
+                miles: currentMilesNum,
+                date: new Date().toISOString(),
+              },
+            ]
+          : existingData.currentMilesArray || [];
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const updatedVehicleData: { [x: string]: any } = {
@@ -569,13 +570,16 @@ export default function ImportVehicle() {
                 data.hoursReading?.toString() ||
                 existingData.prevHoursReadingValue ||
                 "0",
-              hoursReadingArray: [
-                ...(existingData.hoursReadingArray || []),
-                {
-                  hours: parseInt(data.hoursReading?.toString() || "0"),
-                  date: new Date().toISOString(),
-                },
-              ],
+              hoursReadingArray:
+                parseInt(data.hoursReading?.toString() || "0") > 0
+                  ? [
+                      ...(existingData.hoursReadingArray || []),
+                      {
+                        hours: parseInt(data.hoursReading?.toString() || "0"),
+                        date: new Date().toISOString(),
+                      },
+                    ]
+                  : existingData.hoursReadingArray || [],
             }),
       };
 
@@ -601,15 +605,15 @@ export default function ImportVehicle() {
         isSet: true,
         uploadedDocuments: [],
         createdAt: serverTimestamp() as FieldValue,
-        currentMilesArray: [
-          {
-            miles:
-              vehicleType === "Truck"
-                ? parseInt(data.currentMiles || "0")
-                : parseInt(data.hoursReading || "0"),
-            date: new Date().toISOString(),
-          },
-        ],
+        currentMilesArray:
+          vehicleType === "Truck" && parseInt(data.currentMiles || "0") > 0
+            ? [
+                {
+                  miles: parseInt(data.currentMiles || "0"),
+                  date: new Date().toISOString(),
+                },
+              ]
+            : [],
         nextNotificationMiles,
         services: nextNotificationMiles.map((service) => ({
           defaultNotificationValue: service.defaultNotificationValue,
@@ -638,12 +642,15 @@ export default function ImportVehicle() {
                 data.oilChangeDate || format(new Date(), "yyyy-MM-dd"),
               hoursReading: data.hoursReading?.toString() || "0",
               prevHoursReadingValue: data.hoursReading?.toString() || "0",
-              hoursReadingArray: [
-                {
-                  hours: parseInt(data.hoursReading?.toString() || "0"),
-                  date: new Date().toISOString(),
-                },
-              ],
+              hoursReadingArray:
+                parseInt(data.hoursReading?.toString() || "0") > 0
+                  ? [
+                      {
+                        hours: parseInt(data.hoursReading?.toString() || "0"),
+                        date: new Date().toISOString(),
+                      },
+                    ]
+                  : [],
             }),
       };
 

@@ -1131,7 +1131,7 @@ function PayInvoiceContent() {
                                   </span>
                                 ) : rec.paymentStatus === "Partially Paid" ? (
                                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">
-                                    <FiClock className="text-xs" /> Partial (${paidAmt.toFixed(0)} / ${totalAmt.toFixed(0)})
+                                    <FiClock className="text-xs" /> Partial (${paidAmt.toFixed(2)} / ${totalAmt.toFixed(2)})
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-700">

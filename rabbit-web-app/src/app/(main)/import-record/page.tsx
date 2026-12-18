@@ -248,12 +248,63 @@ export default function ImportRecordsPage() {
   }, [effectiveUserId]);
 
   const convertExcelDate = (excelDate: number): string => {
-    const utcDays = Math.floor(excelDate - 25569);
-    const utcValue = utcDays * 86400 * 1000;
-    const dateInfo = new Date(utcValue);
-    const timezoneOffset = dateInfo.getTimezoneOffset() * 60000;
-    const localDate = new Date(utcValue + timezoneOffset);
-    return format(localDate, "yyyy-MM-dd");
+    // Use pure UTC calendar arithmetic so Excel serial dates never shift by local timezone
+    const wholeDays = Math.floor(excelDate);
+    const utcDate = new Date(Date.UTC(1899, 11, 30 + wholeDays));
+    const yyyy = utcDate.getUTCFullYear();
+    const mm = String(utcDate.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(utcDate.getUTCDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  };
+
+  const parseExcelDateValue = (rawVal: unknown): string => {
+    if (rawVal === null || rawVal === undefined || rawVal === "") {
+      return format(new Date(), "yyyy-MM-dd");
+    }
+    if (typeof rawVal === "number" && !isNaN(rawVal)) {
+      return convertExcelDate(rawVal);
+    }
+    if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+      return format(rawVal, "yyyy-MM-dd");
+    }
+    const strDate = String(rawVal).trim();
+    if (!strDate) return format(new Date(), "yyyy-MM-dd");
+
+    // Numeric string Excel serial (e.g. "46372")
+    if (/^\d{5}(\.\d+)?$/.test(strDate)) {
+      return convertExcelDate(Number(strDate));
+    }
+
+    // ISO date YYYY-MM-DD or YYYY/MM/DD (avoid new Date("YYYY-MM-DD") UTC midnight shift)
+    const isoMatch = strDate.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|T|\s)/);
+    if (isoMatch) {
+      const [, y, m, d] = isoMatch;
+      return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+    }
+
+    // US MM/DD/YYYY or MM-DD-YYYY (or DD/MM/YYYY when first part > 12) or MM/DD/YY
+    const slashMatch = strDate.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2}|\d{4})$/);
+    if (slashMatch) {
+      const p1 = Number(slashMatch[1]);
+      const p2 = Number(slashMatch[2]);
+      let y = Number(slashMatch[3]);
+      if (y < 100) y += y >= 70 ? 1900 : 2000;
+      const month = p1 > 12 ? p2 : p1;
+      const day = p1 > 12 ? p1 : p2;
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return `${y}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      }
+    }
+
+    try {
+      const parsed = new Date(strDate);
+      if (!isNaN(parsed.getTime())) {
+        return format(parsed, "yyyy-MM-dd");
+      }
+    } catch {
+      // fallback below
+    }
+    return strDate;
   };
 
   // Group multiple Excel rows by Vehicle + Invoice (or Date + Workshop)
@@ -265,26 +316,7 @@ export default function ImportRecordsPage() {
       if (!vNum) return; // Ignore empty rows without vehicle number
 
       const invoice = (row.invoice || "").toString().trim();
-      let recordDate = "";
-      if (row.date) {
-        if (typeof row.date === "number") {
-          recordDate = convertExcelDate(row.date);
-        } else if (typeof row.date === "string") {
-          const strDate = row.date.trim();
-          try {
-            const parsed = new Date(strDate);
-            if (!isNaN(parsed.getTime())) {
-              recordDate = format(parsed, "yyyy-MM-dd");
-            } else {
-              recordDate = strDate;
-            }
-          } catch {
-            recordDate = strDate;
-          }
-        }
-      } else {
-        recordDate = format(new Date(), "yyyy-MM-dd");
-      }
+      const recordDate = parseExcelDateValue(row.date);
 
       const workshopName = (row.workshopName || "").toString().trim();
 
@@ -398,7 +430,7 @@ export default function ImportRecordsPage() {
     reader.onload = (evt) => {
       try {
         const data = new Uint8Array(evt.target?.result as ArrayBuffer);
-        const workbook = read(data, { type: "array", cellDates: true });
+        const workbook = read(data, { type: "array", cellDates: false });
         const worksheet = workbook.Sheets[workbook.SheetNames[0]];
 
         const jsonData = utils.sheet_to_json(worksheet, {
@@ -654,7 +686,14 @@ export default function ImportRecordsPage() {
         } else if (type === "hours") {
           nextNotificationValue = hoursNum + defaultValue;
         } else if (type === "day") {
-          const baseD = new Date(recordDate);
+          const isoParts = recordDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          const baseD = isoParts
+            ? new Date(
+                Number(isoParts[1]),
+                Number(isoParts[2]) - 1,
+                Number(isoParts[3])
+              )
+            : new Date(recordDate);
           const nextD = new Date(baseD);
           nextD.setDate(baseD.getDate() + Number(defaultValue));
           nextNotificationValue = format(nextD, "dd-MM-yyyy");
@@ -709,7 +748,10 @@ export default function ImportRecordsPage() {
         nextNotificationMiles: notificationData,
       },
       services: servicesDataForRecord,
-      currentMilesArray: [{ miles: milesNum, date: recordDate }],
+      currentMilesArray:
+        vehicleType === "Truck" && milesNum > 0
+          ? [{ miles: milesNum, date: recordDate }]
+          : [],
       miles: vehicleType === "Truck" ? milesNum : 0,
       hours: vehicleType === "Trailer" ? hoursNum : 0,
       totalMiles: milesNum,
@@ -745,18 +787,29 @@ export default function ImportRecordsPage() {
 
     // 3. Owner Vehicle update
     const ownerVehicleRef = doc(db, "Users", ownerId, "Vehicles", vehicleId);
-    batch.update(ownerVehicleRef, {
+    const vehicleReadingUpdate = {
       services: updatedVehicleServices,
-      currentMiles: currentMilesStr,
-      currentMilesArray: arrayUnion({
-        miles: milesNum,
-        date: recordDate,
-      }),
       nextNotificationMiles: notificationData,
-      ...(vehicleType === "Trailer"
-        ? { hoursReading: hoursNum.toString() }
+      ...(vehicleType === "Truck" && milesNum > 0
+        ? {
+            currentMiles: currentMilesStr,
+            currentMilesArray: arrayUnion({
+              miles: milesNum,
+              date: recordDate,
+            }),
+          }
         : {}),
-    });
+      ...(vehicleType === "Trailer" && hoursNum > 0
+        ? {
+            hoursReading: hoursNum.toString(),
+            hoursReadingArray: arrayUnion({
+              hours: hoursNum,
+              date: recordDate,
+            }),
+          }
+        : {}),
+    };
+    batch.update(ownerVehicleRef, vehicleReadingUpdate);
 
     // 4. Team Members sync
     const teamMembersQuery = query(
@@ -780,18 +833,7 @@ export default function ImportRecordsPage() {
       const memberVehicleSnap = await getDoc(memberVehicleRef);
 
       if (memberVehicleSnap.exists()) {
-        batch.update(memberVehicleRef, {
-          services: updatedVehicleServices,
-          currentMiles: currentMilesStr,
-          currentMilesArray: arrayUnion({
-            miles: milesNum,
-            date: recordDate,
-          }),
-          nextNotificationMiles: notificationData,
-          ...(vehicleType === "Trailer"
-            ? { hoursReading: hoursNum.toString() }
-            : {}),
-        });
+        batch.update(memberVehicleRef, vehicleReadingUpdate);
 
         const memberRecordRef = doc(
           db,

@@ -532,10 +532,109 @@ const DRY_VAN_EXCLUDED_SERVICES = [
   "Water /Coolant Pump",
 ];
 
+type MilesSortOption =
+  | "vehicle_asc"
+  | "vehicle_desc"
+  | "company_asc"
+  | "company_desc"
+  | "date_desc"
+  | "date_asc"
+  | "unit_desc"
+  | "unit_asc";
+
 // ─── MilesTab extracted outside RecordsPage so React never remounts it ────────
 interface MilesTabProps {
   filteredVehicles: VehicleTypes[];
+  sortOption: MilesSortOption;
+  onSortChange: (option: MilesSortOption) => void;
 }
+
+const parseAnyDateTimestamp = (dateVal: any): number => {
+  if (!dateVal) return 0;
+  try {
+    if (typeof dateVal?.toDate === "function") {
+      return dateVal.toDate().getTime();
+    }
+    if (dateVal?.seconds) {
+      return dateVal.seconds * 1000;
+    }
+    if (typeof dateVal === "string") {
+      const trimmed = dateVal.trim();
+      const isoDateOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (isoDateOnly) {
+        return new Date(
+          Number(isoDateOnly[1]),
+          Number(isoDateOnly[2]) - 1,
+          Number(isoDateOnly[3])
+        ).getTime();
+      }
+      const usDateOnly = trimmed.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+      if (usDateOnly) {
+        return new Date(
+          Number(usDateOnly[3]),
+          Number(usDateOnly[1]) - 1,
+          Number(usDateOnly[2])
+        ).getTime();
+      }
+    }
+    const parsed = new Date(dateVal).getTime();
+    return isNaN(parsed) ? 0 : parsed;
+  } catch {
+    return 0;
+  }
+};
+
+const getVehicleLatestHistoryEntry = (
+  vehicle: VehicleTypes
+): { dateVal: any; value: number } => {
+  const isTruck = vehicle.vehicleType === "Truck";
+  const rawArr: any[] = isTruck
+    ? Array.isArray(vehicle.currentMilesArray)
+      ? vehicle.currentMilesArray
+      : []
+    : Array.isArray(vehicle.hoursReadingArray)
+    ? vehicle.hoursReadingArray
+    : [];
+
+  const parsedEntries = rawArr.map((item, idx) => {
+    const val = Number(
+      (isTruck ? item?.miles : item?.hours) ?? item?.value ?? item?.reading ?? 0
+    );
+    const dVal = item?.date || item?.createdAt || item?.dateTime || null;
+    const ts = parseAnyDateTimestamp(dVal);
+    return {
+      idx,
+      val: isNaN(val) ? 0 : val,
+      dVal,
+      ts,
+    };
+  });
+
+  const nonZeroEntries = parsedEntries.filter((e) => e.val > 0);
+  const candidates = nonZeroEntries.length > 0 ? nonZeroEntries : parsedEntries;
+
+  if (candidates.length > 0) {
+    const sorted = [...candidates].sort((a, b) =>
+      b.ts !== a.ts ? b.ts - a.ts : b.idx - a.idx
+    );
+    return {
+      dateVal:
+        sorted[0].dVal ||
+        (vehicle as any).updatedAt ||
+        vehicle.createdAt ||
+        null,
+      value: sorted[0].val,
+    };
+  }
+
+  const fallbackVal = Number(
+    isTruck ? vehicle.currentMiles || 0 : vehicle.hoursReading || 0
+  );
+  return {
+    dateVal: (vehicle as any).updatedAt || vehicle.createdAt || null,
+    value: isNaN(fallbackVal) ? 0 : fallbackVal,
+  };
+};
 
 const formatToMMDDYYYY = (dateVal: any): string => {
   if (!dateVal) return "N/A";
@@ -546,12 +645,16 @@ const formatToMMDDYYYY = (dateVal: any): string => {
     } else if (dateVal?.seconds) {
       d = new Date(dateVal.seconds * 1000);
     } else if (typeof dateVal === "string" || typeof dateVal === "number") {
-      if (
-        typeof dateVal === "string" &&
-        /^\d{4}-\d{2}-\d{2}$/.test(dateVal.trim())
-      ) {
-        const [y, m, day] = dateVal.trim().split("-");
-        return `${m}/${day}/${y}`;
+      if (typeof dateVal === "string") {
+        const trimmed = dateVal.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+          const [y, m, day] = trimmed.split("-");
+          return `${m}/${day}/${y}`;
+        }
+        if (/^\d{2}[-/]\d{2}[-/]\d{4}$/.test(trimmed)) {
+          const [m, day, y] = trimmed.split(/[-/]/);
+          return `${m}/${day}/${y}`;
+        }
       }
       const parsed = new Date(dateVal);
       if (!isNaN(parsed.getTime())) {
@@ -571,57 +674,12 @@ const formatToMMDDYYYY = (dateVal: any): string => {
 };
 
 const getVehicleLatestDateVal = (vehicle: VehicleTypes): any => {
-  const isTruck = vehicle.vehicleType === "Truck";
-  let dateVal: any = null;
-
-  if (
-    isTruck &&
-    Array.isArray(vehicle.currentMilesArray) &&
-    vehicle.currentMilesArray.length > 0
-  ) {
-    dateVal =
-      vehicle.currentMilesArray[vehicle.currentMilesArray.length - 1]?.date;
-  } else if (
-    !isTruck &&
-    Array.isArray(vehicle.hoursReadingArray) &&
-    vehicle.hoursReadingArray.length > 0
-  ) {
-    dateVal =
-      vehicle.hoursReadingArray[vehicle.hoursReadingArray.length - 1]?.date;
-  }
-
-  if (!dateVal) {
-    dateVal = (vehicle as any).updatedAt || vehicle.createdAt;
-  }
-
-  return dateVal;
+  return getVehicleLatestHistoryEntry(vehicle).dateVal;
 };
 
 const getVehicleLatestTimestamp = (vehicle: VehicleTypes): number => {
   const dateVal = getVehicleLatestDateVal(vehicle);
-  if (!dateVal) return 0;
-  try {
-    if (typeof dateVal?.toDate === "function") {
-      return dateVal.toDate().getTime();
-    }
-    if (dateVal?.seconds) {
-      return dateVal.seconds * 1000;
-    }
-    if (typeof dateVal === "string" || typeof dateVal === "number") {
-      if (
-        typeof dateVal === "string" &&
-        /^\d{4}-\d{2}-\d{2}$/.test(dateVal.trim())
-      ) {
-        const [y, m, day] = dateVal.trim().split("-").map(Number);
-        return new Date(y, m - 1, day).getTime();
-      }
-      const parsed = new Date(dateVal).getTime();
-      return isNaN(parsed) ? 0 : parsed;
-    }
-    return 0;
-  } catch {
-    return 0;
-  }
+  return parseAnyDateTimestamp(dateVal);
 };
 
 const getVehicleLatestDate = (vehicle: VehicleTypes): string => {
@@ -629,24 +687,99 @@ const getVehicleLatestDate = (vehicle: VehicleTypes): string => {
   return formatToMMDDYYYY(dateVal);
 };
 
-const getVehicleDisplayReading = (vehicle: VehicleTypes): string => {
+const getVehicleReadingNumericValue = (vehicle: VehicleTypes): number => {
   const isTruck = vehicle.vehicleType === "Truck";
-  const rawValue = isTruck ? vehicle.currentMiles : vehicle.hoursReading;
-  if (!rawValue) return "";
-  const str = rawValue.toString().trim();
-  const num = Number(str);
-  if (str === "" || str === "0" || (!isNaN(num) && num === 0)) {
-    return "";
-  }
-  return isTruck ? `${str} mi` : `${str} hrs`;
+  const directNum = Number(
+    isTruck ? vehicle.currentMiles || 0 : vehicle.hoursReading || 0
+  );
+  if (!isNaN(directNum) && directNum > 0) return directNum;
+  return getVehicleLatestHistoryEntry(vehicle).value;
 };
 
-const MilesTab = ({ filteredVehicles }: MilesTabProps) => {
+const getVehicleDisplayReading = (vehicle: VehicleTypes): string => {
+  const isTruck = vehicle.vehicleType === "Truck";
+  const num = getVehicleReadingNumericValue(vehicle);
+  if (!num || num <= 0) {
+    return "";
+  }
+  return isTruck ? `${num.toLocaleString()} mi` : `${num.toLocaleString()} hrs`;
+};
+
+const MilesTab = ({
+  filteredVehicles,
+  sortOption,
+  onSortChange,
+}: MilesTabProps) => {
   const sortedVehicles = useMemo(() => {
     return [...filteredVehicles].sort((a, b) => {
+      if (sortOption === "date_desc") {
+        const diff = getVehicleLatestTimestamp(b) - getVehicleLatestTimestamp(a);
+        return diff !== 0
+          ? diff
+          : alphanumericSort(a.vehicleNumber, b.vehicleNumber);
+      }
+      if (sortOption === "date_asc") {
+        const diff = getVehicleLatestTimestamp(a) - getVehicleLatestTimestamp(b);
+        return diff !== 0
+          ? diff
+          : alphanumericSort(a.vehicleNumber, b.vehicleNumber);
+      }
+      if (sortOption === "unit_desc") {
+        const diff =
+          getVehicleReadingNumericValue(b) - getVehicleReadingNumericValue(a);
+        return diff !== 0
+          ? diff
+          : alphanumericSort(a.vehicleNumber, b.vehicleNumber);
+      }
+      if (sortOption === "unit_asc") {
+        const diff =
+          getVehicleReadingNumericValue(a) - getVehicleReadingNumericValue(b);
+        return diff !== 0
+          ? diff
+          : alphanumericSort(a.vehicleNumber, b.vehicleNumber);
+      }
+      if (sortOption === "company_asc") {
+        const diff = alphanumericSort(a.companyName, b.companyName);
+        return diff !== 0
+          ? diff
+          : alphanumericSort(a.vehicleNumber, b.vehicleNumber);
+      }
+      if (sortOption === "company_desc") {
+        const diff = alphanumericSort(b.companyName, a.companyName);
+        return diff !== 0
+          ? diff
+          : alphanumericSort(a.vehicleNumber, b.vehicleNumber);
+      }
+      if (sortOption === "vehicle_desc") {
+        return alphanumericSort(b.vehicleNumber, a.vehicleNumber);
+      }
       return alphanumericSort(a.vehicleNumber, b.vehicleNumber);
     });
-  }, [filteredVehicles]);
+  }, [filteredVehicles, sortOption]);
+
+  const toggleColumnSort = (
+    ascOpt: MilesSortOption,
+    descOpt: MilesSortOption,
+    defaultFirst: "asc" | "desc" = "asc"
+  ) => {
+    if (sortOption === ascOpt) {
+      onSortChange(descOpt);
+    } else if (sortOption === descOpt) {
+      onSortChange(ascOpt);
+    } else {
+      onSortChange(defaultFirst === "asc" ? ascOpt : descOpt);
+    }
+  };
+
+  const renderSortArrow = (ascOpt: MilesSortOption, descOpt: MilesSortOption) => {
+    if (sortOption === ascOpt) {
+      return <span className="ml-1 text-[#F96176]">↑</span>;
+    }
+    if (sortOption === descOpt) {
+      return <span className="ml-1 text-[#F96176]">↓</span>;
+    }
+    return <span className="ml-1 text-gray-300">↕</span>;
+  };
 
   return (
     <div className="w-full bg-white p-3 sm:p-4 rounded-xl shadow-xs border border-gray-200">
@@ -655,20 +788,32 @@ const MilesTab = ({ filteredVehicles }: MilesTabProps) => {
           <Table size="small">
             <TableHead>
               <TableRow className="bg-gray-50/80">
-                <TableCell className="!font-bold !text-gray-700 !text-xs sm:!text-sm !py-2.5">
-                  Vehicle
+                <TableCell
+                  onClick={() => toggleColumnSort("vehicle_asc", "vehicle_desc", "asc")}
+                  className="!font-bold !text-gray-700 !text-xs sm:!text-sm !py-2.5 cursor-pointer select-none hover:text-[#F96176]"
+                >
+                  Vehicle {renderSortArrow("vehicle_asc", "vehicle_desc")}
                 </TableCell>
-                <TableCell className="!font-bold !text-gray-700 !text-xs sm:!text-sm !py-2.5">
-                  Company
+                <TableCell
+                  onClick={() => toggleColumnSort("company_asc", "company_desc", "asc")}
+                  className="!font-bold !text-gray-700 !text-xs sm:!text-sm !py-2.5 cursor-pointer select-none hover:text-[#F96176]"
+                >
+                  Company {renderSortArrow("company_asc", "company_desc")}
                 </TableCell>
                 <TableCell className="!font-bold !text-gray-700 !text-xs sm:!text-sm !py-2.5">
                   Type
                 </TableCell>
-                <TableCell className="!font-bold !text-gray-700 !text-xs sm:!text-sm !py-2.5">
-                  Current Miles/Hours
+                <TableCell
+                  onClick={() => toggleColumnSort("unit_asc", "unit_desc", "desc")}
+                  className="!font-bold !text-gray-700 !text-xs sm:!text-sm !py-2.5 cursor-pointer select-none hover:text-[#F96176]"
+                >
+                  Current Miles/Hours {renderSortArrow("unit_asc", "unit_desc")}
                 </TableCell>
-                <TableCell className="!font-bold !text-gray-700 !text-xs sm:!text-sm !py-2.5">
-                  Date
+                <TableCell
+                  onClick={() => toggleColumnSort("date_asc", "date_desc", "desc")}
+                  className="!font-bold !text-gray-700 !text-xs sm:!text-sm !py-2.5 cursor-pointer select-none hover:text-[#F96176]"
+                >
+                  Date {renderSortArrow("date_asc", "date_desc")}
                 </TableCell>
               </TableRow>
             </TableHead>
@@ -835,6 +980,8 @@ export default function RecordsPage() {
     | "vehicle_asc"
     | "vehicle_desc"
   >("date_desc");
+  const [milesSortOption, setMilesSortOption] =
+    useState<MilesSortOption>("vehicle_asc");
   const [quickSearchText, setQuickSearchText] = useState<string>("");
 
   const isQuickFilterActive =
@@ -844,6 +991,7 @@ export default function RecordsPage() {
     quickWorkshopFilter !== "all" ||
     quickTypeFilter !== "all" ||
     quickSortOption !== "date_desc" ||
+    milesSortOption !== "vehicle_asc" ||
     quickSearchText.trim() !== "";
 
   const clearQuickFilters = () => {
@@ -853,6 +1001,7 @@ export default function RecordsPage() {
     setQuickWorkshopFilter("all");
     setQuickTypeFilter("all");
     setQuickSortOption("date_desc");
+    setMilesSortOption("vehicle_asc");
     setQuickSearchText("");
   };
 
@@ -2201,21 +2350,23 @@ export default function RecordsPage() {
     () =>
       displayVehicles
         .filter((v) => {
-          // Only include vehicles where miles or hours entry is added
+          // Only include vehicles where a non-zero miles or hours entry exists
           const isTruck = v.vehicleType === "Truck";
           const hasMilesOrHours = isTruck
             ? (Array.isArray(v.currentMilesArray) &&
-                v.currentMilesArray.length > 0) ||
+                v.currentMilesArray.some(
+                  (e: any) => Number(e?.miles ?? e?.value ?? 0) > 0
+                )) ||
               (v.currentMiles !== undefined &&
                 v.currentMiles !== null &&
-                String(v.currentMiles).trim() !== "" &&
-                String(v.currentMiles).trim() !== "0")
+                Number(v.currentMiles) > 0)
             : (Array.isArray(v.hoursReadingArray) &&
-                v.hoursReadingArray.length > 0) ||
+                v.hoursReadingArray.some(
+                  (e: any) => Number(e?.hours ?? e?.value ?? 0) > 0
+                )) ||
               (v.hoursReading !== undefined &&
                 v.hoursReading !== null &&
-                String(v.hoursReading).trim() !== "" &&
-                String(v.hoursReading).trim() !== "0");
+                Number(v.hoursReading) > 0);
 
           if (!hasMilesOrHours) return false;
 
@@ -3574,7 +3725,7 @@ export default function RecordsPage() {
         uploadedDocsList.length > 0 ? uploadedDocsList[0].fileType : "";
 
       // Get numeric values
-      const currentMiles = Number(miles);
+      const currentMiles = Number(miles) || 0;
       const currentHours = Number(hours) || 0;
 
       // Get current vehicle services
@@ -3779,7 +3930,10 @@ export default function RecordsPage() {
           nextNotificationMiles: notificationData,
         },
         services: servicesData,
-        currentMilesArray: [{ miles: currentMiles, date: formattedDate }],
+        currentMilesArray:
+          vehicleData.vehicleType === "Truck" && currentMiles > 0
+            ? [{ miles: currentMiles, date: formattedDate }]
+            : [],
         miles: vehicleData.vehicleType === "Truck" ? currentMiles : 0,
         hours: vehicleData.vehicleType === "Trailer" ? currentHours : 0,
         totalMiles: currentMiles,
@@ -3867,15 +4021,29 @@ export default function RecordsPage() {
         "Vehicles",
         selectedVehicle
       );
-      batch.update(ownerVehicleRef, {
+      const vehicleHistoryUpdate = {
         services: updatedVehicleServices,
-        currentMiles: currentMiles.toString(),
-        currentMilesArray: arrayUnion({
-          miles: currentMiles,
-          date: formattedDate,
-        }),
         nextNotificationMiles: notificationData,
-      });
+        ...(vehicleData.vehicleType === "Truck" && currentMiles > 0
+          ? {
+              currentMiles: currentMiles.toString(),
+              currentMilesArray: arrayUnion({
+                miles: currentMiles,
+                date: formattedDate,
+              }),
+            }
+          : {}),
+        ...(vehicleData.vehicleType === "Trailer" && currentHours > 0
+          ? {
+              hoursReading: currentHours.toString(),
+              hoursReadingArray: arrayUnion({
+                hours: currentHours,
+                date: formattedDate,
+              }),
+            }
+          : {}),
+      };
+      batch.update(ownerVehicleRef, vehicleHistoryUpdate);
 
       // 4. Handle all team members
       const teamMembersQuery = query(
@@ -3900,15 +4068,7 @@ export default function RecordsPage() {
 
         if (memberVehicleSnap.exists()) {
           // Update vehicle
-          batch.update(memberVehicleRef, {
-            services: updatedVehicleServices,
-            currentMiles: currentMiles.toString(),
-            currentMilesArray: arrayUnion({
-              miles: currentMiles,
-              date: formattedDate,
-            }),
-            nextNotificationMiles: notificationData,
-          });
+          batch.update(memberVehicleRef, vehicleHistoryUpdate);
 
           // Update or create record
           const memberRecordRef = doc(
@@ -5577,8 +5737,8 @@ export default function RecordsPage() {
             </select>
           )}
 
-          {/* Sort By Dropdown (Records Tab) */}
-          {activeTab === "records" && (
+          {/* Sort By Dropdown (Records Tab & Miles/Hours Tab) */}
+          {activeTab === "records" ? (
             <select
               value={quickSortOption}
               onChange={(e: any) =>
@@ -5606,6 +5766,27 @@ export default function RecordsPage() {
               <option value="unit_desc">Miles/Hours: Highest</option>
               <option value="vehicle_asc">Vehicle: A-Z / 0-9</option>
               <option value="vehicle_desc">Vehicle: 9-0 / Z-A</option>
+            </select>
+          ) : (
+            <select
+              value={milesSortOption}
+              onChange={(e: any) =>
+                setMilesSortOption(e.target.value as MilesSortOption)
+              }
+              className={`w-full sm:w-auto px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+                milesSortOption !== "vehicle_asc"
+                  ? "bg-rose-50 border-[#F96176] text-[#F96176]"
+                  : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
+              }`}
+            >
+              <option value="vehicle_asc">Vehicle: A-Z / 0-9</option>
+              <option value="vehicle_desc">Vehicle: Z-A / 9-0</option>
+              <option value="company_asc">Company: A-Z</option>
+              <option value="company_desc">Company: Z-A</option>
+              <option value="date_desc">Date: Newest</option>
+              <option value="date_asc">Date: Oldest</option>
+              <option value="unit_desc">Miles/Hours: Highest</option>
+              <option value="unit_asc">Miles/Hours: Lowest</option>
             </select>
           )}
 
@@ -6982,7 +7163,11 @@ export default function RecordsPage() {
           </div>
         )
       ) : (
-        <MilesTab filteredVehicles={filteredVehicles} />
+        <MilesTab
+          filteredVehicles={filteredVehicles}
+          sortOption={milesSortOption}
+          onSortChange={setMilesSortOption}
+        />
       )}
 
       {/* Export Data Dialog */}

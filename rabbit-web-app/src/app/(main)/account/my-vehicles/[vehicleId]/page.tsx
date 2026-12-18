@@ -327,9 +327,57 @@ export default function MyVehicleDetailsScreen() {
     printWindow?.document.close();
   };
 
+  const parseHistoryDateMs = (dateVal: any): number => {
+    if (!dateVal) return 0;
+    try {
+      if (typeof dateVal?.toDate === "function") {
+        return dateVal.toDate().getTime();
+      }
+      if (dateVal?.seconds) {
+        return dateVal.seconds * 1000;
+      }
+      if (typeof dateVal === "string") {
+        const trimmed = dateVal.trim();
+        // Treat date-only YYYY-MM-DD as local calendar date (not UTC midnight)
+        const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (isoMatch) {
+          return new Date(
+            Number(isoMatch[1]),
+            Number(isoMatch[2]) - 1,
+            Number(isoMatch[3])
+          ).getTime();
+        }
+        // Handle MM/DD/YYYY or MM-DD-YYYY
+        const usMatch = trimmed.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+        if (usMatch) {
+          return new Date(
+            Number(usMatch[3]),
+            Number(usMatch[1]) - 1,
+            Number(usMatch[2])
+          ).getTime();
+        }
+      }
+      const parsed = new Date(dateVal).getTime();
+      return isNaN(parsed) ? 0 : parsed;
+    } catch {
+      return 0;
+    }
+  };
+
   const formatHistoryDate = (dateVal: any): string => {
     if (!dateVal) return "N/A";
     try {
+      if (typeof dateVal === "string") {
+        const trimmed = dateVal.trim();
+        const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (isoMatch) {
+          return `${isoMatch[2]}/${isoMatch[3]}/${isoMatch[1]}`;
+        }
+        const usMatch = trimmed.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+        if (usMatch) {
+          return `${usMatch[1]}/${usMatch[2]}/${usMatch[3]}`;
+        }
+      }
       let d: Date | null = null;
       if (typeof dateVal?.toDate === "function") {
         d = dateVal.toDate();
@@ -1721,7 +1769,23 @@ export default function MyVehicleDetailsScreen() {
           unit: "Miles" | "Hours",
           iconType: "miles" | "hours"
         ) => {
-          const displayList = [...records].reverse();
+          const validRecords = records
+            .map((entry, idx) => {
+              const rawVal =
+                entry.miles ?? entry.hours ?? entry.value ?? entry.reading ?? 0;
+              const numVal = Number(rawVal);
+              return { entry, idx, numVal };
+            })
+            .filter(({ numVal }) => !isNaN(numVal) && numVal > 0);
+
+          const displayList = [...validRecords]
+            .sort((a, b) => {
+              const diff =
+                parseHistoryDateMs(b.entry.date) -
+                parseHistoryDateMs(a.entry.date);
+              return diff !== 0 ? diff : b.idx - a.idx;
+            })
+            .map((item) => item.entry);
 
           return (
             <div
@@ -1754,7 +1818,7 @@ export default function MyVehicleDetailsScreen() {
                     <p className="text-xs text-gray-500 mt-0.5">{subtitle}</p>
                   </div>
                 </div>
-                {records.length > 0 && (
+                {displayList.length > 0 && (
                   <span
                     className={`text-xs font-semibold px-3 py-1 rounded-full border ${
                       iconType === "miles"
@@ -1762,12 +1826,12 @@ export default function MyVehicleDetailsScreen() {
                         : "bg-amber-50 text-amber-700 border-amber-200"
                     }`}
                   >
-                    Total Records: {records.length}
+                    Total Records: {displayList.length}
                   </span>
                 )}
               </div>
 
-              {records.length > 0 ? (
+              {displayList.length > 0 ? (
                 <div className="border border-gray-200 rounded-xl overflow-hidden bg-white shadow-2xs">
                   {/* Table Header for larger screens */}
                   <div className="hidden sm:grid sm:grid-cols-12 bg-gray-50 px-5 py-3 border-b border-gray-200 text-xs font-semibold text-gray-500 uppercase tracking-wider">
@@ -1794,7 +1858,7 @@ export default function MyVehicleDetailsScreen() {
                       const displayVal = !isNaN(numVal)
                         ? numVal.toLocaleString()
                         : String(rawVal);
-                      const recordNumber = records.length - index;
+                      const recordNumber = displayList.length - index;
 
                       return (
                         <div

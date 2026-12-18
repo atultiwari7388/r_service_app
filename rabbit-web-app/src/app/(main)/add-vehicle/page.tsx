@@ -415,18 +415,28 @@ export default function AddVehiclePage() {
         isSet: true,
         uploadedDocuments: [],
         createdAt: serverTimestamp(),
-        hoursReadingArray: [
-          {
-            hours: 0,
-            date: new Date().toISOString(),
-          },
-        ],
-        currentMilesArray: [
-          {
-            miles: currentReading ? parseInt(currentReading) : 0,
-            date: new Date().toISOString(),
-          },
-        ],
+        hoursReadingArray:
+          selectedVehicleType === "Trailer" &&
+          currentReading &&
+          parseInt(currentReading) > 0
+            ? [
+                {
+                  hours: parseInt(currentReading),
+                  date: new Date().toISOString(),
+                },
+              ]
+            : [],
+        currentMilesArray:
+          selectedVehicleType === "Truck" &&
+          currentReading &&
+          parseInt(currentReading) > 0
+            ? [
+                {
+                  miles: parseInt(currentReading),
+                  date: new Date().toISOString(),
+                },
+              ]
+            : [],
         nextNotificationMiles,
         services:
           nextNotificationMiles?.map((service) => ({

@@ -626,7 +626,7 @@ export default function DriverExcelImportModal({
                 >
                   <FiFileText className="mr-1.5 text-[#58BB87]" />
                   {/* Single (With Vehicles) */}
-                  Driver Smaple
+                  Driver Sample
                 </a>
                 {/* <a
                   href="/sample_excels/driver_bulk_sample.xlsx"

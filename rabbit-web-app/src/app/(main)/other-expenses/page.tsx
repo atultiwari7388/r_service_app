@@ -170,13 +170,23 @@ const parseCustomDate = (dateStr?: string | null): Date | null => {
   return isNaN(d.getTime()) ? null : d;
 };
 
+const normalizeZero = (val: number): number => {
+  const rounded = Math.round(val * 100) / 100;
+  return Math.abs(rounded) < 0.005 ? 0 : rounded;
+};
+
 const formatCurrency = (val: number): string => {
+  const clean = normalizeZero(val);
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(val);
+  }).format(clean);
+};
+
+const formatPdfAmount = (val: number): string => {
+  return normalizeZero(val).toFixed(2);
 };
 
 export default function OtherExpensesPage() {
@@ -932,13 +942,36 @@ export default function OtherExpensesPage() {
       }
     });
 
-    const net = credit - debit;
+    const cleanCredit = normalizeZero(credit);
+    const cleanDebit = normalizeZero(debit);
+    const net = normalizeZero(cleanCredit - cleanDebit);
     return {
-      totalCredit: credit,
-      totalDebit: debit,
+      totalCredit: cleanCredit,
+      totalDebit: cleanDebit,
       netBalance: net,
     };
   }, [filteredRecords]);
+
+  // Company heading & filename for PDF export (respects selected company filter)
+  const reportCompanyName = useMemo(() => {
+    if (companyFilter && companyFilter !== "All") {
+      return companyFilter;
+    }
+    const uniqueCompanies = Array.from(
+      new Set(
+        filteredRecords
+          .map((r) => (r.companyName || "").trim())
+          .filter(Boolean)
+      )
+    );
+    if (uniqueCompanies.length === 1) {
+      return uniqueCompanies[0];
+    }
+    if (uniqueCompanies.length > 1) {
+      return "All Companies";
+    }
+    return defaultCompanyName;
+  }, [companyFilter, filteredRecords, defaultCompanyName]);
 
   // Duration text calculation for PDF
   const durationText = useMemo(() => {
@@ -988,9 +1021,9 @@ export default function OtherExpensesPage() {
       const isCredit = item.type === "Credit";
       const amount = Number(item.amount) || 0;
       if (isCredit) {
-        currentBalance += amount;
+        currentBalance = normalizeZero(currentBalance + amount);
       } else {
-        currentBalance -= amount;
+        currentBalance = normalizeZero(currentBalance - amount);
       }
 
       return {
@@ -1210,7 +1243,7 @@ export default function OtherExpensesPage() {
         heightLeft -= pdfHeight;
       }
 
-      const filename = `${defaultCompanyName
+      const filename = `${reportCompanyName
         .toLowerCase()
         .replace(/[^a-z0-9]/g, "_")}_other_expenses_${format(
         new Date(),
@@ -1434,15 +1467,17 @@ export default function OtherExpensesPage() {
               >
                 {formatCurrency(netBalance)}
               </p>
-              <p
-                className={`text-[11px] font-medium mt-1 ${
-                  netBalance >= 0 ? "text-emerald-600/90" : "text-rose-600/90"
-                }`}
-              >
-                {netBalance >= 0
-                  ? "Net Cash Positive (Total Cash In − Cash Out)"
-                  : "Net Cash Deficit (Total Cash In − Cash Out)"}
-              </p>
+              {netBalance !== 0 && (
+                <p
+                  className={`text-[11px] font-medium mt-1 ${
+                    netBalance > 0 ? "text-emerald-600/90" : "text-rose-600/90"
+                  }`}
+                >
+                  {netBalance > 0
+                    ? "Net Cash Positive (Total Cash In − Cash Out)"
+                    : "Net Cash Deficit (Total Cash In − Cash Out)"}
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -1876,7 +1911,7 @@ export default function OtherExpensesPage() {
             </div>
             <div className="flex-1">
               <h2 className="text-xl font-bold text-gray-900 tracking-tight">
-                {defaultCompanyName} Report
+                {reportCompanyName} Report
               </h2>
               <p className="text-xs text-gray-600 mt-1 font-medium">
                 Generated On - {format(new Date(), "dd MMM yyyy, hh:mm a")}.
@@ -1892,7 +1927,7 @@ export default function OtherExpensesPage() {
           {/* Company Title */}
           <div className="mb-3 px-1">
             <h1 className="text-lg font-bold text-gray-900">
-              {defaultCompanyName}
+              {reportCompanyName}
             </h1>
           </div>
 
@@ -1912,7 +1947,7 @@ export default function OtherExpensesPage() {
                 Total Cash in
               </p>
               <p className="text-2xl font-bold text-emerald-600">
-                {totalCredit.toFixed(0)}
+                ${formatPdfAmount(totalCredit)}
               </p>
             </div>
 
@@ -1922,7 +1957,7 @@ export default function OtherExpensesPage() {
                 Total Cash out
               </p>
               <p className="text-2xl font-bold text-rose-600">
-                {totalDebit.toFixed(0)}
+                ${formatPdfAmount(totalDebit)}
               </p>
             </div>
 
@@ -1932,7 +1967,7 @@ export default function OtherExpensesPage() {
                 Final Balance
               </p>
               <p className="text-2xl font-bold text-gray-900">
-                {netBalance.toFixed(0)}
+                ${formatPdfAmount(netBalance)}
               </p>
             </div>
           </div>
@@ -2014,13 +2049,13 @@ export default function OtherExpensesPage() {
                       Cash
                     </td>
                     <td className="py-2.5 px-3.5 border-r border-gray-200 text-emerald-600 font-bold">
-                      {row.cashIn !== null ? row.cashIn.toFixed(0) : ""}
+                      {row.cashIn !== null ? formatPdfAmount(row.cashIn) : ""}
                     </td>
                     <td className="py-2.5 px-3.5 border-r border-gray-200 text-rose-600 font-bold">
-                      {row.cashOut !== null ? row.cashOut.toFixed(0) : ""}
+                      {row.cashOut !== null ? formatPdfAmount(row.cashOut) : ""}
                     </td>
                     <td className="py-2.5 px-3.5 font-bold text-gray-900">
-                      {row.runningBalance.toFixed(0)}
+                      {formatPdfAmount(row.runningBalance)}
                     </td>
                   </tr>
                 ))}
@@ -2046,7 +2081,7 @@ export default function OtherExpensesPage() {
                   <td className="py-3 px-3.5 border-r border-gray-200"></td>
                   <td className="py-3 px-3.5 border-r border-gray-200"></td>
                   <td className="py-3 px-3.5 font-extrabold text-sm text-gray-900">
-                    {netBalance.toFixed(0)}
+                    ${formatPdfAmount(netBalance)}
                   </td>
                 </tr>
               </tbody>

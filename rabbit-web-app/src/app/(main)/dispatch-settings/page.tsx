@@ -1813,7 +1813,7 @@ export default function SettingPage() {
                         Download Sample Excel Templates
                       </h4>
                       <p className="text-xs text-[#2e724f] mt-0.5">
-                        Use these pre-formatted sample files with Indian entity
+                        Use these pre-formatted sample files with US entity
                         examples:
                       </p>
                     </div>
