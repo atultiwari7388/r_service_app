@@ -37,7 +37,7 @@ import {
   FaApple,
   FaAward,
   FaCheckCircle,
-  FaChrome,
+  FaYoutube,
 } from "react-icons/fa";
 import Image from "next/image";
 import { motion } from "framer-motion";
@@ -1738,10 +1738,10 @@ const BookingSection: React.FC = () => {
         isBookDemo: true,
       },
       {
-        icon: <FaChrome className="text-2xl" />,
-        text: "Access Web Dashboard",
+        icon: <FaYoutube className="text-2xl" />,
+        text: "Watch Demo",
         color: "bg-[#F96176] hover:bg-[#e95067]",
-        link: "https://www.trenoops.com/",
+        link: "https://www.youtube.com/@trenoopsofficial",
         isBookDemo: false,
       },
     ],
@@ -1846,6 +1846,8 @@ const BookingSection: React.FC = () => {
                           <motion.a
                             key={`${rowIndex}-${index}`}
                             href={button.link}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             className={`${button.color} text-white px-4 py-3 rounded-lg flex items-center gap-2 justify-center font-medium shadow-md hover:shadow-xl transition-all duration-300`}
                             variants={buttonVariants}
                             whileHover="hover"
