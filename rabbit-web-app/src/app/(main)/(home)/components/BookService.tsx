@@ -1817,46 +1817,62 @@ const BookingSection: React.FC = () => {
                   roadside mechanics — all in one place.
                 </motion.p>
               </div>
-              {/* Action Buttons: 2 in first row, 2 in second row */}
+              {/* Action Buttons (2x2) + Compact Demo QR Card on Right */}
               <motion.div
-                className="pt-4 space-y-4 max-w-[560px]"
+                className="pt-4 flex flex-col sm:flex-row sm:items-center gap-4 max-w-[700px]"
                 variants={itemVariants}
               >
-                {ctaRows.map((row, rowIndex) => (
-                  <div
-                    key={rowIndex}
-                    className="grid grid-cols-1 sm:grid-cols-2 gap-3"
-                  >
-                    {row.map((button, index) =>
-                      button.isBookDemo ? (
-                        <motion.button
-                          key={`${rowIndex}-${index}`}
-                          type="button"
-                          onClick={() => setShowDemoModal(true)}
-                          className={`${button.color} text-white px-4 py-3 rounded-lg flex items-center gap-2 justify-center font-medium shadow-md hover:shadow-xl transition-all duration-300`}
-                          variants={buttonVariants}
-                          whileHover="hover"
-                          whileTap="tap"
-                        >
-                          {button.icon}
-                          {button.text}
-                        </motion.button>
-                      ) : (
-                        <motion.a
-                          key={`${rowIndex}-${index}`}
-                          href={button.link}
-                          className={`${button.color} text-white px-4 py-3 rounded-lg flex items-center gap-2 justify-center font-medium shadow-md hover:shadow-xl transition-all duration-300`}
-                          variants={buttonVariants}
-                          whileHover="hover"
-                          whileTap="tap"
-                        >
-                          {button.icon}
-                          {button.text}
-                        </motion.a>
-                      )
-                    )}
-                  </div>
-                ))}
+                <div className="flex-1 space-y-3.5 min-w-0">
+                  {ctaRows.map((row, rowIndex) => (
+                    <div
+                      key={rowIndex}
+                      className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                    >
+                      {row.map((button, index) =>
+                        button.isBookDemo ? (
+                          <motion.button
+                            key={`${rowIndex}-${index}`}
+                            type="button"
+                            onClick={() => setShowDemoModal(true)}
+                            className={`${button.color} text-white px-4 py-3 rounded-lg flex items-center gap-2 justify-center font-medium shadow-md hover:shadow-xl transition-all duration-300`}
+                            variants={buttonVariants}
+                            whileHover="hover"
+                            whileTap="tap"
+                          >
+                            {button.icon}
+                            {button.text}
+                          </motion.button>
+                        ) : (
+                          <motion.a
+                            key={`${rowIndex}-${index}`}
+                            href={button.link}
+                            className={`${button.color} text-white px-4 py-3 rounded-lg flex items-center gap-2 justify-center font-medium shadow-md hover:shadow-xl transition-all duration-300`}
+                            variants={buttonVariants}
+                            whileHover="hover"
+                            whileTap="tap"
+                          >
+                            {button.icon}
+                            {button.text}
+                          </motion.a>
+                        )
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Compact Demo QR Code Card */}
+                <div className="bg-white rounded-xl p-2.5 shadow-xl border border-gray-100 flex flex-col items-center justify-center self-start sm:self-center shrink-0">
+                  <Image
+                    src="/demo_qr_code.jpeg"
+                    alt="Scan to Watch Demo"
+                    width={68}
+                    height={68}
+                    className="w-[68px] h-[68px] rounded object-contain"
+                  />
+                  <span className="text-[11px] font-bold text-gray-900 mt-1.5 text-center whitespace-nowrap leading-tight">
+                    Scan to Watch Demo
+                  </span>
+                </div>
               </motion.div>
 
               {/* Trust Badges */}
@@ -1875,32 +1891,6 @@ const BookingSection: React.FC = () => {
                     <FaAward className="text-yellow-500" />
                   </div>
                   <span className="text-gray-200">4.9/5 Rating</span>
-                </div>
-              </motion.div>
-
-              {/* Demo QR Code */}
-              <motion.div
-                className="pt-6"
-                variants={itemVariants}
-              >
-                <div className="inline-flex items-center gap-4 bg-white/95 backdrop-blur-sm px-4 py-3 rounded-xl shadow-lg border border-gray-200">
-                  <div className="bg-white p-1.5 rounded-lg border border-gray-100 shrink-0">
-                    <Image
-                      src="/demo_qr_code.jpeg"
-                      alt="Demo QR Code"
-                      width={88}
-                      height={88}
-                      className="rounded object-contain"
-                    />
-                  </div>
-                  <div className="text-left">
-                    <p className="text-sm font-bold text-gray-900">
-                      Scan Demo QR Code
-                    </p>
-                    <p className="text-xs text-gray-600 mt-0.5 max-w-[220px]">
-                      Scan with your phone camera for instant access.
-                    </p>
-                  </div>
                 </div>
               </motion.div>
             </motion.div>
