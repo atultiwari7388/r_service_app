@@ -364,6 +364,51 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
 // ==========================================
 
 /**
+ * Normalizes and validates technician selected_services against the workshop owner's enabled services.
+ * Ensures canonical casing, removes duplicates, and strips services not enabled on the owner doc.
+ */
+function normalizeMemberSelectedServices(
+  rawSelectedServices,
+  ownerSelectedServices
+) {
+  const ownerMap = new Map();
+  const ownerList = [];
+  if (Array.isArray(ownerSelectedServices)) {
+    for (const item of ownerSelectedServices) {
+      const title = String(item || "").trim();
+      if (!title) continue;
+      const key = title.toLowerCase();
+      if (!ownerMap.has(key)) {
+        ownerMap.set(key, title);
+        ownerList.push(title);
+      }
+    }
+  }
+
+  if (!Array.isArray(rawSelectedServices)) {
+    return ownerList;
+  }
+
+  if (ownerList.length === 0) {
+    return [];
+  }
+
+  const normalized = [];
+  const seen = new Set();
+  for (const item of rawSelectedServices) {
+    const title = String(item || "").trim();
+    if (!title) continue;
+    const key = title.toLowerCase();
+    const canonical = ownerMap.get(key);
+    if (canonical && !seen.has(key)) {
+      seen.add(key);
+      normalized.push(canonical);
+    }
+  }
+  return normalized;
+}
+
+/**
  * Creates a Field Mechanic Team Member under an authenticated Workshop Owner.
  * Runs via Admin SDK: Owner session in browser is NEVER signed out.
  * Saves to collection `Mechanics` with role="member", ownerId, baseCity, and inherited subscription.
@@ -483,9 +528,10 @@ exports.createMechanicTeamMember = functions.https.onCall(
         isEnabled: true,
         isMultiDeEnable: false,
         fcmToken: null,
-        selected_services: Array.isArray(selectedServices)
-          ? selectedServices
-          : ownerData.selected_services || [],
+        selected_services: normalizeMemberSelectedServices(
+          selectedServices,
+          ownerData.selected_services
+        ),
 
         // Role & Subscription Hierarchy
         role: "member",
@@ -728,6 +774,9 @@ exports.updateMechanicTeamMember = functions.https.onCall(
     }
 
     try {
+      const ownerSnap = await db.collection("Mechanics").doc(ownerUid).get();
+      const ownerData = ownerSnap.exists ? ownerSnap.data() || {} : {};
+
       const updateData = {
         updated_at: admin.firestore.FieldValue.serverTimestamp(),
       };
@@ -743,8 +792,12 @@ exports.updateMechanicTeamMember = functions.https.onCall(
         updateData.postalCode = String(postalCode).trim();
       if (perHCharge !== undefined)
         updateData.perHCharge = Number(perHCharge) || 0;
-      if (Array.isArray(selectedServices))
-        updateData.selected_services = selectedServices;
+      if (Array.isArray(selectedServices)) {
+        updateData.selected_services = normalizeMemberSelectedServices(
+          selectedServices,
+          ownerData.selected_services
+        );
+      }
       if (typeof allowDirectJobAcceptance === "boolean") {
         updateData.allowDirectJobAcceptance = allowDirectJobAcceptance;
       }

@@ -335,6 +335,9 @@ export default function JobsBoardDirectory() {
     }
   };
 
+  const formatJobId = (job: FirestoreJob): string =>
+    String(job.orderId || job.id || "").trim().replace(/^#+/, "");
+
   // Status Badge Component
   const renderStatusBadge = (job: FirestoreJob) => {
     const phase = getJobPhase(job);
@@ -572,14 +575,15 @@ export default function JobsBoardDirectory() {
       </div>
 
       {/* FILTER & SEARCH TOOLBAR */}
-      <div className="bg-white rounded-3xl border border-gray-200/90 shadow-sm p-5 sm:p-6 space-y-4">
+      {/* MAIN WORKSHEET / TABLE CONTAINER */}
+      <div className="bg-white rounded-3xl border border-gray-200/90 shadow-sm p-4 sm:p-5 space-y-4">
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
           {/* Search Box */}
           <div className="relative flex-1">
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Search by Order ID, customer, vehicle, service, address..."
+              placeholder="Search by Job ID, customer, vehicle, service, address..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-9 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:border-[#F96176] focus:bg-white transition"
@@ -675,143 +679,243 @@ export default function JobsBoardDirectory() {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto -mx-5 sm:-mx-6">
-            <table className="w-full text-left border-collapse text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-gray-200 bg-gray-50/70 text-gray-500 font-semibold uppercase text-[11px] tracking-wider">
-                  <th className="py-3 px-5 sm:px-6">Order ID & Unit</th>
-                  <th className="py-3 px-4">Customer & Fleet</th>
-                  <th className="py-3 px-4">Service Required</th>
-                  <th className="py-3 px-4">Location</th>
-                  <th className="py-3 px-4">Date & Time</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-5 sm:px-6 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {paginatedJobs.map((job) => {
-                  return (
-                    <tr
-                      key={job.id}
-                      className="hover:bg-gray-50/80 transition-colors group cursor-pointer"
+          <>
+            {/* Mobile / Small Screen Card Layout (no horizontal table scroll) */}
+            <div className="md:hidden space-y-3">
+              {paginatedJobs.map((job) => (
+                <div
+                  key={job.id}
+                  onClick={() => setSelectedJobForDetails(job)}
+                  className="p-3.5 rounded-2xl border border-gray-200 bg-gray-50/40 hover:bg-gray-50 transition space-y-2.5 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-gray-900 flex items-center gap-1.5 text-sm">
+                        <Truck size={14} className="text-[#F96176] shrink-0" />
+                        <span className="font-mono truncate">{formatJobId(job)}</span>
+                      </div>
+                      <div className="text-[11px] text-gray-500 truncate mt-0.5">
+                        {job.vehicleNumber || job.vehicleModel || "Vehicle N/A"}
+                      </div>
+                    </div>
+                    <div className="shrink-0">{renderStatusBadge(job)}</div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-gray-800 truncate">{job.userName}</div>
+                      {job.companyName && (
+                        <div className="text-[11px] text-gray-500 truncate">{job.companyName}</div>
+                      )}
+                      {job.userPhoneNumber && (
+                        <a
+                          href={`tel:${job.userPhoneNumber}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 text-[11px] text-[#58BB87] hover:underline mt-0.5"
+                        >
+                          <Phone size={10} />
+                          <span>{job.userPhoneNumber}</span>
+                        </a>
+                      )}
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <span className="inline-block px-2 py-0.5 rounded-md bg-gray-100 text-gray-800 text-[11px] font-semibold truncate max-w-full">
+                        {job.selectedService}
+                      </span>
+                      <div className="text-[11px] text-gray-500 mt-1">{formatDate(job.orderDate)}</div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-1 text-xs text-gray-600">
+                    <MapPin size={12} className="text-gray-400 mt-0.5 shrink-0" />
+                    <span className="line-clamp-1">{job.userDeliveryAddress || "N/A"}</span>
+                    {typeof job.calculatedDistance === "number" && (
+                      <span className="text-[10px] font-semibold text-[#F96176] shrink-0 ml-auto">
+                        ~{job.calculatedDistance} km
+                      </span>
+                    )}
+                  </div>
+
+                  <div
+                    className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-gray-200/70"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
                       onClick={() => setSelectedJobForDetails(job)}
+                      className="p-1.5 rounded-lg bg-white border border-gray-200 hover:bg-[#F96176] hover:text-white text-gray-600 transition"
+                      title="View Full Details"
                     >
-                      {/* Order ID & Unit */}
-                      <td className="py-3.5 px-5 sm:px-6">
-                        <div className="font-semibold text-gray-900 flex items-center gap-1.5">
-                          <Truck size={15} className="text-[#F96176] shrink-0" />
-                          <span className="font-mono">#{job.orderId}</span>
-                        </div>
-                        <div className="text-[11px] text-gray-500 truncate max-w-[150px]">
-                          {job.vehicleNumber || job.vehicleModel || "Vehicle #N/A"}
-                        </div>
-                      </td>
+                      <Eye size={14} />
+                    </button>
+                    {activeTab === "upcoming" && !isMember && job.status === JOB_STATUS.OPEN && (
+                      <button
+                        onClick={() => setOfferModalJob(job)}
+                        className="px-3 py-1.5 rounded-lg bg-[#F96176] hover:bg-[#e0485d] text-white text-xs font-semibold transition shadow-xs flex items-center gap-1 cursor-pointer"
+                      >
+                        <Send size={12} />
+                        <span>Offer</span>
+                      </button>
+                    )}
+                    {(activeTab === "ongoing" || activeTab === "upcoming") &&
+                      job.status !== JOB_STATUS.OPEN &&
+                      renderRowActions(job)}
+                    {activeTab === "completed" && !job.mReviewSubmitted && (
+                      <button
+                        onClick={() => setRateModalJob(job)}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-semibold transition border border-amber-200 flex items-center gap-1"
+                      >
+                        <Star size={12} />
+                        <span>Review</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
 
-                      {/* Customer & Fleet */}
-                      <td className="py-3.5 px-4">
-                        <div className="font-medium text-gray-800">{job.userName}</div>
-                        {job.companyName && (
-                          <div className="text-[11px] text-gray-500 truncate max-w-[140px]">
-                            {job.companyName}
+            {/* Wide Desktop Table (fits without horizontal scroll on desktop resolutions) */}
+            <div className="hidden md:block w-full overflow-x-auto rounded-xl border border-gray-100">
+              <table className="w-full table-auto text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-gray-200 bg-gray-50/80 text-gray-500 font-semibold uppercase text-[10.5px] tracking-wider">
+                    <th className="py-3 px-3">Job ID &amp; Unit</th>
+                    <th className="py-3 px-3">Customer &amp; Fleet</th>
+                    <th className="py-3 px-3">Service Required</th>
+                    <th className="py-3 px-3">Location</th>
+                    <th className="py-3 px-3">Date &amp; Time</th>
+                    <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {paginatedJobs.map((job) => {
+                    return (
+                      <tr
+                        key={job.id}
+                        className="hover:bg-gray-50/80 transition-colors group cursor-pointer"
+                        onClick={() => setSelectedJobForDetails(job)}
+                      >
+                        {/* Job ID & Unit */}
+                        <td className="py-3 px-3 align-top">
+                          <div className="font-semibold text-gray-900 flex items-center gap-1.5">
+                            <Truck size={14} className="text-[#F96176] shrink-0" />
+                            <span className="font-mono whitespace-nowrap">
+                              {formatJobId(job)}
+                            </span>
                           </div>
-                        )}
-                        {job.userPhoneNumber && (
-                          <a
-                            href={`tel:${job.userPhoneNumber}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 text-[11px] text-[#58BB87] hover:underline"
-                          >
-                            <Phone size={10} />
-                            <span>{job.userPhoneNumber}</span>
-                          </a>
-                        )}
-                      </td>
+                          <div className="text-[11px] text-gray-500 truncate max-w-[130px] mt-0.5">
+                            {job.vehicleNumber || job.vehicleModel || "Vehicle N/A"}
+                          </div>
+                        </td>
 
-                      {/* Service Required */}
-                      <td className="py-3.5 px-4 max-w-[200px]">
-                        <span className="inline-block px-2 py-0.5 rounded-md bg-gray-100 text-gray-800 text-xs font-semibold truncate max-w-full">
-                          {job.selectedService}
-                        </span>
-                        {job.description && (
-                          <p className="text-[11px] text-gray-500 truncate mt-0.5" title={job.description}>
-                            {job.description}
-                          </p>
-                        )}
-                      </td>
+                        {/* Customer & Fleet */}
+                        <td className="py-3 px-3 align-top">
+                          <div className="font-medium text-gray-800 truncate max-w-[140px]">
+                            {job.userName}
+                          </div>
+                          {job.companyName && (
+                            <div className="text-[11px] text-gray-500 truncate max-w-[140px]">
+                              {job.companyName}
+                            </div>
+                          )}
+                          {job.userPhoneNumber && (
+                            <a
+                              href={`tel:${job.userPhoneNumber}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 text-[11px] text-[#58BB87] hover:underline whitespace-nowrap"
+                            >
+                              <Phone size={10} />
+                              <span>{job.userPhoneNumber}</span>
+                            </a>
+                          )}
+                        </td>
 
-                      {/* Location */}
-                      <td className="py-3.5 px-4 max-w-[180px]">
-                        <div className="flex items-start gap-1">
-                          <MapPin size={12} className="text-gray-400 mt-0.5 shrink-0" />
-                          <div className="min-w-0">
-                            <p className="text-xs text-gray-700 truncate" title={job.userDeliveryAddress}>
-                              {job.userDeliveryAddress || "N/A"}
+                        {/* Service Required */}
+                        <td className="py-3 px-3 align-top max-w-[170px]">
+                          <span className="inline-block px-2 py-0.5 rounded-md bg-gray-100 text-gray-800 text-[11px] font-semibold truncate max-w-full">
+                            {job.selectedService}
+                          </span>
+                          {job.description && (
+                            <p className="text-[11px] text-gray-500 truncate mt-0.5" title={job.description}>
+                              {job.description}
                             </p>
-                            {typeof job.calculatedDistance === "number" && (
-                              <span className="text-[10px] font-semibold text-[#F96176]">
-                                ~{job.calculatedDistance} km away
-                              </span>
+                          )}
+                        </td>
+
+                        {/* Location */}
+                        <td className="py-3 px-3 align-top max-w-[170px]">
+                          <div className="flex items-start gap-1">
+                            <MapPin size={12} className="text-gray-400 mt-0.5 shrink-0" />
+                            <div className="min-w-0">
+                              <p className="text-[11.5px] text-gray-700 truncate" title={job.userDeliveryAddress}>
+                                {job.userDeliveryAddress || "N/A"}
+                              </p>
+                              {typeof job.calculatedDistance === "number" && (
+                                <span className="text-[10px] font-semibold text-[#F96176]">
+                                  ~{job.calculatedDistance} km away
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Date & Time */}
+                        <td className="py-3 px-3 align-top text-[11px] text-gray-500 max-w-[125px]">
+                          {formatDate(job.orderDate)}
+                        </td>
+
+                        {/* Status */}
+                        <td className="py-3 px-3 align-top">
+                          {renderStatusBadge(job)}
+                        </td>
+
+                        {/* Actions */}
+                        <td
+                          className="py-3 px-3 align-top text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => setSelectedJobForDetails(job)}
+                              className="p-1.5 rounded-lg bg-gray-100 hover:bg-[#F96176] hover:text-white text-gray-600 transition"
+                              title="View Full Details"
+                            >
+                              <Eye size={14} />
+                            </button>
+
+                            {/* Quick action button depending on tab */}
+                            {activeTab === "upcoming" && !isMember && job.status === JOB_STATUS.OPEN && (
+                              <button
+                                onClick={() => setOfferModalJob(job)}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#F96176] hover:bg-[#e0485d] text-white text-xs font-semibold transition shadow-xs flex items-center gap-1 cursor-pointer"
+                              >
+                                <Send size={12} />
+                                <span>Offer</span>
+                              </button>
+                            )}
+
+                            {(activeTab === "ongoing" || activeTab === "upcoming") &&
+                              job.status !== JOB_STATUS.OPEN &&
+                              renderRowActions(job)}
+
+                            {activeTab === "completed" && !job.mReviewSubmitted && (
+                              <button
+                                onClick={() => setRateModalJob(job)}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-semibold transition border border-amber-200 flex items-center gap-1"
+                              >
+                                <Star size={12} />
+                                <span>Review</span>
+                              </button>
                             )}
                           </div>
-                        </div>
-                      </td>
-
-                      {/* Date & Time */}
-                      <td className="py-3.5 px-4 text-xs text-gray-500 whitespace-nowrap">
-                        {formatDate(job.orderDate)}
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        {renderStatusBadge(job)}
-                      </td>
-
-                      {/* Actions */}
-                      <td
-                        className="py-3.5 px-5 sm:px-6 text-right whitespace-nowrap"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            onClick={() => setSelectedJobForDetails(job)}
-                            className="p-1.5 rounded-lg bg-gray-100 hover:bg-[#F96176] hover:text-white text-gray-600 transition"
-                            title="View Full Details"
-                          >
-                            <Eye size={14} />
-                          </button>
-
-                          {/* Quick action button depending on tab */}
-                          {activeTab === "upcoming" && !isMember && job.status === JOB_STATUS.OPEN && (
-                            <button
-                              onClick={() => setOfferModalJob(job)}
-                              className="px-3 py-1.5 rounded-lg bg-[#F96176] hover:bg-[#e0485d] text-white text-xs font-semibold transition shadow-xs flex items-center gap-1 cursor-pointer"
-                            >
-                              <Send size={12} />
-                              <span>Offer</span>
-                            </button>
-                          )}
-
-                          {(activeTab === "ongoing" || activeTab === "upcoming") &&
-                            job.status !== JOB_STATUS.OPEN &&
-                            renderRowActions(job)}
-
-                          {activeTab === "completed" && !job.mReviewSubmitted && (
-                            <button
-                              onClick={() => setRateModalJob(job)}
-                              className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-semibold transition border border-amber-200 flex items-center gap-1"
-                            >
-                              <Star size={12} />
-                              <span>Review</span>
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         {/* PROPER PAGINATION CONTROLS */}
@@ -889,7 +993,7 @@ export default function JobsBoardDirectory() {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-[#F96176] uppercase">
-                    Order #{selectedJobForDetails.orderId}
+                    Job {formatJobId(selectedJobForDetails)}
                   </span>
                   {renderStatusBadge(selectedJobForDetails)}
                 </div>

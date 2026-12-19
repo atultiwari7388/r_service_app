@@ -8,13 +8,11 @@ import {
   Phone,
   MapPin,
   DollarSign,
-  Wrench,
   ShieldCheck,
   Lock,
   Eye,
   EyeOff,
   Navigation,
-  CheckCircle2,
   Truck,
   Plus,
 } from "lucide-react";
@@ -35,6 +33,7 @@ import { Vehicle } from "@/types/vehicle";
 // GOOGLE PLACES API AUTOCOMPLETE (COMMENTED OUT TO PREVENT HIGH API CHARGES)
 // import GooglePlacesInput, { SelectedPlaceData } from "./GooglePlacesInput";
 import { formatUSPhoneNumber } from "@/lib/utils";
+import TechnicianSkillsSelector from "./TechnicianSkillsSelector";
 
 interface EditTeamMemberModalProps {
   isOpen: boolean;
@@ -42,18 +41,6 @@ interface EditTeamMemberModalProps {
   member: MechanicProfile | null;
   onSuccess?: () => void;
 }
-
-const COMMON_SPECIALTIES = [
-  "Diesel Engine",
-  "Tire Service",
-  "Air Brakes",
-  "Transmission",
-  "Electrical & Battery",
-  "Reefer Cooling",
-  "DOT Inspection",
-  "Hydraulics",
-  "Towing Support",
-];
 
 export default function EditTeamMemberModal({
   isOpen,
@@ -168,12 +155,6 @@ export default function EditTeamMemberModal({
   }, [member, availableVehicles]);
 
   if (!isOpen || !member) return null;
-
-  const toggleSpecialty = (item: string) => {
-    setSelectedServices((prev) =>
-      prev.includes(item) ? prev.filter((s) => s !== item) : [...prev, item]
-    );
-  };
 
   const handleVehicleSelection = (vehicleId: string) => {
     setAssignedVehicles((prev) =>
@@ -320,7 +301,7 @@ export default function EditTeamMemberModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl border border-gray-100 my-8 transition-all animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-3xl w-full max-w-4xl overflow-hidden shadow-2xl border border-gray-100 my-8 transition-all animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="px-6 sm:px-8 py-5 border-b border-gray-100 flex items-center justify-between bg-gradient-to-r from-rose-50/70 via-white to-emerald-50/50">
           <div className="flex items-center gap-3">
@@ -562,33 +543,17 @@ export default function EditTeamMemberModal({
             </div>
           </div>
 
-          {/* Specialties & Services */}
-          <div className="space-y-3 pt-4 border-t border-gray-100">
-            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-2">
-              <Wrench className="w-4 h-4 text-[#58BB87]" />
-              Technician Skills & Specialties
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {COMMON_SPECIALTIES.map((spec) => {
-                const isSelected = selectedServices.includes(spec);
-                return (
-                  <button
-                    key={spec}
-                    type="button"
-                    onClick={() => toggleSpecialty(spec)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer flex items-center gap-1.5 ${
-                      isSelected
-                        ? "bg-rose-50 border-[#F96176] text-[#F96176] font-semibold"
-                        : "bg-gray-50 border-gray-200 text-gray-600 hover:border-gray-300"
-                    }`}
-                  >
-                    {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-[#F96176]" />}
-                    {spec}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          {/* Dynamic Workshop Specialties & Services */}
+          <TechnicianSkillsSelector
+            ownerUid={effectiveOwnerId}
+            isOpen={isOpen}
+            selectedServices={selectedServices}
+            onChange={setSelectedServices}
+            onManageServicesClick={() => {
+              onClose();
+              router.push("/my-services");
+            }}
+          />
 
           {/* Vehicle Fleet Assignment Section */}
           <div className="space-y-3 pt-4 border-t border-gray-100">
