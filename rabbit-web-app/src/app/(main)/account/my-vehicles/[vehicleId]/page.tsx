@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   collection,
@@ -50,6 +51,18 @@ export interface HistoryRecord {
   value?: number | string;
   reading?: number | string;
   date?: any;
+}
+
+interface VehicleServiceRecordEntry {
+  id: string;
+  date?: any;
+  miles?: number | string;
+  hours?: number | string;
+  totalMiles?: number | string;
+  workshopName?: string;
+  invoice?: string;
+  active?: boolean;
+  services?: Array<{ serviceName?: string }>;
 }
 
 interface VehicleDocument {
@@ -108,6 +121,9 @@ export default function MyVehicleDetailsScreen() {
 
   const [filesToUpload, setFilesToUpload] = useState<FileWithId[]>([]);
   const [vehicleData, setVehicleData] = useState<VehicleData | null>(null);
+  const [vehicleServiceRecords, setVehicleServiceRecords] = useState<
+    VehicleServiceRecordEntry[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const { user } = useAuth() || { user: null };
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
@@ -183,6 +199,20 @@ export default function MyVehicleDetailsScreen() {
         if (docSnap.exists()) {
           const data = docSnap.data() as VehicleData;
           setVehicleData(data);
+
+          // Fetch adjoining DataServices records for this vehicle
+          const recordsQuery = query(
+            collection(db, "Users", effectiveUserId, "DataServices"),
+            where("vehicleId", "==", vehicleId)
+          );
+          const recordsSnap = await getDocs(recordsQuery);
+          const fetchedRecords: VehicleServiceRecordEntry[] = recordsSnap.docs
+            .map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<VehicleServiceRecordEntry, "id">),
+            }))
+            .filter((r) => r.active !== false);
+          setVehicleServiceRecords(fetchedRecords);
 
           // Count matching vehicles in fleet with same vehicleType
           const vType = data.vehicleType || "Truck";
@@ -1769,23 +1799,84 @@ export default function MyVehicleDetailsScreen() {
           unit: "Miles" | "Hours",
           iconType: "miles" | "hours"
         ) => {
-          const validRecords = records
-            .map((entry, idx) => {
-              const rawVal =
-                entry.miles ?? entry.hours ?? entry.value ?? entry.reading ?? 0;
-              const numVal = Number(rawVal);
-              return { entry, idx, numVal };
-            })
-            .filter(({ numVal }) => !isNaN(numVal) && numVal > 0);
+          type MergedHistoryItem = {
+            numVal: number;
+            dateVal: any;
+            dateMs: number;
+            source: "record" | "update";
+            recordId?: string;
+            servicesSummary?: string;
+            workshopName?: string;
+            invoice?: string;
+            idx: number;
+          };
 
-          const displayList = [...validRecords]
-            .sort((a, b) => {
-              const diff =
-                parseHistoryDateMs(b.entry.date) -
-                parseHistoryDateMs(a.entry.date);
-              return diff !== 0 ? diff : b.idx - a.idx;
-            })
-            .map((item) => item.entry);
+          const toCalendarKey = (dateVal: any): string => {
+            const formatted = formatHistoryDate(dateVal);
+            return formatted === "N/A" ? "" : formatted;
+          };
+
+          const serviceRecordEntries: MergedHistoryItem[] = [];
+          const serviceRecordKeys = new Set<string>();
+
+          vehicleServiceRecords.forEach((rec, idx) => {
+            const rawVal =
+              iconType === "miles"
+                ? rec.miles ?? rec.totalMiles ?? 0
+                : rec.hours ?? 0;
+            const numVal = Number(rawVal);
+            if (isNaN(numVal) || numVal <= 0) return;
+
+            const serviceNames = (rec.services || [])
+              .map((s) => (s?.serviceName || "").trim())
+              .filter(Boolean)
+              .sort((a, b) => a.localeCompare(b));
+
+            const calKey = toCalendarKey(rec.date);
+            if (calKey) serviceRecordKeys.add(`${calKey}|${numVal}`);
+
+            serviceRecordEntries.push({
+              numVal,
+              dateVal: rec.date,
+              dateMs: parseHistoryDateMs(rec.date),
+              source: "record",
+              recordId: rec.id,
+              servicesSummary: serviceNames.join(", "),
+              workshopName: (rec.workshopName || "").trim(),
+              invoice: (rec.invoice || "").trim(),
+              idx,
+            });
+          });
+
+          const updateEntries: MergedHistoryItem[] = [];
+          records.forEach((entry, idx) => {
+            const rawVal =
+              entry.miles ?? entry.hours ?? entry.value ?? entry.reading ?? 0;
+            const numVal = Number(rawVal);
+            if (isNaN(numVal) || numVal <= 0) return;
+
+            const calKey = toCalendarKey(entry.date);
+            if (calKey && serviceRecordKeys.has(`${calKey}|${numVal}`)) {
+              return;
+            }
+
+            updateEntries.push({
+              numVal,
+              dateVal: entry.date,
+              dateMs: parseHistoryDateMs(entry.date),
+              source: "update",
+              idx,
+            });
+          });
+
+          const displayList = [...serviceRecordEntries, ...updateEntries].sort(
+            (a, b) => {
+              const diff = b.dateMs - a.dateMs;
+              if (diff !== 0) return diff;
+              if (a.source !== b.source) return a.source === "record" ? -1 : 1;
+              return b.idx - a.idx;
+            }
+          );
 
           return (
             <div
@@ -1815,7 +1906,9 @@ export default function MyVehicleDetailsScreen() {
                     <h2 className="text-2xl font-semibold text-gray-900">
                       {title}
                     </h2>
-                    <p className="text-xs text-gray-500 mt-0.5">{subtitle}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      {subtitle} (Adjoined with My Records)
+                    </p>
                   </div>
                 </div>
                 {displayList.length > 0 && (
@@ -1836,34 +1929,27 @@ export default function MyVehicleDetailsScreen() {
                   {/* Table Header for larger screens */}
                   <div className="hidden sm:grid sm:grid-cols-12 bg-gray-50 px-5 py-3 border-b border-gray-200 text-xs font-semibold text-gray-500 uppercase tracking-wider">
                     <div className="col-span-1">#</div>
-                    <div className="col-span-4">Date</div>
-                    <div className="col-span-4 pl-0 sm:pl-4">
+                    <div className="col-span-3">Date</div>
+                    <div className="col-span-3 pl-0 sm:pl-2">
                       {unit} Reading
                     </div>
-                    <div className="col-span-3 text-right">Status</div>
+                    <div className="col-span-3">Source / Record</div>
+                    <div className="col-span-2 text-right">Status</div>
                   </div>
 
                   {/* List entries */}
                   <div className="divide-y divide-gray-100">
                     {displayList.map((entry, index) => {
                       const isLatest = index === 0;
-                      const formattedDate = formatHistoryDate(entry.date);
-                      const rawVal =
-                        entry.miles ??
-                        entry.hours ??
-                        entry.value ??
-                        entry.reading ??
-                        "0";
-                      const numVal = Number(rawVal);
-                      const displayVal = !isNaN(numVal)
-                        ? numVal.toLocaleString()
-                        : String(rawVal);
+                      const formattedDate = formatHistoryDate(entry.dateVal);
+                      const displayVal = entry.numVal.toLocaleString();
                       const recordNumber = displayList.length - index;
+                      const isFromRecord = entry.source === "record";
 
                       return (
                         <div
-                          key={index}
-                          className={`flex flex-col sm:grid sm:grid-cols-12 items-start sm:items-center px-5 py-3.5 hover:bg-gray-50/70 transition-colors ${
+                          key={`${entry.source}-${entry.recordId || entry.idx}-${index}`}
+                          className={`flex flex-col sm:grid sm:grid-cols-12 items-start sm:items-center gap-2 sm:gap-0 px-5 py-3.5 hover:bg-gray-50/70 transition-colors ${
                             isLatest ? "bg-rose-50/20" : ""
                           }`}
                         >
@@ -1873,7 +1959,7 @@ export default function MyVehicleDetailsScreen() {
                           </div>
 
                           {/* Date */}
-                          <div className="w-full sm:w-auto sm:col-span-4 flex items-center justify-between sm:justify-start gap-2.5">
+                          <div className="w-full sm:w-auto sm:col-span-3 flex items-center justify-between sm:justify-start gap-2.5">
                             <div className="flex items-center gap-2">
                               <div
                                 className={`w-7 h-7 rounded-lg flex items-center justify-center sm:hidden shrink-0 ${
@@ -1903,7 +1989,7 @@ export default function MyVehicleDetailsScreen() {
                           </div>
 
                           {/* Reading Value */}
-                          <div className="w-full sm:w-auto sm:col-span-4 mt-2 sm:mt-0 flex sm:block items-center justify-between sm:pl-4">
+                          <div className="w-full sm:w-auto sm:col-span-3 flex sm:block items-center justify-between sm:pl-2">
                             <span className="sm:hidden text-xs text-gray-500 font-medium">
                               {unit}:
                             </span>
@@ -1917,8 +2003,50 @@ export default function MyVehicleDetailsScreen() {
                             </div>
                           </div>
 
+                          {/* Adjoined Source / Service Record Info */}
+                          <div className="w-full sm:w-auto sm:col-span-3 flex flex-col gap-1 pr-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                  isFromRecord
+                                    ? "bg-rose-50 text-[#F96176] border-rose-200"
+                                    : "bg-slate-50 text-slate-600 border-slate-200"
+                                }`}
+                              >
+                                {isFromRecord
+                                  ? "Service Record"
+                                  : unit === "Miles"
+                                    ? "Miles Update"
+                                    : "Hours Update"}
+                              </span>
+                              {isFromRecord && entry.recordId && (
+                                <Link
+                                  href={`/records/${entry.recordId}`}
+                                  className="text-[11px] font-semibold text-[#F96176] hover:underline inline-flex items-center gap-1"
+                                >
+                                  View Record
+                                  <FaExternalLinkAlt className="text-[9px]" />
+                                </Link>
+                              )}
+                            </div>
+                            {isFromRecord &&
+                              (entry.servicesSummary ||
+                                entry.workshopName ||
+                                entry.invoice) && (
+                                <p className="text-[11px] text-gray-500 line-clamp-1">
+                                  {[
+                                    entry.servicesSummary,
+                                    entry.workshopName,
+                                    entry.invoice ? `Inv #${entry.invoice}` : "",
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" • ")}
+                                </p>
+                              )}
+                          </div>
+
                           {/* Status / Badge on Desktop */}
-                          <div className="hidden sm:flex sm:col-span-3 justify-end">
+                          <div className="hidden sm:flex sm:col-span-2 justify-end">
                             {isLatest ? (
                               <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
