@@ -40,3 +40,51 @@ export function formatLocationTitleCase(value?: string | null): string {
     return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
   });
 }
+
+export function normalizeCountryKey(country?: string | null): string {
+  const cleaned = (country || "").trim().replace(/\s+/g, " ").toLowerCase();
+  if (!cleaned) return "";
+  if (
+    cleaned === "us" ||
+    cleaned === "usa" ||
+    cleaned === "u.s." ||
+    cleaned === "u.s.a." ||
+    cleaned === "united states" ||
+    cleaned === "united states of america"
+  ) {
+    return "usa";
+  }
+  if (cleaned === "ca" || cleaned === "can" || cleaned === "canada") {
+    return "canada";
+  }
+  if (cleaned === "mx" || cleaned === "mex" || cleaned === "mexico") {
+    return "mexico";
+  }
+  if (
+    cleaned === "uk" ||
+    cleaned === "gb" ||
+    cleaned === "u.k." ||
+    cleaned === "united kingdom" ||
+    cleaned === "great britain"
+  ) {
+    return "uk";
+  }
+  if (cleaned === "au" || cleaned === "aus" || cleaned === "australia") {
+    return "australia";
+  }
+  return cleaned;
+}
+
+export function normalizeStateKey(state?: string | null): string {
+  return (state || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function buildOperatingCityKey(
+  city?: string | null,
+  state?: string | null,
+  country?: string | null
+): string {
+  const cityFormatted = formatLocationTitleCase(city);
+  if (!cityFormatted) return "";
+  return `${cityFormatted.toLowerCase()}|${normalizeStateKey(state)}|${normalizeCountryKey(country)}`;
+}

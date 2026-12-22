@@ -1,94 +1,105 @@
 "use client";
 
-import { useAuth } from "@/contexts/AuthContexts";
-import { db } from "@/lib/firebase";
-// import { GlobalToastError } from "@/utils/globalErrorToast";
-import { LoadingIndicator } from "@/utils/LoadinIndicator";
-import { doc, getDoc } from "firebase/firestore";
-import { useEffect, useState } from "react";
+import React from "react";
+import Link from "next/link";
+
+const TRENOOPS_CAPABILITIES = [
+  "Manage multiple companies, trucks, and trailers.",
+  "Keep service records and upload invoices for each vehicle.",
+  "Receive automatic service and inspection reminders.",
+  "Track truck mileage and trailer operating hours.",
+  "Find a Roadside Mechanic in One Click.",
+  "Manage drivers, vehicle assignments, and team access.",
+  "Track expenses, payments, and outstanding balances.",
+  "Review maintenance and financial reports.",
+];
 
 export default function AboutUsComponent() {
-  const [loading, setIsLoading] = useState(false);
-  const [aboutUs, setAboutUs] = useState();
-  const { user } = useAuth() || { user: null };
-
-  const fetchAboutUs = async () => {
-    setIsLoading(true);
-    try {
-      const aboutUsRef = doc(db, "metadata", "aboutUs");
-      const aboutUsSnapshot = await getDoc(aboutUsRef);
-
-      if (aboutUsSnapshot.exists()) {
-        const aboutUsData = aboutUsSnapshot.data()?.description || [];
-        console.log(aboutUsData);
-        setAboutUs(aboutUsData);
-        return aboutUsData;
-      }
-    } catch (error) {
-      // GlobalToastError(error);
-      console.log(error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchAboutUs();
-  }, []);
-
-  if (loading) {
-    return <LoadingIndicator />;
-  }
-
   return (
     <div className="min-h-screen bg-gradient-to-b from-white to-gray-100">
-      <div className="container mx-auto px-4 py-16">
+      <div className="container mx-auto px-4 py-12 sm:py-16">
         <div className="max-w-4xl mx-auto">
-          <h1 className="text-4xl md:text-5xl font-bold text-gray-800 mb-8 text-center">
-            About Us
-          </h1>
-          <div className="bg-white rounded-xl shadow-lg p-8 md:p-12">
-            <div className="prose prose-lg max-w-none">
-              <div className="text-gray-700 leading-relaxed space-y-6">
-                {user ? (
-                  <div className="text-gray-700 leading-relaxed space-y-6">
-                    {aboutUs}
-                  </div>
-                ) : (
-                  <div className="text-gray-700 leading-relaxed space-y-6">
-                    TrenoOps was founded by logistics professionals and built
-                    with real truckers in mind. TrenoOps is a smart, all-in-one
-                    service application and website built exclusively for Semi
-                    Trucks and Trailers, featuring an intelligent Automatic
-                    Service Alert System that keeps your fleet fully maintained
-                    and always road-ready. With TrenoOps , you can effortlessly
-                    track detailed service records for every vehicle, ensuring
-                    you stay updated on all past maintenance and upcoming tasks.
-                    The system sends real-time service reminders so you never
-                    miss critical upkeep—including engine oil changes, wheel
-                    alignment (truck and trailer), filter replacements (air,
-                    fuel, DEF, cabin), tire rotations/replacements, tune-ups,
-                    transmission fluid, and differential oil changes. It also
-                    delivers scheduled alerts for full inspections, including
-                    brake checks and DOT compliance, helping prevent breakdowns
-                    and costly regulatory issues. Designed for both
-                    owner-operators and fleet managers, TrenoOps offers a
-                    powerful suite of tools like maintenance history tracking,
-                    service scheduling, a fleet dashboard, and access to on-site
-                    or mobile mechanics. Whether you’re managing a single truck
-                    or an entire fleet, TrenoOps helps maximize uptime, reduce
-                    unexpected repairs, and extend the life of your rigs—all
-                    from one easy-to-use platform. Need a mechanic fast? Use
-                    TrenoOps to find and connect with nearby verified mechanics,
-                    perfect for both emergency fixes and scheduled work. You can
-                    also track trips, monitor mileage, and manage your driver
-                    team for full operational visibility. TrenoOps Mechanic is
-                    your trusted digital co-pilot, making predictive maintenance
-                    and smart fleet management simple, efficient, and
-                    stress-free.
-                  </div>
-                )}
-              </div>
+          <div className="text-center mb-8">
+            <h1 className="text-3xl sm:text-5xl font-bold text-gray-900">
+              About Us
+            </h1>
+            <p className="mt-3 text-lg sm:text-xl font-semibold text-[#F96176]">
+              Fleet Management Made Simple
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-lg border border-gray-200/80 p-6 sm:p-10 md:p-12 space-y-8 text-gray-700 leading-relaxed text-sm sm:text-base">
+            <p>
+              TrenoOps was founded by logistics professionals and built with real
+              truckers in mind. It helps truck drivers, owner-operators, and
+              fleet managers keep track of maintenance, costs, and daily
+              operations for semi-trucks and trailers.
+            </p>
+
+            <section className="space-y-4">
+              <h2 className="text-xl font-bold text-gray-900">
+                What you can do with TrenoOps
+              </h2>
+              <ul className="space-y-2.5 pl-1">
+                {TRENOOPS_CAPABILITIES.map((item) => (
+                  <li key={item} className="flex items-start gap-2.5">
+                    <span className="text-[#F96176] font-bold mt-0.5">•</span>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <div className="rounded-xl bg-gray-50 border border-gray-200 px-5 py-4 text-sm text-gray-700">
+              For dispatch and load management,{" "}
+              <Link
+                href="/login"
+                className="font-semibold text-[#F96176] hover:underline"
+              >
+                sign in
+              </Link>{" "}
+              to the TrenoOps website.
+            </div>
+
+            <section className="space-y-2">
+              <p>
+                Our mission is to make fleet management affordable and easy to
+                use, helping trucking businesses reduce downtime and control
+                costs.
+              </p>
+            </section>
+
+            <div className="pt-6 border-t border-gray-200 text-center space-y-3">
+              <p className="text-base sm:text-lg font-bold text-gray-900">
+                One Platform. Complete Fleet Management.
+              </p>
+              <p className="text-sm text-gray-700">
+                TrenoOps is a product of Regal Application LLC, based in Fresno,
+                California, USA.
+              </p>
+              <p className="text-sm text-gray-700">
+                <a
+                  href="https://www.trenoops.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#F96176] hover:underline font-medium"
+                >
+                  www.trenoops.com
+                </a>{" "}
+                •{" "}
+                <a
+                  href="mailto:team@trenoops.com"
+                  className="text-[#F96176] hover:underline font-medium"
+                >
+                  team@trenoops.com
+                </a>
+              </p>
+              <p className="text-xs text-gray-500">
+                © 2026 Regal Application LLC. All Rights Reserved.
+              </p>
+              <p className="text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
+                TrenoOps / MOBILE APP / ABOUT US
+              </p>
             </div>
           </div>
         </div>

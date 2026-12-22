@@ -13,6 +13,7 @@ interface LegalPageShellProps {
 }
 
 const POLICY_TABS = [
+  { label: "About Us", href: "/about-us" },
   { label: "Privacy Policy", href: "/privacy-policy" },
   { label: "Terms & Conditions", href: "/terms-and-conditions" },
   { label: "Suspension Policy", href: "/suspension-policy" },

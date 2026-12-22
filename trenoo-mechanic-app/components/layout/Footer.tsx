@@ -118,6 +118,14 @@ export default function Footer() {
               </li>
               <li>
                 <Link
+                  href="/about-us"
+                  className="text-gray-600 hover:text-[#F96176] transition-colors"
+                >
+                  About Us
+                </Link>
+              </li>
+              <li>
+                <Link
                   href="/privacy-policy"
                   className="text-gray-600 hover:text-[#F96176] transition-colors"
                 >
@@ -204,6 +212,10 @@ export default function Footer() {
             {copyright}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 text-gray-400">
+            <Link href="/about-us" className="hover:text-gray-700">
+              About Us
+            </Link>
+            <span>•</span>
             <Link href="/privacy-policy" className="hover:text-gray-700">
               Privacy Policy
             </Link>

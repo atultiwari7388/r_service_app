@@ -41,7 +41,11 @@ import AddTeamMemberModal from "@/components/team/AddTeamMemberModal";
 import EditTeamMemberModal from "@/components/team/EditTeamMemberModal";
 import DeleteTeamMemberModal from "@/components/team/DeleteTeamMemberModal";
 import toast from "react-hot-toast";
-import { formatUSPhoneNumber, formatLocationTitleCase } from "@/lib/utils";
+import {
+  formatUSPhoneNumber,
+  formatLocationTitleCase,
+  buildOperatingCityKey,
+} from "@/lib/utils";
 
 export default function TeamPage() {
   const auth = useAuth();
@@ -172,14 +176,48 @@ export default function TeamPage() {
     return () => unsubscribe();
   }, [currentUser?.uid]);
 
-  // Extract unique operating cities normalized to Title Case
-  const operatingCities = Array.from(
-    new Set(
-      members
-        .map((m) => formatLocationTitleCase(m.baseCity || m.city))
-        .filter((city): city is string => Boolean(city))
-    )
-  );
+  // Deduplicate operating cities by (city, state, country) so case variants
+  // like "Fresno", "FRESNO", "fresno" in the same state & country count as 1 city,
+  // while same city names in different states or countries count separately.
+  const operatingCityMap = new Map<
+    string,
+    { cityTitle: string; stateLabel: string; countryLabel: string }
+  >();
+  for (const m of members) {
+    const rawCity = m.baseCity || m.city;
+    const rawState = m.baseState || m.state;
+    const key = buildOperatingCityKey(rawCity, rawState, m.country);
+    if (!key || operatingCityMap.has(key)) continue;
+    const cityTitle = formatLocationTitleCase(rawCity);
+    const trimmedState = (rawState || "").trim();
+    const stateLabel =
+      trimmedState.length > 0 && trimmedState.length <= 3
+        ? trimmedState.toUpperCase()
+        : formatLocationTitleCase(trimmedState);
+    const countryLabel = formatLocationTitleCase(m.country);
+    operatingCityMap.set(key, { cityTitle, stateLabel, countryLabel });
+  }
+
+  const cityNameOccurrences = new Map<string, number>();
+  for (const entry of operatingCityMap.values()) {
+    const lower = entry.cityTitle.toLowerCase();
+    cityNameOccurrences.set(lower, (cityNameOccurrences.get(lower) || 0) + 1);
+  }
+
+  const keyToDisplayLabel = new Map<string, string>();
+  for (const [key, entry] of operatingCityMap.entries()) {
+    const dupCount = cityNameOccurrences.get(entry.cityTitle.toLowerCase()) || 0;
+    let label = entry.cityTitle;
+    if (dupCount > 1) {
+      const suffix = [entry.stateLabel, entry.countryLabel]
+        .filter(Boolean)
+        .join(", ");
+      if (suffix) label = `${entry.cityTitle} (${suffix})`;
+    }
+    keyToDisplayLabel.set(key, label);
+  }
+
+  const operatingCities = Array.from(keyToDisplayLabel.values());
 
   // Filter members by search and city
   const filteredMembers = members.filter((member) => {
@@ -190,7 +228,11 @@ export default function TeamPage() {
       member.phoneNumber ||
       ""
     ).toLowerCase();
-    const formattedCity = formatLocationTitleCase(member.baseCity || member.city);
+    const rawCity = member.baseCity || member.city;
+    const rawState = member.baseState || member.state;
+    const formattedCity = formatLocationTitleCase(rawCity);
+    const cityKey = buildOperatingCityKey(rawCity, rawState, member.country);
+    const cityLabel = keyToDisplayLabel.get(cityKey) || formattedCity;
     const memberCity = formattedCity.toLowerCase();
     const q = searchQuery.toLowerCase().trim();
 
@@ -203,7 +245,7 @@ export default function TeamPage() {
 
     const matchesCity =
       selectedCityFilter === "All" ||
-      formattedCity === selectedCityFilter;
+      cityLabel === selectedCityFilter;
 
     return matchesSearch && matchesCity;
   });
@@ -285,7 +327,7 @@ export default function TeamPage() {
                 Operating Cities
               </span>
               <p className="text-xl sm:text-2xl font-extrabold text-gray-900">
-                {operatingCities.length || 1}
+                {operatingCities.length}
               </p>
             </div>
           </div>

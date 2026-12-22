@@ -4,7 +4,7 @@ import AboutUsComponent from "@/components/aboutUs/AboutUsCom";
 export const metadata: Metadata = {
   title: "About Us - TrenoOps",
   description:
-    "Discover TrenoOps, a leader in automotive and trucking fleet services, providing reliable and cost-effective solutions across the USA.",
+    "Fleet Management Made Simple. TrenoOps helps truck drivers, owner-operators, and fleet managers keep track of maintenance, costs, and daily operations for semi-trucks and trailers.",
   keywords:
     "About Us, TrenoOps, Automotive Services, Truck & Trailer Care, Fleet Maintenance",
   alternates: {
