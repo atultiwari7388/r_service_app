@@ -99,9 +99,6 @@ export default function AboutUsPage() {
         <p className="text-xs text-gray-500">
           © 2026 Regal Application LLC. All Rights Reserved.
         </p>
-        <p className="text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
-          Treno Mechanic / WEBSITE / ABOUT US
-        </p>
       </div>
     </LegalPageShell>
   );

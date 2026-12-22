@@ -1,24 +1,39 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
 
-const TRENOOPS_CAPABILITIES = [
-  "Manage multiple companies, trucks, and trailers.",
-  "Keep service records and upload invoices for each vehicle.",
-  "Receive automatic service and inspection reminders.",
-  "Track truck mileage and trailer operating hours.",
-  "Find a Roadside Mechanic in One Click.",
-  "Manage drivers, vehicle assignments, and team access.",
-  "Track expenses, payments, and outstanding balances.",
-  "Review maintenance and financial reports.",
+const TRENOOPS_FEATURE_SECTIONS = [
+  {
+    title: "Maintenance and automatic service alerts",
+    body: "Keep service records, invoices, and repair costs together for each vehicle. Get reminders based on mileage, operating hours, or dates for oil changes, filters, wheel alignments, tire service, reefer maintenance, annual inspections, and smog tests.",
+  },
+  {
+    title: "Find a Roadside Mechanic in One Click",
+    body: "Select your vehicle, choose a service, and share your location. Receive quotes from roadside mechanics through the Treno Mechanic network and follow the progress of your job.",
+  },
+  {
+    title: "Fleet and team management",
+    body: "Manage multiple companies, trucks, and trailers. Assign vehicles to drivers and manage access for co-owners, managers, accountants, and drivers.",
+  },
+  {
+    title: "Dispatch and load management",
+    body: "On the website, create loads, assign a driver or carrier, organize pickup and delivery details, and track load status.",
+  },
+  {
+    title: "Accounting and expenses",
+    body: "Track invoices, partial payments, and outstanding balances. Record payment methods, write checks, and organize repair costs and other business expenses.",
+  },
+  {
+    title: "Reports and Excel imports",
+    body: "Review service history, expenses, and operational reports. Import existing records from Excel through the website.",
+  },
 ];
 
 export default function AboutUsComponent() {
   return (
     <div className="min-h-screen bg-gradient-to-b from-white to-gray-100">
       <div className="container mx-auto px-4 py-12 sm:py-16">
-        <div className="max-w-4xl mx-auto">
+        <div className="max-w-5xl mx-auto">
           <div className="text-center mb-8">
             <h1 className="text-3xl sm:text-5xl font-bold text-gray-900">
               About Us
@@ -36,36 +51,32 @@ export default function AboutUsComponent() {
               operations for semi-trucks and trailers.
             </p>
 
-            <section className="space-y-4">
-              <h2 className="text-xl font-bold text-gray-900">
-                What you can do with TrenoOps
-              </h2>
-              <ul className="space-y-2.5 pl-1">
-                {TRENOOPS_CAPABILITIES.map((item) => (
-                  <li key={item} className="flex items-start gap-2.5">
-                    <span className="text-[#F96176] font-bold mt-0.5">•</span>
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-
-            <div className="rounded-xl bg-gray-50 border border-gray-200 px-5 py-4 text-sm text-gray-700">
-              For dispatch and load management,{" "}
-              <Link
-                href="/login"
-                className="font-semibold text-[#F96176] hover:underline"
-              >
-                sign in
-              </Link>{" "}
-              to the TrenoOps website.
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {TRENOOPS_FEATURE_SECTIONS.map((section) => (
+                <section
+                  key={section.title}
+                  className="rounded-xl border border-gray-200/80 bg-gray-50/70 p-5 space-y-2"
+                >
+                  <h2 className="text-lg font-semibold text-gray-900">
+                    {section.title}
+                  </h2>
+                  <p className="text-sm text-gray-700 leading-relaxed">
+                    {section.body}
+                  </p>
+                </section>
+              ))}
             </div>
 
-            <section className="space-y-2">
+            <section className="space-y-3">
+              <h2 className="text-xl font-semibold text-gray-900">
+                Our mission and vision
+              </h2>
               <p>
                 Our mission is to make fleet management affordable and easy to
                 use, helping trucking businesses reduce downtime and control
-                costs.
+                costs. Our vision is to connect fleet owners, drivers, and
+                roadside service providers across North America through one
+                platform.
               </p>
             </section>
 
@@ -96,9 +107,6 @@ export default function AboutUsComponent() {
               </p>
               <p className="text-xs text-gray-500">
                 © 2026 Regal Application LLC. All Rights Reserved.
-              </p>
-              <p className="text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
-                TrenoOps / MOBILE APP / ABOUT US
               </p>
             </div>
           </div>
