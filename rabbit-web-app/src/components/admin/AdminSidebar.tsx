@@ -58,7 +58,21 @@ const navItems: NavItem[] = [
     name: "Services Data",
     href: "/admin/services-data",
     icon: Database,
-    description: "Maintenance service catalog",
+    description: "Service catalogs & intervals",
+    subItems: [
+      {
+        name: "For Records",
+        href: "/admin/services-data",
+        description: "Maintenance service intervals",
+        icon: Truck,
+      },
+      {
+        name: "For Find Mechanic",
+        href: "/admin/services-data/find-mechanic",
+        description: "Roadside services & quick picks",
+        icon: Wrench,
+      },
+    ],
   },
   {
     name: "Subscription Plans",
@@ -120,11 +134,15 @@ export default function AdminSidebar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState<Record<string, boolean>>({
     "/admin/subscription-plans": true,
+    "/admin/services-data": true,
   });
 
   useEffect(() => {
     if (pathname?.startsWith("/admin/subscription-plans")) {
       setExpandedMenus((prev) => ({ ...prev, "/admin/subscription-plans": true }));
+    }
+    if (pathname?.startsWith("/admin/services-data")) {
+      setExpandedMenus((prev) => ({ ...prev, "/admin/services-data": true }));
     }
   }, [pathname]);
 
@@ -141,7 +159,7 @@ export default function AdminSidebar() {
     if (href === "/admin/mechanics" && (pathname === "/admin/mechanics" || pathname?.startsWith("/admin/mechanics/"))) {
       return true;
     }
-    if (href === "/admin/services-data" && pathname?.startsWith("/admin/services-data")) {
+    if (href === "/admin/services-data" && pathname === "/admin/services-data") {
       return true;
     }
     if (href === "/admin/subscription-plans" && pathname === "/admin/subscription-plans") {
@@ -290,7 +308,9 @@ export default function AdminSidebar() {
                     <div className="ml-5 pl-3 border-l-2 border-rose-100/80 space-y-1 py-1">
                       {item.subItems!.map((sub) => {
                         const isSubActive =
-                          pathname === sub.href || pathname?.startsWith(sub.href + "/");
+                          sub.href === "/admin/services-data"
+                            ? pathname === sub.href
+                            : pathname === sub.href || pathname?.startsWith(sub.href + "/");
                         const SubIcon = sub.icon;
                         return (
                           <Link

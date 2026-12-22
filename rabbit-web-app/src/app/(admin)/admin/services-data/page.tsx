@@ -29,6 +29,7 @@ import {
   Table as TableIcon,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import ServicesDataModeTabs from "@/components/admin/ServicesDataModeTabs";
 
 // --- Types ---
 export interface DValue {
@@ -452,6 +453,7 @@ export default function AdminServicesDataPage() {
 
   return (
     <div className="space-y-6">
+      <ServicesDataModeTabs />
       {/* Header Banner */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 sm:p-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -463,7 +465,7 @@ export default function AdminServicesDataPage() {
               <div>
                 <div className="flex items-center gap-2.5">
                   <h1 className="text-xl font-bold text-gray-900">
-                    Services Master Data Manager
+                    Services Data — For Records
                   </h1>
                   <span className="px-2 py-0.5 text-[11px] font-bold bg-[#F96176]/10 text-[#F96176] rounded-full">
                     {services.length} Total Services
