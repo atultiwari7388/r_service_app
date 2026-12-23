@@ -43,12 +43,17 @@ export async function sendBrandedAuthEmail(
   } catch (err: any) {
     const code = String(err?.code || "");
     const message = String(err?.message || "Failed to send email.");
-    if (code.includes("resource-exhausted")) {
+    if (
+      code.includes("resource-exhausted") ||
+      message.includes("TOO_MANY_ATTEMPTS_TRY_LATER") ||
+      message.toLowerCase().includes("too-many-requests")
+    ) {
       return {
         success: false,
         alreadyVerified: false,
         rateLimited: true,
-        message,
+        message:
+          "Too many verification attempts right now. Please check your Inbox or Spam folder, or wait a few minutes before trying again.",
       };
     }
 
@@ -58,23 +63,41 @@ export async function sendBrandedAuthEmail(
       code,
       message
     );
-    if (params.type === "verifyEmail" && auth.currentUser) {
-      await sendEmailVerification(auth.currentUser);
-      return {
-        success: true,
-        alreadyVerified: false,
-        rateLimited: false,
-        message: "Verification email sent successfully.",
-      };
-    }
-    if (params.type === "resetPassword" && cleanEmail) {
-      await sendPasswordResetEmail(auth, cleanEmail);
-      return {
-        success: true,
-        alreadyVerified: false,
-        rateLimited: false,
-        message: "Password reset email sent successfully.",
-      };
+    try {
+      if (params.type === "verifyEmail" && auth.currentUser) {
+        await sendEmailVerification(auth.currentUser);
+        return {
+          success: true,
+          alreadyVerified: false,
+          rateLimited: false,
+          message: "Verification email sent successfully.",
+        };
+      }
+      if (params.type === "resetPassword" && cleanEmail) {
+        await sendPasswordResetEmail(auth, cleanEmail);
+        return {
+          success: true,
+          alreadyVerified: false,
+          rateLimited: false,
+          message: "Password reset email sent successfully.",
+        };
+      }
+    } catch (fallbackErr: any) {
+      const fbCode = String(fallbackErr?.code || "");
+      const fbMsg = String(fallbackErr?.message || "");
+      if (
+        fbCode.includes("too-many-requests") ||
+        fbMsg.includes("TOO_MANY_ATTEMPTS_TRY_LATER")
+      ) {
+        return {
+          success: false,
+          alreadyVerified: false,
+          rateLimited: true,
+          message:
+            "Too many verification attempts right now. Please check your Inbox or Spam folder, or wait a few minutes before trying again.",
+        };
+      }
+      throw fallbackErr;
     }
 
     throw err;

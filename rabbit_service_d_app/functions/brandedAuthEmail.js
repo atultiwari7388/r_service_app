@@ -357,42 +357,42 @@ function createSendBrandedAuthEmailHandler({ db, transporter }) {
       }
     }
 
-    const actionCodeSettings = {
-      url: `${brand.baseUrl}/login`,
-      handleCodeInApp: false,
-    };
-
     const emailForLink = userRecord.email || targetEmail;
     let rawFirebaseLink = "";
     try {
       rawFirebaseLink =
         mode === "verifyEmail"
-          ? await admin
-              .auth()
-              .generateEmailVerificationLink(emailForLink, actionCodeSettings)
-          : await admin
-              .auth()
-              .generatePasswordResetLink(emailForLink, actionCodeSettings);
+          ? await admin.auth().generateEmailVerificationLink(emailForLink)
+          : await admin.auth().generatePasswordResetLink(emailForLink);
     } catch (linkErr) {
       const linkErrCode = String(linkErr?.code || "");
-      console.warn(
-        `[brandedAuthEmail] generateLink with actionCodeSettings failed (${linkErrCode}), retrying without continueUrl:`,
-        linkErr?.message
-      );
-      if (
-        linkErrCode === "auth/unauthorized-continue-uri" ||
-        linkErrCode === "auth/invalid-continue-uri"
-      ) {
-        rawFirebaseLink =
-          mode === "verifyEmail"
-            ? await admin.auth().generateEmailVerificationLink(emailForLink)
-            : await admin.auth().generatePasswordResetLink(emailForLink);
-      } else {
+      const linkErrMsg = String(linkErr?.message || "");
+      const isTooManyAttempts =
+        linkErrCode === "auth/too-many-requests" ||
+        linkErrMsg.includes("TOO_MANY_ATTEMPTS_TRY_LATER");
+
+      if (isTooManyAttempts) {
+        try {
+          await cooldownRef.set({
+            email: targetEmail,
+            mode,
+            brand: brand.key,
+            provider: "rate_limited",
+            lastSentMs: nowMs,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        } catch (_) {}
         throw new functions.https.HttpsError(
-          "internal",
-          linkErr?.message || "Failed to generate auth action link."
+          "resource-exhausted",
+          "Too many verification attempts right now. Please check your Inbox or Spam folder for a recent email, or wait a few minutes and try again."
         );
       }
+
+      console.error("[brandedAuthEmail] generateLink failed:", linkErrCode, linkErrMsg);
+      throw new functions.https.HttpsError(
+        "internal",
+        linkErrMsg || "Failed to generate auth action link."
+      );
     }
 
     const actionUrl = buildCustomActionUrl(rawFirebaseLink, brand.baseUrl);
