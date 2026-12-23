@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useMechanicDashboard } from "@/lib/hooks/useMechanicDashboard";
+import { useValidSelectedServicesCount } from "@/lib/hooks/useMechanicServices";
 import HomeSubscriptionPlans from "./HomeSubscriptionPlans";
 import UpcomingJobCard from "./UpcomingJobCard";
 import OngoingJobCard from "./OngoingJobCard";
@@ -102,6 +103,10 @@ export default function MechanicDashboardView() {
     "upcoming" | "ongoing" | "history"
   >("upcoming");
   const [searchQuery, setSearchQuery] = useState<string>("");
+
+  const activeServicesCount = useValidSelectedServicesCount(
+    mechanicProfile?.selected_services
+  );
 
   // Modals state
   const [offerJob, setOfferJob] = useState<FirestoreJob | null>(null);
@@ -206,7 +211,7 @@ export default function MechanicDashboardView() {
                   </h3>
                   <div className="flex items-center gap-2 mt-1">
                     <span className="text-[11px] font-semibold text-gray-500">
-                      {mechanicProfile?.selected_services?.length || 0} Services Active
+                      {activeServicesCount} Services Active
                     </span>
                     <span className="text-gray-300">•</span>
                     <Link
@@ -370,7 +375,7 @@ export default function MechanicDashboardView() {
       )}
 
       {/* Services Not Selected Warning Banner (Matching Flutter rabbit_shop_app) */}
-      {hasActivePlan && (!mechanicProfile?.selected_services || mechanicProfile.selected_services.length === 0) && (
+      {hasActivePlan && activeServicesCount === 0 && (
         <div className="bg-amber-50 border-2 border-amber-200 rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">

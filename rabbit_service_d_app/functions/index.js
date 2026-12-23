@@ -3,6 +3,7 @@ const admin = require("firebase-admin");
 const crypto = require("crypto");
 const nodemailer = require("nodemailer");
 const { logTrackDataNotification } = require("./trackNotificationsHelper");
+const { createSendBrandedAuthEmailHandler } = require("./brandedAuthEmail");
 
 admin.initializeApp();
 
@@ -3554,3 +3555,9 @@ exports.updateWorkshopCustomer = functions.https.onCall(
     }
   }
 );
+
+// Branded HTML Verification & Password Reset Emails (TrenoOps & Treno Mechanic)
+exports.sendBrandedAuthEmail = createSendBrandedAuthEmailHandler({
+  db,
+  transporter,
+});

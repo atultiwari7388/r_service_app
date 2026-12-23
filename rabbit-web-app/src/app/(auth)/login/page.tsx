@@ -5,9 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   signInWithEmailAndPassword,
-  sendEmailVerification,
   signOut,
 } from "firebase/auth";
+import { sendBrandedAuthEmail } from "@/lib/services/brandedAuthEmail";
 import {
   doc,
   getDoc,
@@ -146,23 +146,28 @@ const Login: React.FC = () => {
 
       if (user) {
         if (!user.emailVerified) {
-          const verifyMsg =
+          let verifyMsg =
             "Email not verified. Please verify your email. If you haven’t received the mail, please also check your Spam folder.";
-          toast.dismiss();
-          toast.error(verifyMsg, {
-            id: "auth-login-error",
-            duration: 7500,
-          });
-          setErrorMessage(verifyMsg);
-
           try {
-            await sendEmailVerification(user);
+            const res = await sendBrandedAuthEmail({
+              type: "verifyEmail",
+              email: user.email || email.trim(),
+            });
+            if (res.rateLimited) {
+              verifyMsg = res.message;
+            }
           } catch (err) {
             console.warn("Could not send email verification:", err);
           } finally {
             await signOut(auth);
             setIsLoading(false);
           }
+          toast.dismiss();
+          toast.error(verifyMsg, {
+            id: "auth-login-error",
+            duration: 7500,
+          });
+          setErrorMessage(verifyMsg);
           return;
         }
 

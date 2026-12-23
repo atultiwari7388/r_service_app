@@ -2,11 +2,10 @@ import { auth, db } from "@/lib/firebase";
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
   signOut,
   User,
 } from "firebase/auth";
+import { sendBrandedAuthEmail } from "@/lib/services/brandedAuthEmail";
 import {
   doc,
   getDoc,
@@ -180,9 +179,13 @@ export async function registerMechanic(
       });
     }
 
-    // Send email verification link and sign out
+    // Send branded verification email link and sign out
     try {
-      await sendEmailVerification(user);
+      await sendBrandedAuthEmail({
+        type: "verifyEmail",
+        email,
+        name: data.name.trim(),
+      });
     } catch (verifErr) {
       console.warn("Could not send verification email during registration:", verifErr);
     }
@@ -259,15 +262,23 @@ export async function authenticateMechanic(
     // 4. Check if email is verified
     // (Note: Admin-created team members have emailVerified=true by default)
     if (!user.emailVerified && !isTeamMember) {
+      let msg =
+        "Please verify your email before logging in. A new verification link has been sent.";
       try {
-        await sendEmailVerification(user);
+        const res = await sendBrandedAuthEmail({
+          type: "verifyEmail",
+          email: user.email || email,
+        });
+        if (res.rateLimited) {
+          msg = res.message;
+        }
       } catch (err) {
         console.warn("Error sending verification email:", err);
       }
       await signOut(auth);
       return {
         status: "email_not_verified",
-        message: "Please verify your email before logging in. A new verification link has been sent.",
+        message: msg,
       };
     }
 
@@ -313,7 +324,16 @@ export async function resetPasswordWithEmail(
   }
 
   try {
-    await sendPasswordResetEmail(auth, trimmed);
+    const res = await sendBrandedAuthEmail({
+      type: "resetPassword",
+      email: trimmed,
+    });
+    if (res.rateLimited) {
+      return {
+        success: false,
+        message: res.message,
+      };
+    }
     return {
       success: true,
       message: "Password reset email sent successfully",

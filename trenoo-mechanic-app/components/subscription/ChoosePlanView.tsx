@@ -24,7 +24,6 @@ import toast from "react-hot-toast";
 import { auth } from "@/lib/firebase";
 import {
   signOut,
-  sendEmailVerification,
   onAuthStateChanged,
   User,
 } from "firebase/auth";

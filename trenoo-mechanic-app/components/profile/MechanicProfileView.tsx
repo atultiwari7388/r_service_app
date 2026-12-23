@@ -32,6 +32,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { useMechanicProfile } from "@/lib/hooks/useMechanicProfile";
+import { useValidSelectedServicesCount } from "@/lib/hooks/useMechanicServices";
 import Link from "next/link";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -123,6 +124,9 @@ export default function MechanicProfileView() {
   } = useMechanicProfile();
 
   const isMember = isTeamMemberProfile(mechanicProfile);
+  const validSelectedServicesCount = useValidSelectedServicesCount(
+    mechanicProfile?.selected_services
+  );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchParams = useSearchParams();
@@ -457,7 +461,7 @@ export default function MechanicProfileView() {
             <Wrench className="w-4 h-4 text-[#F96176]" />
             <span>My Services</span>
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 font-bold text-gray-600">
-              {mechanicProfile?.selected_services?.length || 0}
+              {validSelectedServicesCount}
             </span>
           </Link>
         )}

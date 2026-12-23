@@ -1,24 +1,17 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import {
   Wrench,
   Search,
   Check,
   CheckCircle2,
-  Plus,
-  Edit2,
-  Trash2,
-  AlertCircle,
   RefreshCw,
   Save,
   Layers,
-  Sparkles,
-  SlidersHorizontal,
   X,
 } from "lucide-react";
-import { useMechanicServices, ServiceItem } from "@/lib/hooks/useMechanicServices";
-import AddEditCustomServiceModal from "./AddEditCustomServiceModal";
+import { useMechanicServices } from "@/lib/hooks/useMechanicServices";
 import Link from "next/link";
 
 export default function MyServicesView() {
@@ -26,7 +19,7 @@ export default function MyServicesView() {
     allServices,
     filteredServices,
     selectedServices,
-    customServices,
+    selectedKeySet,
     isLoading,
     isSaving,
     hasChanges,
@@ -37,40 +30,8 @@ export default function MyServicesView() {
     toggleService,
     selectAll,
     deselectAll,
-    addCustomService,
-    editCustomService,
-    removeCustomService,
     saveServices,
   } = useMechanicServices();
-
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [serviceToEdit, setServiceToEdit] = useState<ServiceItem | null>(null);
-
-  const handleOpenAdd = () => {
-    setServiceToEdit(null);
-    setIsModalOpen(true);
-  };
-
-  const handleOpenEdit = (service: ServiceItem, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setServiceToEdit(service);
-    setIsModalOpen(true);
-  };
-
-  const handleDelete = (service: ServiceItem, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (confirm(`Are you sure you want to remove "${service.title}"?`)) {
-      removeCustomService(service.title);
-    }
-  };
-
-  const handleModalSave = (title: string, category?: string, description?: string) => {
-    if (serviceToEdit) {
-      return editCustomService(serviceToEdit.title, title, category, description);
-    } else {
-      return addCustomService(title, category, description);
-    }
-  };
 
   const totalCount = allServices.length;
   const selectedCount = selectedServices.length;
@@ -93,17 +54,8 @@ export default function MyServicesView() {
           </p>
         </div>
 
-        {/* Action Header Buttons */}
+        {/* Save Button */}
         <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleOpenAdd}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gray-900 hover:bg-gray-800 text-white font-bold text-xs shadow-xs transition cursor-pointer"
-          >
-            <Plus size={15} />
-            <span>Add Custom Service</span>
-          </button>
-
           <button
             type="button"
             onClick={saveServices}
@@ -125,7 +77,7 @@ export default function MyServicesView() {
       </div>
 
       {/* Stats Counter Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block">
@@ -151,20 +103,6 @@ export default function MyServicesView() {
           </div>
           <div className="w-10 h-10 rounded-xl bg-rose-50 text-[#F96176] flex items-center justify-center">
             <Layers size={20} />
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block">
-              Custom Specialty Services
-            </span>
-            <span className="text-2xl sm:text-3xl font-black text-amber-600 mt-0.5 block">
-              {customServices.length}
-            </span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-            <Sparkles size={20} />
           </div>
         </div>
       </div>
@@ -227,7 +165,6 @@ export default function MyServicesView() {
             Unselected ({unselectedCount})
           </button>
 
-          {/* Quick Select Actions */}
           <div className="h-5 w-px bg-gray-200 mx-1 hidden sm:block" />
 
           <button
@@ -256,28 +193,21 @@ export default function MyServicesView() {
           </p>
         </div>
       ) : filteredServices.length === 0 ? (
-        <div className="bg-white rounded-3xl p-12 border border-gray-200 text-center max-w-md mx-auto space-y-4">
+        <div className="bg-white rounded-3xl p-12 border border-gray-200 text-center max-w-md mx-auto space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-gray-100 text-gray-500 flex items-center justify-center mx-auto">
             <Search className="w-6 h-6" />
           </div>
           <div>
             <h3 className="text-sm font-bold text-gray-800">No Services Found</h3>
             <p className="text-xs text-gray-500 mt-1">
-              No services match your search or filter. Try a different query or add a custom service.
+              No services match your search or filter. Try clearing your filter or searching a different keyword.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenAdd}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gray-900 text-white text-xs font-bold hover:bg-gray-800 transition"
-          >
-            <Plus size={14} /> Add Custom Service
-          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
           {filteredServices.map((service) => {
-            const isSelected = selectedServices.includes(service.title);
+            const isSelected = selectedKeySet.has(service.title.toLowerCase());
 
             return (
               <div
@@ -302,20 +232,13 @@ export default function MyServicesView() {
                   </div>
 
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h4
-                        className={`text-sm font-bold truncate ${
-                          isSelected ? "text-gray-900" : "text-gray-700"
-                        }`}
-                      >
-                        {service.title}
-                      </h4>
-                      {service.isCustom && (
-                        <span className="px-1.5 py-0.2 rounded-md bg-amber-100 text-amber-800 text-[9px] font-black uppercase tracking-wider shrink-0">
-                          Custom
-                        </span>
-                      )}
-                    </div>
+                    <h4
+                      className={`text-sm font-bold truncate ${
+                        isSelected ? "text-gray-900" : "text-gray-700"
+                      }`}
+                    >
+                      {service.title}
+                    </h4>
                     {service.category && (
                       <span className="text-[11px] text-gray-400 block truncate">
                         {service.category}
@@ -324,39 +247,16 @@ export default function MyServicesView() {
                   </div>
                 </div>
 
-                {/* Right: Badge & Custom Actions */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {service.isCustom && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={(e) => handleOpenEdit(service, e)}
-                        className="p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
-                        title="Edit Custom Service"
-                      >
-                        <Edit2 size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => handleDelete(service, e)}
-                        className="p-1 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
-                        title="Delete Custom Service"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </>
-                  )}
-
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider ${
-                      isSelected
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-gray-100 text-gray-400"
-                    }`}
-                  >
-                    {isSelected ? "Active" : "Off"}
-                  </span>
-                </div>
+                {/* Right: Active Badge */}
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
+                    isSelected
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-gray-100 text-gray-400"
+                  }`}
+                >
+                  {isSelected ? "Active" : "Off"}
+                </span>
               </div>
             );
           })}
@@ -420,14 +320,6 @@ export default function MyServicesView() {
           </div>
         </div>
       </div>
-
-      {/* Modal for Adding / Editing Custom Service */}
-      <AddEditCustomServiceModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        serviceToEdit={serviceToEdit}
-        onSave={handleModalSave}
-      />
     </div>
   );
 }

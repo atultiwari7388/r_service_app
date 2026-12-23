@@ -5,11 +5,11 @@ import { useRouter } from "next/navigation";
 import { Button } from "@nextui-org/react";
 import {
   createUserWithEmailAndPassword,
-  sendEmailVerification,
   EmailAuthProvider,
   linkWithCredential,
   onAuthStateChanged,
 } from "firebase/auth";
+import { sendBrandedAuthEmail } from "@/lib/services/brandedAuthEmail";
 import { auth, db } from "@/lib/firebase";
 import { addDoc, collection, doc, getDoc, setDoc } from "firebase/firestore";
 import { useLoadScript } from "@react-google-maps/api";
@@ -554,8 +554,12 @@ const Signup: React.FC = () => {
         });
       }
 
-      // Send email verification
-      await sendEmailVerification(user);
+      // Send branded verification email via Cloud Function + Resend
+      await sendBrandedAuthEmail({
+        type: "verifyEmail",
+        email: formValues.email.trim(),
+        name: formValues.name.trim(),
+      });
 
       // Sign out the user after creation
       await auth.signOut();

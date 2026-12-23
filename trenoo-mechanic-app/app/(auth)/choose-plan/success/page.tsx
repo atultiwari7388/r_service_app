@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle2, ShieldCheck, ArrowRight, Mail } from "lucide-react";
 import { auth } from "@/lib/firebase";
-import { signOut, sendEmailVerification } from "firebase/auth";
+import { signOut } from "firebase/auth";
+import { sendBrandedAuthEmail } from "@/lib/services/brandedAuthEmail";
 import { recordAndActivateSubscription } from "@/lib/services/subscriptionActivation";
 import { SubscriptionPlan } from "@/types/subscription";
 
@@ -38,7 +39,10 @@ function SuccessContent() {
         }
         if (currentUser && !emailVerified) {
           try {
-            await sendEmailVerification(currentUser);
+            await sendBrandedAuthEmail({
+              type: "verifyEmail",
+              email: currentUser.email || "",
+            });
           } catch (err) {
             console.warn("Could not dispatch email verification:", err);
           }
@@ -117,7 +121,10 @@ function SuccessContent() {
             if (!emailVerified) {
               // ONLY dispatch verification email if user has NOT verified their email yet (e.g. new registration)
               try {
-                await sendEmailVerification(currentUser);
+                await sendBrandedAuthEmail({
+                  type: "verifyEmail",
+                  email: currentUser.email || "",
+                });
               } catch (err) {
                 console.warn("Could not dispatch email verification:", err);
               }

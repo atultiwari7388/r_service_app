@@ -4,9 +4,8 @@ import React, { useState, useEffect } from "react";
 import { ForgotPasswordFormValues } from "@/types/types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { sendPasswordResetEmail } from "firebase/auth";
-import { auth } from "@/lib/firebase";
 import { useAuth } from "@/contexts/AuthContexts";
+import { sendBrandedAuthEmail } from "@/lib/services/brandedAuthEmail";
 import toast from "react-hot-toast";
 
 const ForgotPassword: React.FC = () => {
@@ -35,9 +34,16 @@ const ForgotPassword: React.FC = () => {
     setLoading(true); // Show loading state
 
     try {
-      // Call the Firebase method to send the password reset email
-      await sendPasswordResetEmail(auth, formValues.email);
+      const res = await sendBrandedAuthEmail({
+        type: "resetPassword",
+        email: formValues.email.trim(),
+      });
       setLoading(false);
+      if (res.rateLimited) {
+        setError(res.message);
+        toast.error(res.message);
+        return;
+      }
       alert("Password reset link sent to your email, check your spam folder");
       toast.success(
         "Password reset link sent to your email, check your spam folder"

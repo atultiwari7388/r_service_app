@@ -18,6 +18,7 @@ const PUBLIC_EXACT_ROUTES = new Set([
   "/refund-policy",
   "/choose-plan",
   "/choose-plan/success",
+  "/auth/action",
 ]);
 
 // Auth-specific pages (accessible when not logged in)

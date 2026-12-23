@@ -4,6 +4,10 @@ import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Plus, Search, Wrench, X } from "lucide-react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import {
+  fetchPlatformCatalogServices,
+  normalizeSelectedServicesAgainstCatalog,
+} from "@/lib/hooks/useMechanicServices";
 
 interface TechnicianSkillsSelectorProps {
   ownerUid?: string;
@@ -21,13 +25,31 @@ export default function TechnicianSkillsSelector({
   onManageServicesClick,
 }: TechnicianSkillsSelectorProps) {
   const [ownerServices, setOwnerServices] = useState<string[]>([]);
+  const [catalogTitles, setCatalogTitles] = useState<string[] | undefined>(
+    undefined
+  );
+  const [rawOwnerSelected, setRawOwnerSelected] = useState<unknown[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    fetchPlatformCatalogServices().then((catalog) => {
+      if (active) {
+        setCatalogTitles(catalog.map((c) => c.title));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   // Listen to Mechanics/{ownerUid}.selected_services in real time
   useEffect(() => {
     if (!isOpen || !ownerUid) {
       setOwnerServices([]);
+      setRawOwnerSelected([]);
       setLoading(false);
       return;
     }
@@ -38,7 +60,7 @@ export default function TechnicianSkillsSelector({
       ownerRef,
       (snap) => {
         if (!snap.exists()) {
-          setOwnerServices([]);
+          setRawOwnerSelected([]);
           setLoading(false);
           return;
         }
@@ -46,31 +68,24 @@ export default function TechnicianSkillsSelector({
         const raw = Array.isArray(data.selected_services)
           ? data.selected_services
           : [];
-
-        const seen = new Set<string>();
-        const cleaned: string[] = [];
-        for (const item of raw) {
-          const title = String(item || "").trim();
-          if (!title) continue;
-          const key = title.toLowerCase();
-          if (!seen.has(key)) {
-            seen.add(key);
-            cleaned.push(title);
-          }
-        }
-        cleaned.sort((a, b) => a.localeCompare(b));
-        setOwnerServices(cleaned);
+        setRawOwnerSelected(raw);
         setLoading(false);
       },
       (err) => {
         console.error("Failed loading owner selected_services:", err);
-        setOwnerServices([]);
+        setRawOwnerSelected([]);
         setLoading(false);
       }
     );
 
     return () => unsub();
   }, [isOpen, ownerUid]);
+
+  useEffect(() => {
+    setOwnerServices(
+      normalizeSelectedServicesAgainstCatalog(rawOwnerSelected, catalogTitles)
+    );
+  }, [rawOwnerSelected, catalogTitles]);
 
   // Reset local search when modal closes
   useEffect(() => {
