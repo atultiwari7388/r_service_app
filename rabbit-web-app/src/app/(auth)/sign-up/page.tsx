@@ -554,14 +554,18 @@ const Signup: React.FC = () => {
         });
       }
 
-      // Send branded verification email via Cloud Function + Resend
-      await sendBrandedAuthEmail({
-        type: "verifyEmail",
-        email: formValues.email.trim(),
-        name: formValues.name.trim(),
-      });
+      // Send branded verification email via Cloud Function + Resend (with fallback & signOut guarantee)
+      try {
+        await sendBrandedAuthEmail({
+          type: "verifyEmail",
+          email: formValues.email.trim(),
+          name: formValues.name.trim(),
+        });
+      } catch (verifErr) {
+        console.warn("Verification email dispatch warning after signup:", verifErr);
+      }
 
-      // Sign out the user after creation
+      // Always sign out the unverified user after creation
       await auth.signOut();
 
       setLoading(false);

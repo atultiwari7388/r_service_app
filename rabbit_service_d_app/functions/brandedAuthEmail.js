@@ -64,7 +64,11 @@ function normalizeBrand(rawBrand) {
   const val = String(rawBrand || "")
     .trim()
     .toLowerCase();
-  if (val === "trenomechanic" || val === "treno_mechanic" || val === "mechanic") {
+  if (
+    val === "trenomechanic" ||
+    val === "treno_mechanic" ||
+    val === "mechanic"
+  ) {
     return BRAND_CONFIG.trenomechanic;
   }
   return BRAND_CONFIG.trenoops;
@@ -118,8 +122,14 @@ function buildAuthEmailHtml({ brand, mode, recipientName, actionUrl }) {
                 <table role="presentation" cellspacing="0" cellpadding="0" border="0">
                   <tr>
                     <td style="vertical-align:middle;padding-right:12px;">
-                      <div style="width:40px;height:40px;border-radius:10px;background-color:${brand.primaryColor};text-align:center;line-height:40px;">
-                        <img src="${escapeHtml(brand.badgeIconUrl)}" alt="${escapeHtml(brand.name)}" width="26" height="26" style="vertical-align:middle;border-radius:6px;display:inline-block;" />
+                      <div style="width:40px;height:40px;border-radius:10px;background-color:${
+                        brand.primaryColor
+                      };text-align:center;line-height:40px;">
+                        <img src="${escapeHtml(
+                          brand.badgeIconUrl
+                        )}" alt="${escapeHtml(
+    brand.name
+  )}" width="26" height="26" style="vertical-align:middle;border-radius:6px;display:inline-block;" />
                       </div>
                     </td>
                     <td style="vertical-align:middle;">
@@ -148,8 +158,12 @@ function buildAuthEmailHtml({ brand, mode, recipientName, actionUrl }) {
                 <!-- CTA Button -->
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;">
                   <tr>
-                    <td align="center" style="border-radius:10px;background-color:${brand.primaryColor};">
-                      <a href="${safeActionUrl}" target="_blank" style="display:block;padding:14px 24px;font-size:16px;font-weight:700;color:${brand.buttonTextColor};text-decoration:none;border-radius:10px;text-align:center;">
+                    <td align="center" style="border-radius:10px;background-color:${
+                      brand.primaryColor
+                    };">
+                      <a href="${safeActionUrl}" target="_blank" style="display:block;padding:14px 24px;font-size:16px;font-weight:700;color:${
+    brand.buttonTextColor
+  };text-decoration:none;border-radius:10px;text-align:center;">
                         ${escapeHtml(ctaLabel)}
                       </a>
                     </td>
@@ -188,12 +202,16 @@ function buildAuthEmailText({ brand, mode, recipientName, actionUrl }) {
 }
 
 async function resolveDisplayName(db, userRecord, providedName, brandKey) {
-  const directName = String(providedName || userRecord?.displayName || "").trim();
+  const directName = String(
+    providedName || userRecord?.displayName || ""
+  ).trim();
   if (directName) return directName;
   if (!userRecord?.uid) return "";
 
   const collectionOrder =
-    brandKey === "trenomechanic" ? ["Mechanics", "Users"] : ["Users", "Mechanics"];
+    brandKey === "trenomechanic"
+      ? ["Mechanics", "Users"]
+      : ["Users", "Mechanics"];
 
   for (const colName of collectionOrder) {
     try {
@@ -206,7 +224,10 @@ async function resolveDisplayName(db, userRecord, providedName, brandKey) {
         if (nameCandidate) return nameCandidate;
       }
     } catch (err) {
-      console.warn(`[brandedAuthEmail] Name lookup skipped for ${colName}:`, err.message);
+      console.warn(
+        `[brandedAuthEmail] Name lookup skipped for ${colName}:`,
+        err.message
+      );
     }
   }
   return "";
@@ -269,7 +290,10 @@ function createSendBrandedAuthEmailHandler({ db, transporter }) {
           targetEmail = userRecord.email.toLowerCase();
         }
       } catch (err) {
-        console.warn("[brandedAuthEmail] Could not load context.auth user:", err.message);
+        console.warn(
+          "[brandedAuthEmail] Could not load context.auth user:",
+          err.message
+        );
       }
     }
 
@@ -338,14 +362,38 @@ function createSendBrandedAuthEmailHandler({ db, transporter }) {
       handleCodeInApp: false,
     };
 
-    const rawFirebaseLink =
-      mode === "verifyEmail"
-        ? await admin
-            .auth()
-            .generateEmailVerificationLink(userRecord.email || targetEmail, actionCodeSettings)
-        : await admin
-            .auth()
-            .generatePasswordResetLink(userRecord.email || targetEmail, actionCodeSettings);
+    const emailForLink = userRecord.email || targetEmail;
+    let rawFirebaseLink = "";
+    try {
+      rawFirebaseLink =
+        mode === "verifyEmail"
+          ? await admin
+              .auth()
+              .generateEmailVerificationLink(emailForLink, actionCodeSettings)
+          : await admin
+              .auth()
+              .generatePasswordResetLink(emailForLink, actionCodeSettings);
+    } catch (linkErr) {
+      const linkErrCode = String(linkErr?.code || "");
+      console.warn(
+        `[brandedAuthEmail] generateLink with actionCodeSettings failed (${linkErrCode}), retrying without continueUrl:`,
+        linkErr?.message
+      );
+      if (
+        linkErrCode === "auth/unauthorized-continue-uri" ||
+        linkErrCode === "auth/invalid-continue-uri"
+      ) {
+        rawFirebaseLink =
+          mode === "verifyEmail"
+            ? await admin.auth().generateEmailVerificationLink(emailForLink)
+            : await admin.auth().generatePasswordResetLink(emailForLink);
+      } else {
+        throw new functions.https.HttpsError(
+          "internal",
+          linkErr?.message || "Failed to generate auth action link."
+        );
+      }
+    }
 
     const actionUrl = buildCustomActionUrl(rawFirebaseLink, brand.baseUrl);
     const recipientName = await resolveDisplayName(
@@ -377,7 +425,7 @@ function createSendBrandedAuthEmailHandler({ db, transporter }) {
     try {
       const resendResult = await sendViaResend({
         from: fromAddress,
-        to: userRecord.email || targetEmail,
+        to: emailForLink,
         replyTo: brand.replyTo,
         subject,
         html,
@@ -388,7 +436,10 @@ function createSendBrandedAuthEmailHandler({ db, transporter }) {
         providerUsed = "smtp";
       }
     } catch (resendErr) {
-      console.error("[brandedAuthEmail] Resend delivery failed:", resendErr.message);
+      console.error(
+        "[brandedAuthEmail] Resend delivery failed:",
+        resendErr.message
+      );
       providerUsed = "smtp";
     }
 
@@ -399,24 +450,39 @@ function createSendBrandedAuthEmailHandler({ db, transporter }) {
           "Email delivery service is not configured."
         );
       }
-      await transporter.sendMail({
-        from: `"${brand.name}" <${process.env.EMAIL_USER}>`,
-        replyTo: brand.replyTo,
-        to: userRecord.email || targetEmail,
-        subject,
-        html,
-        text,
-      });
+      try {
+        await transporter.sendMail({
+          from: `"${brand.name}" <${process.env.EMAIL_USER}>`,
+          replyTo: brand.replyTo,
+          to: emailForLink,
+          subject,
+          html,
+          text,
+        });
+      } catch (smtpErr) {
+        console.error("[brandedAuthEmail] SMTP delivery failed:", smtpErr);
+        throw new functions.https.HttpsError(
+          "failed-precondition",
+          smtpErr?.message || "Failed to send email via SMTP."
+        );
+      }
     }
 
-    await cooldownRef.set({
-      email: targetEmail,
-      mode,
-      brand: brand.key,
-      provider: providerUsed,
-      lastSentMs: nowMs,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
+    try {
+      await cooldownRef.set({
+        email: targetEmail,
+        mode,
+        brand: brand.key,
+        provider: providerUsed,
+        lastSentMs: nowMs,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } catch (cooldownErr) {
+      console.warn(
+        "[brandedAuthEmail] Failed to record cooldown:",
+        cooldownErr?.message
+      );
+    }
 
     return {
       success: true,
