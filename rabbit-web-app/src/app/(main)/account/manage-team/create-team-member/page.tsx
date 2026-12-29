@@ -20,6 +20,12 @@ import HashLoader from "react-spinners/HashLoader";
 import { FiUploadCloud } from "react-icons/fi";
 import DriverExcelImportModal from "@/components/dispatch/DriverExcelImportModal";
 import { logActivity } from "@/lib/auditLogger";
+import OfficeRoleSelector from "@/components/team/OfficeRoleSelector";
+import {
+  TEAM_DROPDOWN_ROLES,
+  TEAM_MEMBER_CATEGORY,
+  resolveOfficeRole,
+} from "@/lib/teamRoles";
 
 interface Vehicle {
   id: string;
@@ -71,25 +77,7 @@ interface UserData {
   createdBy?: string;
 }
 
-// UI display names
-const roleDisplayNames = [
-  "Co-Owner",
-  "Manager",
-  "Driver",
-  "Vendor",
-  "Accountant",
-  "Other Staff",
-];
-
-// Database storage values
-const roleDatabaseValues = [
-  "SubOwner",
-  "Manager",
-  "Driver",
-  "Vendor",
-  "Accountant",
-  "Other Staff",
-];
+// Role categories are shared via @/lib/teamRoles
 
 const payTypes = ["Per Mile", "Per Trip", "Per Hour", "Monthly"];
 const recordAccessOptions = ["View", "Edit", "Add"];
@@ -103,6 +91,8 @@ export default function CreateTeamMemberPage() {
   const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
+  const [selectedRoleCategory, setSelectedRoleCategory] = useState("");
+  const [officeRoleInput, setOfficeRoleInput] = useState("");
   const [effectiveUserId, setEffectiveUserId] = useState<string | null>(null);
   const [currentUserData, setCurrentUserData] = useState<UserData | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -177,6 +167,33 @@ export default function CreateTeamMemberPage() {
     }));
   };
 
+  const handleRoleCategoryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const nextCategory = e.target.value;
+    setSelectedRoleCategory(nextCategory);
+    if (nextCategory === TEAM_MEMBER_CATEGORY) {
+      setOfficeRoleInput("");
+      setFormData((prev) => ({
+        ...prev,
+        role: "",
+      }));
+    } else {
+      setOfficeRoleInput("");
+      setFormData((prev) => ({
+        ...prev,
+        role: nextCategory,
+      }));
+    }
+  };
+
+  const handleOfficeRoleInputChange = (nextValue: string) => {
+    setOfficeRoleInput(nextValue);
+    const resolved = resolveOfficeRole(nextValue);
+    setFormData((prev) => ({
+      ...prev,
+      role: resolved || "",
+    }));
+  };
+
   const handleDateChange = (name: string, date: Date | null) => {
     setFormData((prev) => ({
       ...prev,
@@ -208,14 +225,29 @@ export default function CreateTeamMemberPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!formData.role) {
+    if (!selectedRoleCategory) {
       toast.error("Please select a role");
       return;
+    }
+
+    if (selectedRoleCategory === TEAM_MEMBER_CATEGORY) {
+      const resolvedOfficeRole = resolveOfficeRole(officeRoleInput);
+      if (!resolvedOfficeRole) {
+        toast.error(
+          "Please select or enter a valid role: Co-Owner, Manager, or Accountant"
+        );
+        return;
+      }
     }
 
     if (formData.role === "Vendor") {
       if (!formData.memberName.trim()) {
         toast.error("Vendor Name is required");
+        return;
+      }
+    } else if (formData.role === "Other Staff") {
+      if (!formData.memberName.trim() || !formData.memberEmail.trim()) {
+        toast.error("Name and Email are required");
         return;
       }
     } else {
@@ -243,6 +275,7 @@ export default function CreateTeamMemberPage() {
 
     try {
       const isVendorRole = formData.role === "Vendor";
+      const isOtherStaffRole = formData.role === "Other Staff";
       const sanitizedVendorSlug = formData.memberName
         .trim()
         .toLowerCase()
@@ -255,6 +288,8 @@ export default function CreateTeamMemberPage() {
       const autoVendorPhone =
         formData.memberPhoneNumber.trim() || "+10000000000";
       const autoVendorPassword = formData.memberPassword.trim() || "12345678";
+      const autoStaffPassword =
+        formData.memberPassword.trim() || `Staff@${Date.now()}`;
 
       // Check if email exists in Users or Mechanics collection (case-insensitive)
       if (formData.memberEmail.trim()) {
@@ -333,9 +368,13 @@ export default function CreateTeamMemberPage() {
         : formData.memberEmail.trim();
       const finalPhone = isVendorRole
         ? formatPhoneForBackend(autoVendorPhone)
-        : formatPhoneForBackend(formData.memberPhoneNumber);
+        : formData.memberPhoneNumber.trim()
+        ? formatPhoneForBackend(formData.memberPhoneNumber)
+        : "";
       const finalPassword = isVendorRole
         ? autoVendorPassword
+        : isOtherStaffRole
+        ? autoStaffPassword
         : formData.memberPassword;
 
       const isSubOwner = formData.role === "SubOwner";
@@ -556,26 +595,32 @@ export default function CreateTeamMemberPage() {
 
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* Role Selection */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700">
-              Select Role
-            </label>
-            <select
-              name="role"
-              value={formData.role}
-              onChange={handleInputChange}
-              className="mt-1 block w-full rounded-md border border-gray-300 p-2"
-            >
-              <option value="">Select a role</option>
-              {roleDisplayNames.map((displayName, index) => {
-                const databaseValue = roleDatabaseValues[index];
-                return (
-                  <option key={databaseValue} value={databaseValue}>
-                    {displayName}
+          <div className="space-y-3">
+            <div>
+              <label className="block text-sm font-medium text-gray-700">
+                Select Role
+              </label>
+              <select
+                name="role"
+                value={selectedRoleCategory}
+                onChange={handleRoleCategoryChange}
+                className="mt-1 block w-full rounded-md border border-gray-300 p-2"
+              >
+                <option value="">Select a role</option>
+                {TEAM_DROPDOWN_ROLES.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.display}
                   </option>
-                );
-              })}
-            </select>
+                ))}
+              </select>
+            </div>
+
+            {selectedRoleCategory === TEAM_MEMBER_CATEGORY && (
+              <OfficeRoleSelector
+                value={officeRoleInput}
+                onChange={handleOfficeRoleInputChange}
+              />
+            )}
           </div>
 
           {/* Basic Info Fields */}
@@ -602,18 +647,20 @@ export default function CreateTeamMemberPage() {
               className="w-full p-2 border rounded"
               required={formData.role !== "Vendor"}
             />
-            <input
-              type="email"
-              placeholder="Secondary Email"
-              name="memberEmail2"
-              value={formData.memberEmail2}
-              onChange={handleInputChange}
-              className="w-full p-2 border rounded"
-            />
+            {formData.role !== "Other Staff" && (
+              <input
+                type="email"
+                placeholder="Secondary Email"
+                name="memberEmail2"
+                value={formData.memberEmail2}
+                onChange={handleInputChange}
+                className="w-full p-2 border rounded"
+              />
+            )}
             <input
               type="tel"
               placeholder={
-                formData.role === "Vendor"
+                formData.role === "Vendor" || formData.role === "Other Staff"
                   ? "Phone Number (Optional)"
                   : "Phone Number*"
               }
@@ -621,87 +668,80 @@ export default function CreateTeamMemberPage() {
               value={formData.memberPhoneNumber}
               onChange={handleInputChange}
               className="w-full p-2 border rounded"
-              required={formData.role !== "Vendor"}
+              required={
+                formData.role !== "Vendor" && formData.role !== "Other Staff"
+              }
             />
-            <input
-              type="tel"
-              placeholder="Telephone"
-              name="memberTelephone"
-              value={formData.memberTelephone}
-              onChange={handleInputChange}
-              className="w-full p-2 border rounded"
-            />
-            {/* Vendor and other staff Specific Fields */}
-            {(formData.role === "Vendor" ||
-              formData.role === "Other Staff") && (
+            {formData.role !== "Other Staff" && (
+              <input
+                type="tel"
+                placeholder="Telephone"
+                name="memberTelephone"
+                value={formData.memberTelephone}
+                onChange={handleInputChange}
+                className="w-full p-2 border rounded"
+              />
+            )}
+            {/* Other Staff: only Address (Optional); City/State/Country/Zip commented/hidden */}
+            {formData.role === "Other Staff" && (
+              <input
+                type="text"
+                placeholder="Address (Optional)"
+                name="address"
+                value={formData.address}
+                onChange={handleInputChange}
+                className="w-full p-2 border rounded"
+              />
+            )}
+            {/* Vendor Specific Fields */}
+            {formData.role === "Vendor" && (
               <>
                 <input
                   type="text"
-                  placeholder={
-                    formData.role === "Vendor"
-                      ? "Address (Optional)"
-                      : "Address*"
-                  }
+                  placeholder="Address (Optional)"
                   name="address"
                   value={formData.address}
                   onChange={handleInputChange}
                   className="w-full p-2 border rounded"
-                  required={formData.role !== "Vendor"}
                 />
 
                 <div className="grid grid-cols-2 gap-4">
                   <input
                     type="text"
-                    placeholder={
-                      formData.role === "Vendor" ? "City (Optional)" : "City*"
-                    }
+                    placeholder="City (Optional)"
                     name="city"
                     value={formData.city}
                     onChange={handleInputChange}
                     className="w-full p-2 border rounded"
-                    required={formData.role !== "Vendor"}
                   />
 
                   <input
                     type="text"
-                    placeholder={
-                      formData.role === "Vendor" ? "State (Optional)" : "State*"
-                    }
+                    placeholder="State (Optional)"
                     name="state"
                     value={formData.state}
                     onChange={handleInputChange}
                     className="w-full p-2 border rounded"
-                    required={formData.role !== "Vendor"}
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-4">
                   <input
                     type="text"
-                    placeholder={
-                      formData.role === "Vendor"
-                        ? "Country (Optional)"
-                        : "Country*"
-                    }
+                    placeholder="Country (Optional)"
                     name="country"
                     value={formData.country}
                     onChange={handleInputChange}
                     className="w-full p-2 border rounded"
-                    required={formData.role !== "Vendor"}
                   />
 
                   <input
                     type="text"
-                    placeholder={
-                      formData.role === "Vendor"
-                        ? "Zip Code (Optional)"
-                        : "Zip Code*"
-                    }
+                    placeholder="Zip Code (Optional)"
                     name="postal"
                     value={formData.postal}
                     onChange={handleInputChange}
                     className="w-full p-2 border rounded"
-                    required={formData.role !== "Vendor"}
                   />
                 </div>
               </>

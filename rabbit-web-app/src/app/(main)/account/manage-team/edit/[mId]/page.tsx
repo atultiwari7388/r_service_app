@@ -20,6 +20,14 @@ import toast from "react-hot-toast";
 import HashLoader from "react-spinners/HashLoader";
 import Link from "next/link";
 import { logActivity } from "@/lib/auditLogger";
+import OfficeRoleSelector from "@/components/team/OfficeRoleSelector";
+import {
+  TEAM_DROPDOWN_ROLES,
+  TEAM_MEMBER_CATEGORY,
+  isOfficeRole,
+  officeRoleToLabel,
+  resolveOfficeRole,
+} from "@/lib/teamRoles";
 
 interface Vehicle {
   // id: string;
@@ -68,25 +76,7 @@ interface TeamMember {
   dateOfTermination: Date | Timestamp | null;
 }
 
-// UI display names
-const roleDisplayNames = [
-  "Co-Owner",
-  "Manager",
-  "Driver",
-  "Vendor",
-  "Accountant",
-  "Other Staff",
-];
-
-// Database storage values
-const roleDatabaseValues = [
-  "SubOwner",
-  "Manager",
-  "Driver",
-  "Vendor",
-  "Accountant",
-  "Other Staff",
-];
+// Role categories are shared via @/lib/teamRoles
 
 const payTypes = ["Per Mile", "Per Trip", "Per Hour", "Per Month", "Monthly"];
 const recordAccessOptions = ["View", "Edit", "Add"];
@@ -145,6 +135,8 @@ export default function EditTeamMemberPage() {
     add: false,
   });
   const [selectedVehicles, setSelectedVehicles] = useState<string[]>([]);
+  const [selectedRoleCategory, setSelectedRoleCategory] = useState("");
+  const [officeRoleInput, setOfficeRoleInput] = useState("");
 
   useEffect(() => {
     const fetchCurrentUserData = async () => {
@@ -209,6 +201,15 @@ export default function EditTeamMemberPage() {
           payType: resolvedPayType,
           payMode: resolvedPayType,
         });
+
+        const existingRole = String(data.role || "").trim();
+        if (isOfficeRole(existingRole)) {
+          setSelectedRoleCategory(TEAM_MEMBER_CATEGORY);
+          setOfficeRoleInput(officeRoleToLabel(existingRole));
+        } else {
+          setSelectedRoleCategory(existingRole);
+          setOfficeRoleInput("");
+        }
 
         // Convert boolean access fields to array
         const recordAccess = [];
@@ -312,6 +313,33 @@ export default function EditTeamMemberPage() {
     }));
   };
 
+  const handleRoleCategoryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const nextCategory = e.target.value;
+    setSelectedRoleCategory(nextCategory);
+    if (nextCategory === TEAM_MEMBER_CATEGORY) {
+      setOfficeRoleInput("");
+      setFormData((prev) => ({
+        ...prev,
+        role: "",
+      }));
+    } else {
+      setOfficeRoleInput("");
+      setFormData((prev) => ({
+        ...prev,
+        role: nextCategory,
+      }));
+    }
+  };
+
+  const handleOfficeRoleInputChange = (nextValue: string) => {
+    setOfficeRoleInput(nextValue);
+    const resolved = resolveOfficeRole(nextValue);
+    setFormData((prev) => ({
+      ...prev,
+      role: resolved || "",
+    }));
+  };
+
   const handleDateChange = (name: string, date: Date | null) => {
     setFormData((prev) => ({
       ...prev,
@@ -365,10 +393,30 @@ export default function EditTeamMemberPage() {
   };
 
   const updateMember = async () => {
+    if (!selectedRoleCategory) {
+      toast.error("Please select a role");
+      return;
+    }
+
+    if (selectedRoleCategory === TEAM_MEMBER_CATEGORY) {
+      const resolvedOfficeRole = resolveOfficeRole(officeRoleInput);
+      if (!resolvedOfficeRole) {
+        toast.error(
+          "Please select or enter a valid role: Co-Owner, Manager, or Accountant"
+        );
+        return;
+      }
+    }
+
+    const trimmedName = (formData.userName || "").trim();
+    const trimmedEmail = (formData.email || "").trim();
+    const trimmedPhone = (formData.phoneNumber || "").trim();
+    const isPhoneOptionalRole =
+      formData.role === "Other Staff" || formData.role === "Vendor";
     if (
-      !formData.userName ||
-      !formData.email ||
-      !formData.phoneNumber ||
+      !trimmedName ||
+      !trimmedEmail ||
+      (!isPhoneOptionalRole && !trimmedPhone) ||
       !formData.role
     ) {
       toast.error("Required fields missing");
@@ -405,10 +453,12 @@ export default function EditTeamMemberPage() {
 
       // Prepare update data
       const updateData: Partial<TeamMember> & Record<string, any> = {
-        userName: formData.userName,
-        email: formData.email,
+        userName: trimmedName,
+        email: trimmedEmail,
         email2: formData.email2 || "",
-        phoneNumber: formatPhoneForBackend(formData.phoneNumber),
+        phoneNumber: trimmedPhone
+          ? formatPhoneForBackend(trimmedPhone)
+          : "",
         telephone: formData.telephone ? formatPhoneForBackend(formData.telephone) : "",
         companyName: formData.companyName || "",
         address: formData.address || "",
@@ -593,26 +643,32 @@ export default function EditTeamMemberPage() {
           className="space-y-6"
         >
           {/* Role Selection */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700">
-              Select Role
-            </label>
-            <select
-              name="role"
-              value={formData.role}
-              onChange={handleInputChange}
-              className="mt-1 block w-full rounded-md border border-gray-300 p-2"
-            >
-              <option value="">Select a role</option>
-              {roleDisplayNames.map((displayName, index) => {
-                const databaseValue = roleDatabaseValues[index];
-                return (
-                  <option key={databaseValue} value={databaseValue}>
-                    {displayName}
+          <div className="space-y-3">
+            <div>
+              <label className="block text-sm font-medium text-gray-700">
+                Select Role
+              </label>
+              <select
+                name="role"
+                value={selectedRoleCategory}
+                onChange={handleRoleCategoryChange}
+                className="mt-1 block w-full rounded-md border border-gray-300 p-2"
+              >
+                <option value="">Select a role</option>
+                {TEAM_DROPDOWN_ROLES.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.display}
                   </option>
-                );
-              })}
-            </select>
+                ))}
+              </select>
+            </div>
+
+            {selectedRoleCategory === TEAM_MEMBER_CATEGORY && (
+              <OfficeRoleSelector
+                value={officeRoleInput}
+                onChange={handleOfficeRoleInputChange}
+              />
+            )}
           </div>
 
           {/* Basic Info Fields */}
@@ -637,33 +693,55 @@ export default function EditTeamMemberPage() {
               required
             />
 
-            <input
-              type="email"
-              placeholder="Secondary Email"
-              name="email2"
-              value={formData.email2 || ""}
-              onChange={handleInputChange}
-              className="w-full p-2 border rounded"
-            />
+            {formData.role !== "Other Staff" && (
+              <input
+                type="email"
+                placeholder="Secondary Email"
+                name="email2"
+                value={formData.email2 || ""}
+                onChange={handleInputChange}
+                className="w-full p-2 border rounded"
+              />
+            )}
 
             <input
               type="tel"
-              placeholder="Phone Number*"
+              placeholder={
+                formData.role === "Other Staff" || formData.role === "Vendor"
+                  ? "Phone Number (Optional)"
+                  : "Phone Number*"
+              }
               name="phoneNumber"
               value={formData.phoneNumber}
               onChange={handleInputChange}
               className="w-full p-2 border rounded"
-              required
+              required={
+                formData.role !== "Other Staff" && formData.role !== "Vendor"
+              }
             />
 
-            <input
-              type="tel"
-              placeholder="Telephone"
-              name="telephone"
-              value={formData.telephone || ""}
-              onChange={handleInputChange}
-              className="w-full p-2 border rounded"
-            />
+            {formData.role !== "Other Staff" && (
+              <input
+                type="tel"
+                placeholder="Telephone"
+                name="telephone"
+                value={formData.telephone || ""}
+                onChange={handleInputChange}
+                className="w-full p-2 border rounded"
+              />
+            )}
+
+            {/* Other Staff Specific Fields: only Address (Optional) */}
+            {formData.role === "Other Staff" && (
+              <input
+                type="text"
+                placeholder="Address (Optional)"
+                name="address"
+                value={formData.address || ""}
+                onChange={handleInputChange}
+                className="w-full p-2 border rounded"
+              />
+            )}
 
             {/* Vendor Specific Fields */}
             {formData.role === "Vendor" && (
@@ -728,8 +806,8 @@ export default function EditTeamMemberPage() {
               </>
             )}
 
-            {/* Fields for non-Vendor roles */}
-            {formData.role !== "Vendor" && (
+            {/* Fields for non-Vendor and non-Other Staff roles */}
+            {formData.role !== "Vendor" && formData.role !== "Other Staff" && (
               <>
                 <input
                   type="text"

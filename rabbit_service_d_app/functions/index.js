@@ -180,7 +180,31 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
     createdFrom,
   } = data;
 
-  if (!email || !password || !name || !phone || !selectedRole) {
+  const rawNormalizedRole = String(selectedRole || "").trim();
+  const compactRoleKey = rawNormalizedRole.toLowerCase().replace(/[^a-z]/g, "");
+  const normalizedRole =
+    compactRoleKey === "coowner" || compactRoleKey === "subowner"
+      ? "SubOwner"
+      : compactRoleKey === "manager"
+      ? "Manager"
+      : compactRoleKey === "accountant"
+      ? "Accountant"
+      : rawNormalizedRole;
+
+  const isPhoneOptionalRole =
+    normalizedRole === "Other Staff" || normalizedRole === "Vendor";
+  const resolvedPassword =
+    password && String(password).trim()
+      ? String(password).trim()
+      : crypto.randomBytes(12).toString("hex");
+  const resolvedPhone = phone ? String(phone).trim() : "";
+
+  if (
+    !email ||
+    !name ||
+    !normalizedRole ||
+    (!isPhoneOptionalRole && (!resolvedPhone || !password))
+  ) {
     throw new functions.https.HttpsError(
       "invalid-argument",
       "All required fields must be provided."
@@ -191,7 +215,7 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
     // Create Firebase Authentication User
     const userRecord = await admin.auth().createUser({
       email: email,
-      password: password,
+      password: resolvedPassword,
       displayName: name,
     });
 
@@ -205,7 +229,7 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
       isAnonymous: false,
       isProfileComplete: true,
       userName: name,
-      phoneNumber: phone,
+      phoneNumber: resolvedPhone,
       vehicleRange: "",
       telephone: telephone || "",
       address: address || "",
@@ -233,34 +257,34 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
       createdBy: currentUId,
       profilePicture:
         "https://firebasestorage.googleapis.com/v0/b/rabbit-service-d3d90.appspot.com/o/profile.png?alt=media&token=43b149e9-b4ee-458f-8271-5946b77ff658",
-      role: selectedRole,
+      role: normalizedRole,
       teamMembers: [],
-      payMode: selectedRole === "Driver" ? selectedPayType || "" : "",
-      isManager: selectedRole === "Manager",
-      isSubOwner: selectedRole === "SubOwner",
-      isDriver: selectedRole === "Driver",
-      isVendor: selectedRole === "Vendor",
-      isAccountant: selectedRole === "Accountant",
-      isOtherStaff: selectedRole === "Other Staff",
-      perMileCharge: selectedRole === "Driver" ? perMileCharge || "0" : "0",
+      payMode: normalizedRole === "Driver" ? selectedPayType || "" : "",
+      isManager: normalizedRole === "Manager",
+      isSubOwner: normalizedRole === "SubOwner",
+      isDriver: normalizedRole === "Driver",
+      isVendor: normalizedRole === "Vendor",
+      isAccountant: normalizedRole === "Accountant",
+      isOtherStaff: normalizedRole === "Other Staff",
+      perMileCharge: normalizedRole === "Driver" ? perMileCharge || "0" : "0",
       isView:
-        selectedRole == "SubOwner"
+        normalizedRole == "SubOwner"
           ? true
           : selectedRecordAccess.includes("View"),
       isEdit:
-        selectedRole == "SubOwner"
+        normalizedRole == "SubOwner"
           ? true
           : selectedRecordAccess.includes("Edit"),
       isAdd:
-        selectedRole == "SubOwner"
+        normalizedRole == "SubOwner"
           ? true
           : selectedRecordAccess.includes("Add"),
       isCheque:
-        selectedRole == "SubOwner"
+        normalizedRole == "SubOwner"
           ? true
           : selectedChequeAccess.includes("Cheque"),
       expensesPermission:
-        selectedRole == "SubOwner"
+        normalizedRole == "SubOwner"
           ? { view: true, edit: true, add: true }
           : {
               view:
