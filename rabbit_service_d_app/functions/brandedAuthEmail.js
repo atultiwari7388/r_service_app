@@ -11,7 +11,9 @@ const BRAND_CONFIG = {
     headerTitle: "TRENOOPS",
     primaryColor: "#F96176",
     buttonTextColor: "#FFFFFF",
-    badgeIconUrl: "https://www.trenoops.com/app_icon_new_logo.png",
+    badgeIconUrl: "https://www.trenoops.com/logo-new.png",
+    logoWidth: 173,
+    logoHeight: 44,
     baseUrl: "https://www.trenoops.com",
     envFromKey: "RESEND_FROM_TRENOOPS",
     fromDefault: "TrenoOps <noreply@trenoops.com>",
@@ -33,7 +35,10 @@ const BRAND_CONFIG = {
     headerTitle: "TRENO MECHANIC",
     primaryColor: "#58BB87",
     buttonTextColor: "#FFFFFF",
-    badgeIconUrl: "https://www.trenomechanic.com/icon.png",
+    badgeIconUrl:
+      "https://www.trenomechanic.com/assets/treno_mechanic_logo.png",
+    logoWidth: 173,
+    logoHeight: 44,
     baseUrl: "https://www.trenomechanic.com",
     envFromKey: "RESEND_FROM_TRENOMECHANIC",
     fromDefault: "Treno Mechanic <noreply@trenomechanic.com>",
@@ -118,27 +123,12 @@ function buildAuthEmailHtml({ brand, mode, recipientName, actionUrl }) {
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background-color:#ffffff;border-radius:16px;border:1px solid #e5e7eb;overflow:hidden;">
             <!-- Brand Header -->
             <tr>
-              <td style="padding:22px 28px;border-bottom:1px solid #e5e7eb;">
-                <table role="presentation" cellspacing="0" cellpadding="0" border="0">
-                  <tr>
-                    <td style="vertical-align:middle;padding-right:12px;">
-                      <div style="width:40px;height:40px;border-radius:10px;background-color:${
-                        brand.primaryColor
-                      };text-align:center;line-height:40px;">
-                        <img src="${escapeHtml(
-                          brand.badgeIconUrl
-                        )}" alt="${escapeHtml(
+              <td align="center" style="padding:22px 28px;border-bottom:1px solid #e5e7eb;text-align:center;">
+                <img src="${escapeHtml(brand.badgeIconUrl)}" alt="${escapeHtml(
     brand.name
-  )}" width="26" height="26" style="vertical-align:middle;border-radius:6px;display:inline-block;" />
-                      </div>
-                    </td>
-                    <td style="vertical-align:middle;">
-                      <span style="font-size:18px;font-weight:800;letter-spacing:0.6px;color:#1f2937;">
-                        ${escapeHtml(brand.headerTitle)}
-                      </span>
-                    </td>
-                  </tr>
-                </table>
+  )}" width="${brand.logoWidth}" height="${
+    brand.logoHeight
+  }" style="display:block;margin:0 auto;border:0;outline:none;text-decoration:none;height:auto;max-width:100%;" />
               </td>
             </tr>
 
@@ -388,7 +378,11 @@ function createSendBrandedAuthEmailHandler({ db, transporter }) {
         );
       }
 
-      console.error("[brandedAuthEmail] generateLink failed:", linkErrCode, linkErrMsg);
+      console.error(
+        "[brandedAuthEmail] generateLink failed:",
+        linkErrCode,
+        linkErrMsg
+      );
       throw new functions.https.HttpsError(
         "internal",
         linkErrMsg || "Failed to generate auth action link."
