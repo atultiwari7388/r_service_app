@@ -191,8 +191,9 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
       ? "Accountant"
       : rawNormalizedRole;
 
-  const isPhoneOptionalRole =
+  const isDirectoryOnlyRole =
     normalizedRole === "Other Staff" || normalizedRole === "Vendor";
+  const resolvedEmail = email ? String(email).trim() : "";
   const resolvedPassword =
     password && String(password).trim()
       ? String(password).trim()
@@ -200,10 +201,9 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
   const resolvedPhone = phone ? String(phone).trim() : "";
 
   if (
-    !email ||
     !name ||
     !normalizedRole ||
-    (!isPhoneOptionalRole && (!resolvedPhone || !password))
+    (!isDirectoryOnlyRole && (!resolvedEmail || !resolvedPhone || !password))
   ) {
     throw new functions.https.HttpsError(
       "invalid-argument",
@@ -212,17 +212,29 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
   }
 
   try {
-    // Create Firebase Authentication User
-    const userRecord = await admin.auth().createUser({
-      email: email,
-      password: resolvedPassword,
-      displayName: name,
-    });
+    let memberUid = "";
+    let hasAuthAccount = false;
+
+    if (isDirectoryOnlyRole) {
+      // Directory-only record (Vendor / Other Staff): no Firebase Auth account or synthetic email
+      memberUid = admin.firestore().collection("Users").doc().id;
+      hasAuthAccount = false;
+    } else {
+      // Create Firebase Authentication User for login-enabled roles
+      const userRecord = await admin.auth().createUser({
+        email: resolvedEmail,
+        password: resolvedPassword,
+        displayName: name,
+      });
+      memberUid = userRecord.uid;
+      hasAuthAccount = true;
+    }
 
     // Prepare User Data with all fields
     const userData = {
-      uid: userRecord.uid,
-      email: email,
+      uid: memberUid,
+      email: resolvedEmail,
+      hasAuthAccount,
       email2: email2 || "",
       companyName: companyName || "",
       active: true,
@@ -315,16 +327,12 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
     };
 
     // Store in Firestore
-    await admin
-      .firestore()
-      .collection("Users")
-      .doc(userRecord.uid)
-      .set(userData);
+    await admin.firestore().collection("Users").doc(memberUid).set(userData);
 
     // Add the new member's ID to the owner's teamMembers array
     const ownerRef = admin.firestore().collection("Users").doc(currentUId);
     await ownerRef.update({
-      teamMembers: admin.firestore.FieldValue.arrayUnion(userRecord.uid),
+      teamMembers: admin.firestore.FieldValue.arrayUnion(memberUid),
     });
 
     // Copy Vehicles from the Creator to the New User if any are selected
@@ -342,7 +350,7 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
           await admin
             .firestore()
             .collection("Users")
-            .doc(userRecord.uid)
+            .doc(memberUid)
             .collection("Vehicles")
             .doc(vehicleId)
             .set(vehicleDoc.data());
@@ -361,7 +369,7 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
           await admin
             .firestore()
             .collection("Users")
-            .doc(userRecord.uid)
+            .doc(memberUid)
             .collection("DataServices")
             .doc(doc.id)
             .set(doc.data());
@@ -372,7 +380,7 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
     return {
       success: true,
       message: "Team member added successfully!",
-      uid: userRecord.uid,
+      uid: memberUid,
     };
   } catch (error) {
     console.error("Error creating team member:", error);
@@ -914,17 +922,39 @@ exports.updateUserEmail = functions.https.onCall(async (data, context) => {
   }
 
   const { userId, newEmail } = data;
+  const trimmedEmail = String(newEmail || "").trim();
 
   try {
-    // Update Authentication email
-    await admin.auth().updateUser(userId, { email: newEmail });
+    const userDocRef = admin.firestore().collection("Users").doc(userId);
+    const userDocSnap = await userDocRef.get();
+    const userDocData = userDocSnap.exists ? userDocSnap.data() || {} : {};
+    const isDirectoryOnly =
+      userDocData.hasAuthAccount === false ||
+      userDocData.role === "Vendor" ||
+      userDocData.role === "Other Staff";
+
+    if (trimmedEmail) {
+      try {
+        await admin.auth().updateUser(userId, { email: trimmedEmail });
+      } catch (authErr) {
+        if (
+          authErr &&
+          authErr.code === "auth/user-not-found" &&
+          isDirectoryOnly
+        ) {
+          // Directory-only record without a Firebase Auth user
+        } else if (!isDirectoryOnly || authErr.code !== "auth/user-not-found") {
+          throw authErr;
+        }
+      }
+    } else if (!isDirectoryOnly) {
+      throw new Error(
+        "Email address cannot be empty for login-enabled accounts."
+      );
+    }
 
     // Update Firestore email
-    await admin
-      .firestore()
-      .collection("Users")
-      .doc(userId)
-      .update({ email: newEmail });
+    await userDocRef.update({ email: trimmedEmail });
 
     return { success: true };
   } catch (error) {

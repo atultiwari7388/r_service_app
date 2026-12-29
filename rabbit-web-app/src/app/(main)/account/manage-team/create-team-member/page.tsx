@@ -240,14 +240,13 @@ export default function CreateTeamMemberPage() {
       }
     }
 
-    if (formData.role === "Vendor") {
+    if (formData.role === "Vendor" || formData.role === "Other Staff") {
       if (!formData.memberName.trim()) {
-        toast.error("Vendor Name is required");
-        return;
-      }
-    } else if (formData.role === "Other Staff") {
-      if (!formData.memberName.trim() || !formData.memberEmail.trim()) {
-        toast.error("Name and Email are required");
+        toast.error(
+          formData.role === "Vendor"
+            ? "Vendor Name is required"
+            : "Name is required"
+        );
         return;
       }
     } else {
@@ -274,24 +273,10 @@ export default function CreateTeamMemberPage() {
     setShowConfirmation(false);
 
     try {
-      const isVendorRole = formData.role === "Vendor";
-      const isOtherStaffRole = formData.role === "Other Staff";
-      const sanitizedVendorSlug = formData.memberName
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, "");
-      const autoVendorEmail =
-        formData.memberEmail.trim() ||
-        `vendor_${
-          sanitizedVendorSlug || "partner"
-        }_${Date.now()}@trenoops.internal`;
-      const autoVendorPhone =
-        formData.memberPhoneNumber.trim() || "+10000000000";
-      const autoVendorPassword = formData.memberPassword.trim() || "12345678";
-      const autoStaffPassword =
-        formData.memberPassword.trim() || `Staff@${Date.now()}`;
+      const isDirectoryRole =
+        formData.role === "Vendor" || formData.role === "Other Staff";
 
-      // Check if email exists in Users or Mechanics collection (case-insensitive)
+      // Check if email exists in Users or Mechanics collection (case-insensitive) when email is provided
       if (formData.memberEmail.trim()) {
         const trimmedMemberEmail = formData.memberEmail.trim();
         const lowerMemberEmail = trimmedMemberEmail.toLowerCase();
@@ -363,19 +348,11 @@ export default function CreateTeamMemberPage() {
         return `+1${digits}`;
       };
 
-      const finalEmail = isVendorRole
-        ? autoVendorEmail
-        : formData.memberEmail.trim();
-      const finalPhone = isVendorRole
-        ? formatPhoneForBackend(autoVendorPhone)
-        : formData.memberPhoneNumber.trim()
+      const finalEmail = formData.memberEmail.trim();
+      const finalPhone = formData.memberPhoneNumber.trim()
         ? formatPhoneForBackend(formData.memberPhoneNumber)
         : "";
-      const finalPassword = isVendorRole
-        ? autoVendorPassword
-        : isOtherStaffRole
-        ? autoStaffPassword
-        : formData.memberPassword;
+      const finalPassword = isDirectoryRole ? "" : formData.memberPassword;
 
       const isSubOwner = formData.role === "SubOwner";
       const finalRecordAccess = isSubOwner
@@ -532,23 +509,23 @@ export default function CreateTeamMemberPage() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-lg p-4 sm:p-6 max-w-md w-full mx-auto">
             <h3 className="text-lg font-medium text-gray-900 mb-4">
-              {formData.role === "Vendor"
-                ? "Confirm Vendor Creation"
+              {formData.role === "Vendor" || formData.role === "Other Staff"
+                ? `Confirm ${formData.role} Creation`
                 : "Confirm Email Address"}
             </h3>
             <p className="text-sm text-gray-500 mb-6">
-              {formData.role === "Vendor" ? (
+              {formData.role === "Vendor" || formData.role === "Other Staff" ? (
                 formData.memberEmail.trim() ? (
                   <>
                     Please verify that <strong>{formData.memberEmail}</strong>{" "}
-                    is correct for Vendor <strong>{formData.memberName}</strong>
-                    .
+                    is correct for {formData.role}{" "}
+                    <strong>{formData.memberName}</strong>.
                   </>
                 ) : (
                   <>
-                    You are creating Vendor{" "}
+                    You are creating {formData.role}{" "}
                     <strong>{formData.memberName}</strong> as a directory
-                    partner record.
+                    contact record (no email required).
                   </>
                 )
               ) : (
@@ -639,15 +616,19 @@ export default function CreateTeamMemberPage() {
             <input
               type="email"
               placeholder={
-                formData.role === "Vendor" ? "Email (Optional)" : "Email*"
+                formData.role === "Vendor" || formData.role === "Other Staff"
+                  ? "Email (Optional)"
+                  : "Email*"
               }
               name="memberEmail"
               value={formData.memberEmail}
               onChange={handleInputChange}
               className="w-full p-2 border rounded"
-              required={formData.role !== "Vendor"}
+              required={
+                formData.role !== "Vendor" && formData.role !== "Other Staff"
+              }
             />
-            {formData.role !== "Other Staff" && (
+            {formData.role !== "Other Staff" && formData.role !== "Vendor" && (
               <input
                 type="email"
                 placeholder="Secondary Email"
@@ -672,7 +653,7 @@ export default function CreateTeamMemberPage() {
                 formData.role !== "Vendor" && formData.role !== "Other Staff"
               }
             />
-            {formData.role !== "Other Staff" && (
+            {formData.role !== "Other Staff" && formData.role !== "Vendor" && (
               <input
                 type="tel"
                 placeholder="Telephone"
@@ -682,8 +663,9 @@ export default function CreateTeamMemberPage() {
                 className="w-full p-2 border rounded"
               />
             )}
-            {/* Other Staff: only Address (Optional); City/State/Country/Zip commented/hidden */}
-            {formData.role === "Other Staff" && (
+            {/* Other Staff & Vendor: only Address (Optional); City/State/Country/Zip commented/hidden */}
+            {(formData.role === "Other Staff" ||
+              formData.role === "Vendor") && (
               <input
                 type="text"
                 placeholder="Address (Optional)"
@@ -692,59 +674,6 @@ export default function CreateTeamMemberPage() {
                 onChange={handleInputChange}
                 className="w-full p-2 border rounded"
               />
-            )}
-            {/* Vendor Specific Fields */}
-            {formData.role === "Vendor" && (
-              <>
-                <input
-                  type="text"
-                  placeholder="Address (Optional)"
-                  name="address"
-                  value={formData.address}
-                  onChange={handleInputChange}
-                  className="w-full p-2 border rounded"
-                />
-
-                <div className="grid grid-cols-2 gap-4">
-                  <input
-                    type="text"
-                    placeholder="City (Optional)"
-                    name="city"
-                    value={formData.city}
-                    onChange={handleInputChange}
-                    className="w-full p-2 border rounded"
-                  />
-
-                  <input
-                    type="text"
-                    placeholder="State (Optional)"
-                    name="state"
-                    value={formData.state}
-                    onChange={handleInputChange}
-                    className="w-full p-2 border rounded"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <input
-                    type="text"
-                    placeholder="Country (Optional)"
-                    name="country"
-                    value={formData.country}
-                    onChange={handleInputChange}
-                    className="w-full p-2 border rounded"
-                  />
-
-                  <input
-                    type="text"
-                    placeholder="Zip Code (Optional)"
-                    name="postal"
-                    value={formData.postal}
-                    onChange={handleInputChange}
-                    className="w-full p-2 border rounded"
-                  />
-                </div>
-              </>
             )}
             {/* Fields for non-Vendor roles */}
             {formData.role !== "Vendor" && formData.role !== "Other Staff" && (

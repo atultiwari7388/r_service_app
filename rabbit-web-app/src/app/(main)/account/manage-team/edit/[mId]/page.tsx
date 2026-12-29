@@ -411,12 +411,11 @@ export default function EditTeamMemberPage() {
     const trimmedName = (formData.userName || "").trim();
     const trimmedEmail = (formData.email || "").trim();
     const trimmedPhone = (formData.phoneNumber || "").trim();
-    const isPhoneOptionalRole =
+    const isDirectoryRole =
       formData.role === "Other Staff" || formData.role === "Vendor";
     if (
       !trimmedName ||
-      !trimmedEmail ||
-      (!isPhoneOptionalRole && !trimmedPhone) ||
+      (!isDirectoryRole && (!trimmedEmail || !trimmedPhone)) ||
       !formData.role
     ) {
       toast.error("Required fields missing");
@@ -675,7 +674,9 @@ export default function EditTeamMemberPage() {
           <div className="space-y-4">
             <input
               type="text"
-              placeholder="Name*"
+              placeholder={
+                formData.role === "Vendor" ? "Vendor Name*" : "Name*"
+              }
               name="userName"
               value={formData.userName}
               onChange={handleInputChange}
@@ -685,15 +686,21 @@ export default function EditTeamMemberPage() {
 
             <input
               type="email"
-              placeholder="Email*"
+              placeholder={
+                formData.role === "Other Staff" || formData.role === "Vendor"
+                  ? "Email (Optional)"
+                  : "Email*"
+              }
               name="email"
               value={formData.email}
               onChange={handleInputChange}
               className="w-full p-2 border rounded"
-              required
+              required={
+                formData.role !== "Other Staff" && formData.role !== "Vendor"
+              }
             />
 
-            {formData.role !== "Other Staff" && (
+            {formData.role !== "Other Staff" && formData.role !== "Vendor" && (
               <input
                 type="email"
                 placeholder="Secondary Email"
@@ -720,7 +727,7 @@ export default function EditTeamMemberPage() {
               }
             />
 
-            {formData.role !== "Other Staff" && (
+            {formData.role !== "Other Staff" && formData.role !== "Vendor" && (
               <input
                 type="tel"
                 placeholder="Telephone"
@@ -731,8 +738,9 @@ export default function EditTeamMemberPage() {
               />
             )}
 
-            {/* Other Staff Specific Fields: only Address (Optional) */}
-            {formData.role === "Other Staff" && (
+            {/* Other Staff & Vendor Specific Fields: only Address (Optional) */}
+            {(formData.role === "Other Staff" ||
+              formData.role === "Vendor") && (
               <input
                 type="text"
                 placeholder="Address (Optional)"
@@ -741,69 +749,6 @@ export default function EditTeamMemberPage() {
                 onChange={handleInputChange}
                 className="w-full p-2 border rounded"
               />
-            )}
-
-            {/* Vendor Specific Fields */}
-            {formData.role === "Vendor" && (
-              <>
-                <input
-                  type="text"
-                  placeholder="Company Name"
-                  name="companyName"
-                  value={formData.companyName || ""}
-                  onChange={handleInputChange}
-                  className="w-full p-2 border rounded"
-                />
-
-                <input
-                  type="text"
-                  placeholder="Address"
-                  name="address"
-                  value={formData.address || ""}
-                  onChange={handleInputChange}
-                  className="w-full p-2 border rounded"
-                />
-
-                <div className="grid grid-cols-2 gap-4">
-                  <input
-                    type="text"
-                    placeholder="City*"
-                    name="city"
-                    value={formData.city || ""}
-                    onChange={handleInputChange}
-                    className="w-full p-2 border rounded"
-                  />
-
-                  <input
-                    type="text"
-                    placeholder="State*"
-                    name="state"
-                    value={formData.state || ""}
-                    onChange={handleInputChange}
-                    className="w-full p-2 border rounded"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <input
-                    type="text"
-                    placeholder="Country*"
-                    name="country"
-                    value={formData.country || ""}
-                    onChange={handleInputChange}
-                    className="w-full p-2 border rounded"
-                  />
-
-                  <input
-                    type="text"
-                    placeholder="Zip Code"
-                    name="postalCode"
-                    value={formData.postalCode || ""}
-                    onChange={handleInputChange}
-                    className="w-full p-2 border rounded"
-                  />
-                </div>
-              </>
             )}
 
             {/* Fields for non-Vendor and non-Other Staff roles */}
