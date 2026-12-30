@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/firebase";
 import { useRouter } from "next/navigation";
 
@@ -28,7 +28,14 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { HashLoader } from "react-spinners";
 import { format } from "date-fns";
-import { FaExclamationTriangle, FaCheck, FaFileDownload } from "react-icons/fa";
+import {
+  FaExclamationTriangle,
+  FaCheck,
+  FaFileDownload,
+  FaCheckCircle,
+  FaTimesCircle,
+  FaTrash,
+} from "react-icons/fa";
 import { logActivity } from "@/lib/auditLogger";
 
 export interface ExistingVehicleMatch {
@@ -129,14 +136,48 @@ export interface ServiceData {
       }>;
 }
 
+interface ExistingFleetVehicle {
+  id: string;
+  vehicleNumber: string;
+  vin: string;
+  vehicleType: string;
+  myCompany: string;
+  companyName: string;
+}
+
+interface ValidatedVehicleRow {
+  index: number;
+  row: Partial<Vehicle>;
+  errors: string[];
+  isValid: boolean;
+  existingFleetMatch?: ExistingFleetVehicle;
+}
+
 export default function ImportVehicle() {
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const [isLoading, setIsLoading] = useState(true);
   const [isParsing, setIsParsing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [excelData, setExcelData] = useState<Partial<Vehicle>[]>([]);
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
   const [servicesData, setServicesData] = useState<ServiceData[]>([]);
+  const [allowedVehicleTypes, setAllowedVehicleTypes] = useState<string[]>([
+    "Truck",
+    "Trailer",
+  ]);
+  const [companyMetadata, setCompanyMetadata] = useState<
+    Array<{ type: string; cName: string }>
+  >([]);
+  const [engineMetadata, setEngineMetadata] = useState<
+    Array<{ type: string; cName: string; eName: string }>
+  >([]);
+  const [existingFleetVehicles, setExistingFleetVehicles] = useState<
+    ExistingFleetVehicle[]
+  >([]);
   const [showInstructions, setShowInstructions] = useState(false);
   const [effectiveUserId, setEffectiveUserId] = useState<string>("");
   const [userRole, setUserRole] = useState<string>("");
@@ -205,9 +246,42 @@ export default function ImportVehicle() {
     }
   };
 
-  // Fetch user data and determine effectiveUserId
+  // Fetch user data and determine effectiveUserId (reuse AuthContext first)
   useEffect(() => {
     if (!user?.uid) return;
+
+    const loadOwnerResources = async (effId: string) => {
+      try {
+        const [, vehiclesSnap] = await Promise.all([
+          fetchMyCompanies(effId),
+          getDocs(collection(db, "Users", effId, "Vehicles")),
+        ]);
+        const existingList: ExistingFleetVehicle[] = vehiclesSnap.docs.map(
+          (d) => {
+            const v = d.data();
+            return {
+              id: d.id,
+              vehicleNumber: (v.vehicleNumber || "").toString().trim(),
+              vin: (v.vin || "").toString().trim(),
+              vehicleType: (v.vehicleType || "").toString().trim(),
+              myCompany: (v.myCompany || "").toString().trim(),
+              companyName: (v.companyName || "").toString().trim(),
+            };
+          }
+        );
+        setExistingFleetVehicles(existingList);
+      } catch (err) {
+        console.error("Error fetching existing fleet vehicles:", err);
+      }
+    };
+
+    if (authUserData) {
+      setUserRole(authUserData.role || "");
+      const effId = authEffectiveOwnerId || user.uid;
+      setEffectiveUserId(effId);
+      loadOwnerResources(effId);
+      return;
+    }
 
     const fetchUserData = async () => {
       try {
@@ -217,12 +291,12 @@ export default function ImportVehicle() {
           setUserRole(userData.role || "");
 
           let effId = user.uid;
-          if (userData.role === "SubOwner" && userData.createdBy) {
+          if (userData.role !== "Owner" && userData.createdBy) {
             effId = userData.createdBy;
           }
 
           setEffectiveUserId(effId);
-          await fetchMyCompanies(effId);
+          await loadOwnerResources(effId);
         }
       } catch (error) {
         console.error("Error fetching user data:", error);
@@ -230,26 +304,50 @@ export default function ImportVehicle() {
     };
 
     fetchUserData();
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   useEffect(() => {
-    const fetchServicesData = async () => {
+    const fetchImportMetadata = async () => {
       try {
-        const docRef = doc(db, "metadata", "serviceData");
-        const docSnap = await getDoc(docRef);
+        const [servicesSnap, typeSnap, companySnap, engineSnap] =
+          await Promise.all([
+            getDoc(doc(db, "metadata", "serviceData")),
+            getDoc(doc(db, "metadata", "vehicleType")),
+            getDoc(doc(db, "metadata", "companyNameL")),
+            getDoc(doc(db, "metadata", "engineNameList")),
+          ]);
 
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          setServicesData(data.data || []);
+        if (servicesSnap.exists()) {
+          setServicesData(servicesSnap.data().data || []);
+        }
+        if (typeSnap.exists()) {
+          const types = typeSnap.data()?.type;
+          if (Array.isArray(types) && types.length > 0) {
+            setAllowedVehicleTypes(
+              types.map((t: unknown) => String(t || "").trim()).filter(Boolean)
+            );
+          }
+        }
+        if (companySnap.exists()) {
+          const cData = companySnap.data()?.data;
+          if (Array.isArray(cData)) {
+            setCompanyMetadata(cData);
+          }
+        }
+        if (engineSnap.exists()) {
+          const eData = engineSnap.data()?.data;
+          if (Array.isArray(eData)) {
+            setEngineMetadata(eData);
+          }
         }
       } catch (error) {
-        toast.error("Error fetching services data: " + error);
+        toast.error("Error fetching vehicle metadata: " + error);
       } finally {
         setIsLoading(false);
       }
     };
 
-    fetchServicesData();
+    fetchImportMetadata();
   }, [user]);
 
   const calculateNextNotificationMiles = (
@@ -340,68 +438,88 @@ export default function ImportVehicle() {
         const workbook = read(data, { type: "array", cellDates: true });
         const worksheet = workbook.Sheets[workbook.SheetNames[0]];
 
-        const jsonData = utils.sheet_to_json(worksheet, {
+        const rawJsonData = utils.sheet_to_json(worksheet, {
           raw: false,
           dateNF: "yyyy-mm-dd",
-        }) as Partial<Vehicle>[];
+        }) as Array<Record<string, unknown>>;
 
-        // Process dates to ensure proper format
-        const processedData = jsonData.map((item) => {
+        // Process & normalize fields cleanly
+        const processedData = rawJsonData.map((rawRow) => {
+          const item: Record<string, unknown> = {};
+          Object.keys(rawRow).forEach((k) => {
+            item[k.trim()] = rawRow[k];
+          });
+
+          const rawType = String(item.vehicleType || "").trim();
+          const matchedType = allowedVehicleTypes.find(
+            (t) => t.toLowerCase() === rawType.toLowerCase()
+          );
+
           // Handle year field - extract only the year (e.g. "2026"), not a full date
+          let yearVal = "";
           if (item.year) {
             const yearStr = item.year.toString().trim();
-            // If it's already a plain 4-digit year, keep it as is
             const plainYearMatch = yearStr.match(/^(\d{4})$/);
             if (plainYearMatch) {
-              item.year = plainYearMatch[1];
+              yearVal = plainYearMatch[1];
             } else {
-              // It might be a date string like "2026-01-01" — extract just the year
               try {
                 const parsedDate = new Date(yearStr);
                 if (!isNaN(parsedDate.getTime())) {
-                  item.year = parsedDate.getFullYear().toString();
+                  yearVal = parsedDate.getFullYear().toString();
+                } else {
+                  yearVal = yearStr;
                 }
-              } catch (error) {
-                console.warn(`Could not parse year: ${item.year} - ${error}`);
+              } catch {
+                yearVal = yearStr;
               }
             }
           }
 
           // Handle oilChangeDate field
+          let oilDateVal = "";
           if (item.oilChangeDate) {
             if (typeof item.oilChangeDate === "number") {
-              item.oilChangeDate = convertExcelDate(item.oilChangeDate);
+              oilDateVal = convertExcelDate(item.oilChangeDate);
             } else if (typeof item.oilChangeDate === "string") {
               try {
                 const parsedDate = new Date(item.oilChangeDate);
-                if (!isNaN(parsedDate.getTime())) {
-                  item.oilChangeDate = format(parsedDate, "yyyy-MM-dd");
-                }
-              } catch (error) {
-                console.warn(
-                  `Could not parse oil change date: ${item.oilChangeDate} - ${error}`
-                );
+                oilDateVal = !isNaN(parsedDate.getTime())
+                  ? format(parsedDate, "yyyy-MM-dd")
+                  : item.oilChangeDate.trim();
+              } catch {
+                oilDateVal = String(item.oilChangeDate).trim();
               }
             }
           }
 
-          // Assign default My Company to each row if selected
+          // Match My Company if supplied in Excel, else use selected default company
+          const excelCompanyName = String(item.myCompany || "").trim();
+          const matchedComp = excelCompanyName
+            ? myCompaniesList.find(
+                (c) =>
+                  c.companyName.toLowerCase() ===
+                  excelCompanyName.toLowerCase()
+              )
+            : myCompaniesList.find((c) => c.id === selectedMyCompanyId);
+
           return {
-            ...item,
-            myCompany:
-              item.myCompany ||
-              selectedMyCompanyName ||
-              (myCompaniesList.length > 0
-                ? myCompaniesList[0].companyName
-                : ""),
-            mycomId:
-              item.mycomId ||
-              selectedMyCompanyId ||
-              (myCompaniesList.length > 0 ? myCompaniesList[0].id : ""),
+            ...(item as Partial<Vehicle>),
+            vehicleType: (matchedType || rawType) as Vehicle["vehicleType"],
+            companyName: String(item.companyName || "").trim(),
+            engineName: String(item.engineName || "").trim(),
+            vehicleNumber: String(item.vehicleNumber || "").trim(),
+            vin: String(item.vin || "").trim(),
+            licensePlate: String(item.licensePlate || "").trim(),
+            year: yearVal,
+            oilChangeDate: oilDateVal || (item.oilChangeDate as string) || "",
+            myCompany: matchedComp?.companyName || selectedMyCompanyName || "",
+            mycomId: matchedComp?.id || selectedMyCompanyId || "",
           };
         });
 
         setExcelData(processedData);
+        setUploadErrors([]);
       } catch (error) {
         toast.error("Failed to parse Excel file: " + error);
       } finally {
@@ -660,12 +778,218 @@ export default function ImportVehicle() {
     }
   };
 
+  const handleRemoveRow = (rowIndex: number) => {
+    setExcelData((prev) => prev.filter((_, idx) => idx !== rowIndex));
+  };
+
+  // Real-time row validation (Mandatory fields, Metadata checks, Duplicate Vehicle # & VIN)
+  const validatedRows = useMemo<ValidatedVehicleRow[]>(() => {
+    if (excelData.length === 0) return [];
+
+    // 1. Index duplicates inside the uploaded Excel file
+    const fileVehNumMap = new Map<string, number[]>();
+    const fileVinMap = new Map<string, number[]>();
+
+    excelData.forEach((row, idx) => {
+      const vNum = (row.vehicleNumber || "").toString().trim().toUpperCase();
+      if (vNum) {
+        const list = fileVehNumMap.get(vNum) || [];
+        list.push(idx + 1);
+        fileVehNumMap.set(vNum, list);
+      }
+
+      const vin = (row.vin || "").toString().trim().toUpperCase();
+      if (vin) {
+        const list = fileVinMap.get(vin) || [];
+        list.push(idx + 1);
+        fileVinMap.set(vin, list);
+      }
+    });
+
+    // 2. Validate every row
+    return excelData.map((row, idx) => {
+      const errors: string[] = [];
+      const rowNum = idx + 1;
+
+      const rawVehNum = (row.vehicleNumber || "").toString().trim();
+      const vehNumUpper = rawVehNum.toUpperCase();
+      const rawType = (row.vehicleType || "").toString().trim();
+      const rawMake = (row.companyName || "").toString().trim();
+      const rawEngine = (row.engineName || "").toString().trim();
+      const rawVin = (row.vin || "").toString().trim();
+      const vinUpper = rawVin.toUpperCase();
+      const assignedCompany = (row.myCompany || "").toString().trim();
+      const assignedCompanyId = (row.mycomId || "").toString().trim();
+
+      // Mandatory: Vehicle Type *
+      const matchedType = allowedVehicleTypes.find(
+        (t) => t.toLowerCase() === rawType.toLowerCase()
+      );
+      if (!rawType) {
+        errors.push("Vehicle Type is required");
+      } else if (!matchedType) {
+        errors.push(
+          `Unsupported Vehicle Type "${rawType}" (Allowed: ${allowedVehicleTypes.join(
+            ", "
+          )})`
+        );
+      }
+
+      // Mandatory: Vehicle Make *
+      if (!rawMake) {
+        errors.push("Vehicle Make is required");
+      } else if (matchedType && companyMetadata.length > 0) {
+        const allowedMakes = companyMetadata
+          .filter((c) => c.type?.toLowerCase() === matchedType.toLowerCase())
+          .map((c) => c.cName?.toString().trim().toUpperCase())
+          .filter(Boolean);
+
+        if (
+          allowedMakes.length > 0 &&
+          !allowedMakes.includes(rawMake.toUpperCase())
+        ) {
+          errors.push(
+            `Unsupported Vehicle Make "${rawMake}" for ${matchedType}`
+          );
+        }
+      }
+
+      // Mandatory: Engine Name *
+      if (!rawEngine) {
+        errors.push("Engine Name is required");
+      } else if (matchedType && engineMetadata.length > 0) {
+        const enginesForTypeAndMake = rawMake
+          ? engineMetadata
+              .filter(
+                (e) =>
+                  e.type?.toLowerCase() === matchedType.toLowerCase() &&
+                  e.cName?.toString().trim().toUpperCase() ===
+                    rawMake.toUpperCase()
+              )
+              .map((e) => e.eName?.toString().trim().toUpperCase())
+              .filter(Boolean)
+          : [];
+
+        const enginesForType = engineMetadata
+          .filter((e) => e.type?.toLowerCase() === matchedType.toLowerCase())
+          .map((e) => e.eName?.toString().trim().toUpperCase())
+          .filter(Boolean);
+
+        const allowedEngines =
+          enginesForTypeAndMake.length > 0
+            ? enginesForTypeAndMake
+            : enginesForType;
+
+        if (
+          allowedEngines.length > 0 &&
+          !allowedEngines.includes(rawEngine.toUpperCase())
+        ) {
+          errors.push(
+            `Unsupported Engine "${rawEngine}" for ${rawMake || matchedType}`
+          );
+        }
+      }
+
+      // Mandatory: Vehicle Number *
+      if (!rawVehNum) {
+        errors.push("Vehicle Number is required");
+      } else {
+        const sameFileVehRows = fileVehNumMap.get(vehNumUpper) || [];
+        if (sameFileVehRows.length > 1) {
+          const otherRows = sameFileVehRows.filter((r) => r !== rowNum);
+          errors.push(
+            `Duplicate Vehicle Number "${rawVehNum}" in Excel (Row ${otherRows.join(
+              ", "
+            )})`
+          );
+        }
+      }
+
+      // Mandatory: My Company *
+      if (!assignedCompany || !assignedCompanyId) {
+        errors.push("My Company assignment is required");
+      }
+
+      // Duplicate VIN within uploaded Excel
+      if (vinUpper) {
+        const sameFileVinRows = fileVinMap.get(vinUpper) || [];
+        if (sameFileVinRows.length > 1) {
+          const otherRows = sameFileVinRows.filter((r) => r !== rowNum);
+          errors.push(
+            `Duplicate VIN "${rawVin}" in Excel (Row ${otherRows.join(", ")})`
+          );
+        }
+      }
+
+      // Check existing fleet matches in Firestore
+      const existingFleetMatch = vehNumUpper
+        ? existingFleetVehicles.find(
+            (ex) =>
+              ex.vehicleNumber.toUpperCase() === vehNumUpper &&
+              (!matchedType ||
+                ex.vehicleType.toUpperCase() === matchedType.toUpperCase())
+          ) ||
+          existingFleetVehicles.find(
+            (ex) => ex.vehicleNumber.toUpperCase() === vehNumUpper
+          )
+        : undefined;
+
+      // Conflict if non-empty VIN already belongs to a DIFFERENT vehicle in fleet
+      if (vinUpper) {
+        const vinConflict = existingFleetVehicles.find(
+          (ex) =>
+            ex.vin.toUpperCase() === vinUpper &&
+            ex.vehicleNumber.toUpperCase() !== vehNumUpper
+        );
+        if (vinConflict) {
+          errors.push(
+            `Duplicate VIN "${rawVin}": already exists on vehicle ${vinConflict.vehicleNumber}`
+          );
+        }
+      }
+
+      return {
+        index: idx,
+        row,
+        errors,
+        isValid: errors.length === 0,
+        existingFleetMatch,
+      };
+    });
+  }, [
+    excelData,
+    allowedVehicleTypes,
+    companyMetadata,
+    engineMetadata,
+    existingFleetVehicles,
+  ]);
+
+  const invalidRowCount = useMemo(
+    () => validatedRows.filter((v) => !v.isValid).length,
+    [validatedRows]
+  );
+
+  const fleetDuplicateCount = useMemo(
+    () =>
+      validatedRows.filter((v) => v.isValid && Boolean(v.existingFleetMatch))
+        .length,
+    [validatedRows]
+  );
+
   const handleUpload = async () => {
     if (!excelData.length) return;
 
-    // Validate that all vehicles have a company assigned
+    if (invalidRowCount > 0) {
+      toast.error(
+        `Please fix ${invalidRowCount} validation error(s) before uploading.`,
+        { autoClose: 5000 }
+      );
+      return;
+    }
+
+    // Strict check: ensure every vehicle has an explicit My Company assigned
     const missingIndex = excelData.findIndex(
-      (r) => !r.myCompany && !selectedMyCompanyName
+      (r) => !r.myCompany?.trim() || !r.mycomId?.trim()
     );
     if (missingIndex !== -1) {
       toast.error(
@@ -685,13 +1009,50 @@ export default function ImportVehicle() {
     try {
       setIsPreChecking(true);
 
-      // 1. Fetch all existing vehicles for this user to check duplicates
+      // Refresh existing fleet vehicles from Firestore to catch duplicates & VIN conflicts
       const vehiclesRef = collection(db, "Users", effectiveUserId, "Vehicles");
       const existingSnapshot = await getDocs(vehiclesRef);
       const existingDocs = existingSnapshot.docs.map((docSnap) => ({
         id: docSnap.id,
         ...docSnap.data(),
       })) as (Vehicle & { id: string })[];
+
+      setExistingFleetVehicles(
+        existingDocs.map((d) => ({
+          id: d.id,
+          vehicleNumber: (d.vehicleNumber || "").toString().trim(),
+          vin: (d.vin || "").toString().trim(),
+          vehicleType: (d.vehicleType || "").toString().trim(),
+          myCompany: (d.myCompany || "").toString().trim(),
+          companyName: (d.companyName || "").toString().trim(),
+        }))
+      );
+
+      // Re-check VIN conflicts against fresh snapshot
+      for (let i = 0; i < excelData.length; i++) {
+        const row = excelData[i];
+        const rowVin = (row.vin || "").toString().trim().toUpperCase();
+        const rowVehNum = (row.vehicleNumber || "")
+          .toString()
+          .trim()
+          .toUpperCase();
+        if (rowVin) {
+          const vinConflict = existingDocs.find(
+            (ex) =>
+              (ex.vin || "").toString().trim().toUpperCase() === rowVin &&
+              (ex.vehicleNumber || "").toString().trim().toUpperCase() !==
+                rowVehNum
+          );
+          if (vinConflict) {
+            setIsPreChecking(false);
+            toast.error(
+              `Row ${i + 1}: Duplicate VIN "${row.vin}" already exists on vehicle ${vinConflict.vehicleNumber}.`,
+              { autoClose: 6000 }
+            );
+            return;
+          }
+        }
+      }
 
       const duplicates: ExistingVehicleMatch[] = [];
 
@@ -730,7 +1091,7 @@ export default function ImportVehicle() {
             existingDocId: match.id,
             existingCompany: match.myCompany || match.companyName,
             newMiles: row.currentMiles || row.hoursReading || "",
-            newMyCompany: row.myCompany || selectedMyCompanyName,
+            newMyCompany: row.myCompany || "",
             newData: row,
           });
         }
@@ -971,37 +1332,83 @@ export default function ImportVehicle() {
         <>
           <Card className="p-4 mb-6">
             <div className="overflow-x-auto">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-xl font-bold">
                     Preview Data ({excelData.length} Vehicles)
                   </h2>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    Assign or change &lsquo;My Company&rsquo; for each
-                    individual vehicle before saving.
+                    Mandatory Fields: Vehicle Type *, Vehicle Make *, My Company *, Engine Name *, Vehicle Number *
                   </p>
                 </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                  <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800">
+                    Valid: {excelData.length - invalidRowCount}
+                  </span>
+                  {fleetDuplicateCount > 0 && (
+                    <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-800">
+                      Existing Fleet Match: {fleetDuplicateCount}
+                    </span>
+                  )}
+                  {invalidRowCount > 0 && (
+                    <span className="px-3 py-1 rounded-full bg-rose-100 text-rose-800">
+                      Errors: {invalidRowCount}
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {invalidRowCount > 0 && (
+                <div className="mb-4 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
+                  <FaTimesCircle className="text-rose-600 text-base shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">
+                      {invalidRowCount} row(s) contain missing mandatory fields, unsupported types/makes/engines, or duplicate Vehicle # / VINs.
+                    </p>
+                    <p className="mt-0.5 text-rose-700">
+                      Assign missing My Company selections inline, remove invalid/duplicate rows using the trash icon, or fix and re-upload your Excel file to enable Upload & Save.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {fleetDuplicateCount > 0 && invalidRowCount === 0 && (
+                <div className="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
+                  <FaExclamationTriangle className="text-amber-600 text-base shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">
+                      {fleetDuplicateCount} vehicle(s) already exist in your fleet.
+                    </p>
+                    <p className="mt-0.5 text-amber-800">
+                      When you click Upload & Save, you will be asked to confirm whether to overwrite the existing records.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <table className="min-w-full divide-y divide-gray-200 border text-sm">
                 <thead className="bg-gray-50">
                   <tr>
                     <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap">
                       #
                     </th>
-                    <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap">
-                      Vehicle #
+                    <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap min-w-[200px]">
+                      Status / Validation
                     </th>
                     <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap">
-                      Type
+                      Vehicle # *
                     </th>
                     <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap">
-                      Company Make
+                      Vehicle Type *
                     </th>
                     <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap">
-                      Engine
+                      Vehicle Make *
+                    </th>
+                    <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap">
+                      Engine Name *
                     </th>
                     <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap bg-rose-50/70 border-x border-rose-200">
-                      Assign My Company *
+                      My Company *
                     </th>
                     <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap">
                       VIN
@@ -1015,33 +1422,104 @@ export default function ImportVehicle() {
                     <th className="px-4 py-3.5 text-left font-semibold text-gray-700 whitespace-nowrap">
                       Miles / Hours
                     </th>
+                    <th className="px-3 py-3.5 text-center font-semibold text-gray-700 whitespace-nowrap">
+                      Action
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 bg-white">
-                  {excelData.map((row, index) => {
+                  {validatedRows.map(({ index, row, errors, isValid, existingFleetMatch }) => {
                     const isTruck = row.vehicleType === "Truck";
+                    const missingCompany = !row.mycomId || !row.myCompany;
                     return (
-                      <tr key={index} className="hover:bg-gray-50">
+                      <tr
+                        key={index}
+                        className={
+                          !isValid
+                            ? "bg-rose-50/40 hover:bg-rose-50/70"
+                            : existingFleetMatch
+                            ? "bg-amber-50/30 hover:bg-amber-50/60"
+                            : "hover:bg-gray-50"
+                        }
+                      >
                         <td className="px-4 py-3 font-medium">{index + 1}</td>
+                        <td className="px-4 py-3 align-top">
+                          {isValid ? (
+                            existingFleetMatch ? (
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                                  <FaExclamationTriangle className="text-[10px]" />
+                                  Duplicate in Fleet
+                                </span>
+                                <p className="text-[11px] text-amber-700">
+                                  Matches existing vehicle #{existingFleetMatch.vehicleNumber}
+                                </p>
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                                <FaCheckCircle className="text-[11px]" />
+                                Ready
+                              </span>
+                            )
+                          ) : (
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
+                                <FaTimesCircle className="text-[11px]" />
+                                Invalid
+                              </span>
+                              <ul className="text-[11px] text-rose-700 list-disc pl-4 space-y-0.5">
+                                {errors.map((err, eIdx) => (
+                                  <li key={eIdx}>{err}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </td>
                         <td className="px-4 py-3 font-semibold">
-                          {String(row.vehicleNumber || "—")}
+                          {row.vehicleNumber ? (
+                            String(row.vehicleNumber)
+                          ) : (
+                            <span className="text-rose-600 text-xs font-semibold">
+                              Missing *
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3">
-                          <span
-                            className={`px-2 py-0.5 rounded text-xs font-semibold ${
-                              isTruck
-                                ? "bg-rose-100 text-rose-700"
-                                : "bg-blue-100 text-blue-700"
-                            }`}
-                          >
-                            {String(row.vehicleType || "Truck")}
-                          </span>
+                          {row.vehicleType ? (
+                            <span
+                              className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                                isTruck
+                                  ? "bg-rose-100 text-rose-700"
+                                  : row.vehicleType === "Trailer"
+                                  ? "bg-blue-100 text-blue-700"
+                                  : "bg-rose-200 text-rose-900"
+                              }`}
+                            >
+                              {String(row.vehicleType)}
+                            </span>
+                          ) : (
+                            <span className="text-rose-600 text-xs font-semibold">
+                              Missing *
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3">
-                          {String(row.companyName || "—")}
+                          {row.companyName ? (
+                            String(row.companyName)
+                          ) : (
+                            <span className="text-rose-600 text-xs font-semibold">
+                              Missing *
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3">
-                          {String(row.engineName || "—")}
+                          {row.engineName ? (
+                            String(row.engineName)
+                          ) : (
+                            <span className="text-rose-600 text-xs font-semibold">
+                              Missing *
+                            </span>
+                          )}
                         </td>
                         {/* Per-Vehicle Assign My Company Dropdown */}
                         <td className="px-4 py-3 min-w-[210px] bg-rose-50/30 border-x border-rose-100">
@@ -1064,7 +1542,11 @@ export default function ImportVehicle() {
                                 )
                               );
                             }}
-                            className="w-full p-2 border border-gray-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-[#F96176] focus:border-transparent font-medium shadow-sm"
+                            className={`w-full p-2 rounded-lg text-xs bg-white focus:ring-2 focus:ring-[#F96176] focus:border-transparent font-medium shadow-sm ${
+                              missingCompany
+                                ? "border-2 border-rose-500 bg-rose-50 text-rose-800"
+                                : "border border-gray-300"
+                            }`}
                           >
                             <option value="">Select Company *</option>
                             {myCompaniesList.map((comp) => (
@@ -1088,6 +1570,16 @@ export default function ImportVehicle() {
                             ? `${row.hoursReading} hrs`
                             : "—"}
                         </td>
+                        <td className="px-3 py-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveRow(index)}
+                            title="Remove row from import"
+                            className="p-2 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <FaTrash size={13} />
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
@@ -1097,13 +1589,20 @@ export default function ImportVehicle() {
           </Card>
           <Button
             onClick={handleUpload}
-            disabled={isSaving || isPreChecking}
-            className="w-full bg-[#F96176] hover:bg-[#e05064] text-white py-3 text-lg font-semibold cursor-pointer"
+            disabled={
+              isSaving ||
+              isPreChecking ||
+              excelData.length === 0 ||
+              invalidRowCount > 0
+            }
+            className="w-full bg-[#F96176] hover:bg-[#e05064] disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed text-white py-3 text-lg font-semibold cursor-pointer"
           >
             {isPreChecking
               ? "Checking for Existing Vehicles..."
               : isSaving
               ? "Saving & Uploading Vehicles..."
+              : invalidRowCount > 0
+              ? `Fix ${invalidRowCount} Error(s) to Enable Upload & Save`
               : `Upload & Save ${excelData.length} Vehicles`}
           </Button>
         </>
