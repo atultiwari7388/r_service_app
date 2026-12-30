@@ -28,7 +28,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { HashLoader } from "react-spinners";
 import { format } from "date-fns";
-import { FaExclamationTriangle, FaCheck } from "react-icons/fa";
+import { FaExclamationTriangle, FaCheck, FaFileDownload } from "react-icons/fa";
 import { logActivity } from "@/lib/auditLogger";
 
 export interface ExistingVehicleMatch {
@@ -940,31 +940,24 @@ export default function ImportVehicle() {
             />
           </div>
 
-          <div className="space-y-2">
-            <h3 className="font-medium">Sample Files</h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-2">
+          <div className="space-y-4 bg-gradient-to-br from-[#58BB87]/10 to-emerald-50 border border-[#58BB87]/30 rounded-2xl p-5 text-center">
+            <h3 className="font-bold text-base text-[#1f5639]">
+              Download Sample Vehicle Templates
+            </h3>
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <Button
-                variant="outline"
                 onClick={() => setShowInstructions(true)}
+                className="bg-[#58BB87] hover:bg-[#49a976] text-white font-bold px-6 py-5 rounded-xl shadow-lg hover:shadow-xl ring-4 ring-[#58BB87]/20 flex items-center gap-2.5"
               >
+                <FaFileDownload className="animate-bounce" />
                 Download Vehicle Template
               </Button>
-              {/* <Button variant="outline" asChild>
-                <Link href={sampleFiles.bulkTrucks} download>
-                  Bulk Trucks Sample (6 Vehicles)
-                </Link>
-              </Button> */}
-              {/* <Button variant="outline" asChild>
-                <Link href={sampleFiles.bulkTrailers} download>
-                  Bulk Trailers Sample (9 Vehicles)
-                </Link>
-              </Button> */}
-              <Button variant="outline" asChild>
+              <Button variant="outline" asChild className="bg-white font-semibold">
                 <Link href={sampleFiles.truckCompanies} target="_blank">
                   Truck Companies & Engines
                 </Link>
               </Button>
-              <Button variant="outline" asChild>
+              <Button variant="outline" asChild className="bg-white font-semibold">
                 <Link href={sampleFiles.trailerCompanies} target="_blank">
                   Trailer Companies & Engines
                 </Link>
@@ -1222,31 +1215,29 @@ export default function ImportVehicle() {
       </Modal>
 
       <Modal show={showInstructions} onClose={() => setShowInstructions(false)}>
-        <div className="p-4">
-          <h3 className="text-lg font-bold mb-4">Select Vehicle Template</h3>
-          <div className="flex flex-col gap-2">
-            <Button asChild variant="outline">
+        <div className="p-6 text-center">
+          <h3 className="text-lg font-bold mb-4 text-gray-900">
+            Select Vehicle Template
+          </h3>
+          <div className="flex flex-col items-center gap-3">
+            <Button
+              asChild
+              className="w-full max-w-xs justify-center bg-[#58BB87] hover:bg-[#49a976] text-white font-bold shadow-md py-5 rounded-xl"
+            >
               <Link href={sampleFiles.truck} download>
-                {/* Single Truck Template */}
+                <FaFileDownload className="mr-2 animate-bounce" />
                 Truck Template
               </Link>
             </Button>
-            {/* <Button asChild variant="outline">
-              <Link href={sampleFiles.bulkTrucks} download>
-                Bulk Trucks Sample (6 Vehicles)
-              </Link>
-            </Button> */}
-            <Button asChild variant="outline">
+            <Button
+              asChild
+              className="w-full max-w-xs justify-center bg-[#F96176] hover:bg-[#e05064] text-white font-bold shadow-md py-5 rounded-xl"
+            >
               <Link href={sampleFiles.trailer} download>
-                {/* Single Trailer Template */}
+                <FaFileDownload className="mr-2 animate-bounce" />
                 Trailer Template
               </Link>
             </Button>
-            {/* <Button asChild variant="outline">
-              <Link href={sampleFiles.bulkTrailers} download>
-                Bulk Trailers Sample (9 Vehicles)
-              </Link>
-            </Button> */}
           </div>
         </div>
       </Modal>

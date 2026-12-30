@@ -231,19 +231,19 @@ export default function DriverExcelImportModal({
         const row = rawData[i];
         const errors: string[] = [];
 
-        // Normalize helper to match variations of column keys
+        // Normalize helper to match variations of column keys (ignores *(Optional) notes, slashes, spaces)
+        const normalizeColKey = (val: string) =>
+          val
+            .replace(/\(.*?\)/g, "")
+            .trim()
+            .toLowerCase()
+            .replace(/[*_\s-/]+/g, "");
+
         const getCol = (...keys: string[]): string => {
           for (const key of keys) {
+            const targetKey = normalizeColKey(key);
             const foundKey = Object.keys(row).find(
-              (k) =>
-                k
-                  .trim()
-                  .toLowerCase()
-                  .replace(/[*_\s-]/g, "") ===
-                key
-                  .trim()
-                  .toLowerCase()
-                  .replace(/[*_\s-]/g, "")
+              (k) => normalizeColKey(k) === targetKey
             );
             if (
               foundKey &&
@@ -258,16 +258,9 @@ export default function DriverExcelImportModal({
 
         const getColRaw = (...keys: string[]): unknown => {
           for (const key of keys) {
+            const targetKey = normalizeColKey(key);
             const foundKey = Object.keys(row).find(
-              (k) =>
-                k
-                  .trim()
-                  .toLowerCase()
-                  .replace(/[*_\s-]/g, "") ===
-                key
-                  .trim()
-                  .toLowerCase()
-                  .replace(/[*_\s-]/g, "")
+              (k) => normalizeColKey(k) === targetKey
             );
             if (
               foundKey &&
@@ -299,9 +292,30 @@ export default function DriverExcelImportModal({
           "Vehicles"
         );
         const password = getCol("Password", "Member Password") || "12345678";
-        const payType = getCol("Pay Type", "Pay Mode", "PayType") || "Per Mile";
-        const perMileCharge =
-          getCol("Pay Per Mile", "Per Mile Charge", "Rate Per Mile") || "0";
+        const rawPayType = getCol("Pay Type", "Pay Mode", "PayType") || "Per Mile";
+        const payTypeLower = rawPayType.trim().toLowerCase();
+        const payType =
+          payTypeLower === "per trip" || payTypeLower === "pertrip"
+            ? "Per Trip"
+            : payTypeLower === "per hour" || payTypeLower === "perhour"
+            ? "Per Hour"
+            : payTypeLower === "monthly" || payTypeLower === "per month"
+            ? "Monthly"
+            : "Per Mile";
+
+        const rawPayRate = getCol(
+          "Pay Per Mile / Trip",
+          "Pay Per Mile",
+          "Pay Per Trip",
+          "Per Mile Charge",
+          "Per Trip Charge",
+          "Rate Per Mile",
+          "Rate Per Trip",
+          "Pay Rate",
+          "Rate"
+        );
+        const cleanPayRate = rawPayRate.trim();
+        const isPerMileOrTrip = payType === "Per Mile" || payType === "Per Trip";
         const address = getCol("Address", "Street Address");
         const city = getCol("City") || "Dallas";
         const state = getCol("State") || "TX";
@@ -353,6 +367,13 @@ export default function DriverExcelImportModal({
 
         if (!phone) errors.push("Phone Number is required");
 
+        // Numeric-only validation for Pay Per Mile / Pay Per Trip
+        if (cleanPayRate !== "" && !/^\d+(\.\d+)?$/.test(cleanPayRate)) {
+          errors.push(
+            `${payType === "Per Trip" ? "Pay Per Trip" : "Pay Per Mile"} must contain only numeric values`
+          );
+        }
+
         // Match Vehicles (Optional)
         const { matchedIds, matchedNames, unmatched } = matchVehicles(
           vehicleInput,
@@ -393,7 +414,8 @@ export default function DriverExcelImportModal({
           postal,
           licenseNumber,
           socialSecurity,
-          perMileCharge: payType === "Per Mile" ? perMileCharge : "0",
+          perMileCharge:
+            isPerMileOrTrip || cleanPayRate ? cleanPayRate || "0" : "0",
           payType,
           assignedVehicleInput: vehicleInput,
           assignedVehicles: matchedIds,
@@ -603,61 +625,26 @@ export default function DriverExcelImportModal({
 
         {/* Body */}
         <div className="p-6 overflow-y-auto flex-1 space-y-6">
-          {/* Sample Templates Card */}
-          <div className="bg-[#58BB87]/10 border border-[#58BB87]/30 rounded-2xl p-4 sm:p-5">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div>
-                <h4 className="text-sm font-bold text-[#20593b] flex items-center gap-2">
-                  <FiDownload className="w-4 h-4 text-[#58BB87]" />
-                  Download Driver Sample Templates
-                </h4>
-                <p className="text-xs text-[#2e724f] mt-0.5">
-                  Choose between templates with pre-filled fleet vehicles or
-                  templates without assigned vehicles:
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Samples with fleet vehicles */}
-                <a
-                  href="/sample_excels/driver_single_sample.xlsx"
-                  download="driver_single_sample.xlsx"
-                  className="inline-flex items-center px-3 py-1.5 text-xs font-semibold bg-white border border-[#58BB87]/40 text-[#20593b] hover:bg-[#58BB87]/20 rounded-xl transition-all shadow-sm"
-                  title="Single Driver with pre-filled fleet vehicles"
-                >
-                  <FiFileText className="mr-1.5 text-[#58BB87]" />
-                  {/* Single (With Vehicles) */}
-                  Driver Sample
-                </a>
-                {/* <a
-                  href="/sample_excels/driver_bulk_sample.xlsx"
-                  download="driver_bulk_sample.xlsx"
-                  className="inline-flex items-center px-3 py-1.5 text-xs font-semibold bg-[#58BB87] text-white hover:bg-[#4aa975] rounded-xl transition-all shadow-sm"
-                  title="Bulk 10 Drivers with pre-filled fleet vehicles"
-                >
-                  <FiDownload className="mr-1.5 text-white" />
-                  Bulk 10 (With Vehicles)
-                </a> */}
-
-                {/* Samples without vehicles */}
-                {/* <a
-                  href="/sample_excels/driver_single_sample_no_vehicle.xlsx"
-                  download="driver_single_sample_no_vehicle.xlsx"
-                  className="inline-flex items-center px-3 py-1.5 text-xs font-semibold bg-white border border-gray-300 text-gray-700 hover:bg-gray-100 rounded-xl transition-all shadow-sm"
-                  title="Single Driver without assigned vehicles"
-                >
-                  <FiFileText className="mr-1.5 text-gray-500" />
-                  Single (No Vehicles)
-                </a> */}
-                {/* <a
-                  href="/sample_excels/driver_bulk_sample_no_vehicle.xlsx"
-                  download="driver_bulk_sample_no_vehicle.xlsx"
-                  className="inline-flex items-center px-3 py-1.5 text-xs font-semibold bg-gray-700 text-white hover:bg-gray-800 rounded-xl transition-all shadow-sm"
-                  title="Bulk 10 Drivers without assigned vehicles"
-                >
-                  <FiDownload className="mr-1.5 text-white" />
-                  Bulk 10 (No Vehicles)
-                </a> */}
-              </div>
+          {/* Sample Template Download Card — single clear heading + centered animated CTA */}
+          <div className="bg-gradient-to-br from-[#58BB87]/15 via-[#58BB87]/10 to-emerald-50 border border-[#58BB87]/35 rounded-2xl p-6 text-center shadow-xs">
+            <h4 className="text-base font-bold text-[#1f5639]">
+              Download Driver Sample Excel
+            </h4>
+            <p className="text-xs text-[#2e724f] mt-1 mb-4">
+              Download the US template below to fill driver details (vehicle assignment is optional).
+            </p>
+            <div className="flex justify-center">
+              <a
+                href="/sample_excels/driver_single_sample.xlsx"
+                download="driver_single_sample.xlsx"
+                className="group inline-flex items-center justify-center gap-3 px-7 py-3.5 text-sm font-bold bg-[#58BB87] hover:bg-[#49a976] text-white rounded-2xl transition-all shadow-lg hover:shadow-xl ring-4 ring-[#58BB87]/25 hover:scale-[1.02] active:scale-[0.98]"
+                title="Click to download Driver Sample Excel template"
+              >
+                <span className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center">
+                  <FiDownload className="w-4 h-4 text-white animate-bounce" />
+                </span>
+                <span>Download Driver Sample (.xlsx)</span>
+              </a>
             </div>
           </div>
 
@@ -774,7 +761,9 @@ export default function DriverExcelImportModal({
                       <th className="p-3.5 whitespace-nowrap min-w-[200px]">
                         Email & Phone
                       </th>
-                      <th className="p-3.5 min-w-[180px]">Assigned Vehicles</th>
+                      <th className="p-3.5 min-w-[180px]">
+                        Assigned Vehicles (Optional)
+                      </th>
                       <th className="p-3.5 whitespace-nowrap">
                         Pay Type / Rate
                       </th>
@@ -854,9 +843,20 @@ export default function DriverExcelImportModal({
                           <span className="font-medium text-gray-800">
                             {row.payType}
                           </span>
-                          {row.payType === "Per Mile" && (
-                            <span className="text-gray-500 text-[11px] block">
-                              ${row.perMileCharge}/mi
+                          {(row.payType === "Per Mile" ||
+                            row.payType === "Per Trip") && (
+                            <span
+                              className={`text-[11px] block ${
+                                !/^\d+(\.\d+)?$/.test(row.perMileCharge)
+                                  ? "text-rose-600 font-semibold"
+                                  : "text-gray-500"
+                              }`}
+                            >
+                              {/^\d+(\.\d+)?$/.test(row.perMileCharge)
+                                ? `$${row.perMileCharge}/${
+                                    row.payType === "Per Trip" ? "trip" : "mi"
+                                  }`
+                                : `${row.perMileCharge} (Invalid number)`}
                             </span>
                           )}
                         </td>

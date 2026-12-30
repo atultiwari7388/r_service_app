@@ -276,14 +276,18 @@ export default function ImportRecordsPage() {
     }
 
     // ISO date YYYY-MM-DD or YYYY/MM/DD (avoid new Date("YYYY-MM-DD") UTC midnight shift)
-    const isoMatch = strDate.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|T|\s)/);
+    const isoMatch = strDate.match(
+      /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|T|\s)/
+    );
     if (isoMatch) {
       const [, y, m, d] = isoMatch;
       return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
     }
 
     // US MM/DD/YYYY or MM-DD-YYYY (or DD/MM/YYYY when first part > 12) or MM/DD/YY
-    const slashMatch = strDate.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2}|\d{4})$/);
+    const slashMatch = strDate.match(
+      /^(\d{1,2})[-/](\d{1,2})[-/](\d{2}|\d{4})$/
+    );
     if (slashMatch) {
       const p1 = Number(slashMatch[1]);
       const p2 = Number(slashMatch[2]);
@@ -292,7 +296,10 @@ export default function ImportRecordsPage() {
       const month = p1 > 12 ? p2 : p1;
       const day = p1 > 12 ? p1 : p2;
       if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-        return `${y}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+        return `${y}-${String(month).padStart(2, "0")}-${String(day).padStart(
+          2,
+          "0"
+        )}`;
       }
     }
 
@@ -1051,11 +1058,10 @@ export default function ImportRecordsPage() {
         </div>
 
         <Button
-          variant="outline"
           onClick={() => setShowSampleModal(true)}
-          className="flex items-center gap-2 border-blue-500 text-blue-600 hover:bg-blue-50 font-semibold"
+          className="flex items-center gap-2.5 bg-[#58BB87] hover:bg-[#49a976] text-white font-bold shadow-md hover:shadow-lg ring-2 ring-[#58BB87]/25 px-5 py-2.5 rounded-xl transition-all"
         >
-          <FaFileDownload /> Download Sample Excels
+          <FaFileDownload className="animate-bounce" /> Download Sample Excels
         </Button>
       </div>
 
@@ -1494,59 +1500,49 @@ export default function ImportRecordsPage() {
 
       {/* Sample Modal */}
       <Modal show={showSampleModal} onClose={() => setShowSampleModal(false)}>
-        <div className="p-6">
-          <h3 className="text-xl font-bold mb-4">
+        <div className="p-6 text-center">
+          <h3 className="text-xl font-bold mb-2 text-gray-900">
             Download Sample Excel Files
           </h3>
           <p className="text-sm text-gray-600 mb-6">
             Choose a sample file below. Pre-filled with accurate truck and
             trailer details matching the database.
           </p>
-          <div className="flex flex-col gap-3">
-            <Button asChild variant="outline" className="justify-start">
+          <div className="flex flex-col items-center gap-3">
+            <Button
+              asChild
+              className="w-full max-w-sm justify-center bg-[#58BB87] hover:bg-[#49a976] text-white font-bold shadow-md hover:shadow-lg py-5 rounded-xl"
+            >
               <Link href={sampleFiles.truckSingle} download>
-                <FaFileDownload className="mr-2 text-rose-500" />
-                {/* Truck Single Record Sample (ACHA9999 / VOLVO) */}
+                <FaFileDownload className="mr-2 animate-bounce" />
                 Truck Record Sample
               </Link>
             </Button>
-            {/* <Button asChild variant="outline" className="justify-start">
-              <Link href={sampleFiles.truckMultiServicesBulk} download>
-                <FaFileDownload className="mr-2 text-purple-600" />
-                Truck Bulk Multi-Services (Line-Item Grouped with Sub-Services)
-              </Link>
-            </Button> */}
-            {/* <Button asChild variant="outline" className="justify-start">
-              <Link href={sampleFiles.truckBulk} download>
-                <FaFileDownload className="mr-2 text-purple-400" />
-                Truck Bulk Sample (6 Records - Single Service)
-              </Link>
-            </Button> */}
-            <Button asChild variant="outline" className="justify-start">
+            <Button
+              asChild
+              variant="outline"
+              className="w-full max-w-sm justify-center border-blue-300 text-blue-700 hover:bg-blue-50 font-semibold py-5 rounded-xl"
+            >
               <Link href={sampleFiles.trailerSingle} download>
                 <FaFileDownload className="mr-2 text-blue-500" />
                 Trailer Record Sample
               </Link>
             </Button>
-            {/* <Button asChild variant="outline" className="justify-start">
-              <Link href={sampleFiles.trailerMultiServicesBulk} download>
-                <FaFileDownload className="mr-2 text-indigo-600" />
-                Trailer Bulk Multi-Services (Line-Item Grouped with Sub-Services)
-              </Link>
-            </Button> */}
-            {/* <Button asChild variant="outline" className="justify-start">
-              <Link href={sampleFiles.trailerBulk} download>
-                <FaFileDownload className="mr-2 text-indigo-400" />
-                Trailer Bulk Sample (9 Records - Single Service)
-              </Link>
-            </Button> */}
-            <Button asChild variant="outline" className="justify-start">
+            <Button
+              asChild
+              variant="outline"
+              className="w-full max-w-sm justify-center border-emerald-300 text-emerald-700 hover:bg-emerald-50 font-semibold py-5 rounded-xl"
+            >
               <Link href={sampleFiles.truckServicesList} download>
                 <FaFileDownload className="mr-2 text-emerald-500" />
                 Truck Services Reference List
               </Link>
             </Button>
-            <Button asChild variant="outline" className="justify-start">
+            <Button
+              asChild
+              variant="outline"
+              className="w-full max-w-sm justify-center border-teal-300 text-teal-700 hover:bg-teal-50 font-semibold py-5 rounded-xl"
+            >
               <Link href={sampleFiles.trailerServicesList} download>
                 <FaFileDownload className="mr-2 text-teal-600" />
                 Trailer Services Reference List

@@ -1805,36 +1805,22 @@ export default function SettingPage() {
             <div className="p-6 overflow-y-auto flex-1 space-y-6">
               {/* 1. Sample Templates */}
               {dispatchSampleFiles[activeTab] && (
-                <div className="bg-[#58BB87]/10 border border-[#58BB87]/30 rounded-2xl p-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <h4 className="text-sm font-bold text-[#20593b] flex items-center gap-2">
-                        <FaFileDownload className="w-4 h-4 text-[#58BB87]" />
-                        Download Sample Excel Templates
-                      </h4>
-                      <p className="text-xs text-[#2e724f] mt-0.5">
-                        Use these pre-formatted sample files with US entity
-                        examples:
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <a
-                        href={dispatchSampleFiles[activeTab].single}
-                        download
-                        className="inline-flex items-center px-3.5 py-2 text-xs font-semibold bg-white border border-[#58BB87]/40 text-[#20593b] hover:bg-[#58BB87]/20 rounded-xl transition-all shadow-sm"
-                      >
-                        <FaFileDownload className="mr-1.5 text-[#58BB87]" />
-                        {dispatchSampleFiles[activeTab].singleLabel}
-                      </a>
-                      {/* <a
-                        href={dispatchSampleFiles[activeTab].bulk}
-                        download
-                        className="inline-flex items-center px-3.5 py-2 text-xs font-semibold bg-[#58BB87] text-white hover:bg-[#4aa975] rounded-xl transition-all shadow-sm"
-                      >
-                        <FaFileDownload className="mr-1.5 text-white" />
-                        {dispatchSampleFiles[activeTab].bulkLabel}
-                      </a> */}
-                    </div>
+                <div className="bg-gradient-to-br from-[#58BB87]/15 via-[#58BB87]/10 to-emerald-50 border border-[#58BB87]/35 rounded-2xl p-6 text-center">
+                  <h4 className="text-base font-bold text-[#1f5639]">
+                    Download Sample Excel Template
+                  </h4>
+                  <p className="text-xs text-[#2e724f] mt-1 mb-4">
+                    Use this pre-formatted sample file with US entity examples.
+                  </p>
+                  <div className="flex justify-center">
+                    <a
+                      href={dispatchSampleFiles[activeTab].single}
+                      download
+                      className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 text-sm font-bold bg-[#58BB87] text-white hover:bg-[#49a976] rounded-2xl transition-all shadow-lg hover:shadow-xl ring-4 ring-[#58BB87]/25"
+                    >
+                      <FaFileDownload className="w-4 h-4 text-white animate-bounce" />
+                      <span>{dispatchSampleFiles[activeTab].singleLabel}</span>
+                    </a>
                   </div>
                 </div>
               )}
