@@ -196,15 +196,12 @@ class _OnBoardingScreenState extends State<OnBoardingScreen> {
                                       'an_user_id', value.user!.uid);
                                   log("User signed in anonymously: ${value.user!.uid}");
 
-                                  _saveUserData(value.user!.uid).then((_) {
-                                    log("User data saved successfully");
-                                    Get.offAll(() => const EntryScreen(),
-                                        transition: Transition.cupertino,
-                                        duration:
-                                            const Duration(milliseconds: 900));
-                                  }).catchError((error) {
-                                    log("Error saving user data: $error");
-                                  });
+                                  await _saveUserData(value.user!.uid);
+                                  log("User data saved successfully");
+                                  Get.offAll(() => const EntryScreen(),
+                                      transition: Transition.cupertino,
+                                      duration:
+                                          const Duration(milliseconds: 900));
                                 }).catchError((error) {
                                   log(error.toString());
                                   Get.snackbar('Error', error.toString(),

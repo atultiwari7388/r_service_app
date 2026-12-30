@@ -4,9 +4,16 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:flutter_vector_icons/flutter_vector_icons.dart';
 import 'package:get/get.dart';
+import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:regal_service_d_app/models/owner_subscription_model.dart';
+import 'package:regal_service_d_app/services/device_id_service.dart';
+import 'package:regal_service_d_app/services/subscription_service.dart';
 import 'package:regal_service_d_app/services/userRoleService.dart';
 import 'package:regal_service_d_app/utils/show_toast_msg.dart';
+import 'package:regal_service_d_app/views/app/subscription/owner_choose_plan_screen.dart';
 import 'package:regal_service_d_app/views/app/aboutUs/about_us_screen.dart';
 import 'package:regal_service_d_app/views/app/auth/login_screen.dart';
 import 'package:regal_service_d_app/views/app/auth/registration_screen.dart';
@@ -14,10 +21,9 @@ import 'package:regal_service_d_app/views/app/helpContact/help_center.dart';
 import 'package:regal_service_d_app/views/app/history/history_screen.dart';
 import 'package:regal_service_d_app/views/app/fleetSharing/fleet_sharing_screen.dart';
 import 'package:regal_service_d_app/views/app/manageCheck/manage_check_screen.dart';
-import 'package:regal_service_d_app/views/app/manageTrips/manage_trips_screen.dart';
 import 'package:regal_service_d_app/views/app/myCompanies/my_companies_screen.dart';
+import 'package:regal_service_d_app/views/app/otherExpenses/other_expenses.dart';
 import 'package:regal_service_d_app/views/app/payInvoice/pay_invoice_screen.dart';
-import 'package:regal_service_d_app/views/app/otherExpenses/other_expenses_screen.dart';
 import 'package:regal_service_d_app/views/app/myTeam/my_team_screen.dart';
 import 'package:regal_service_d_app/views/app/myVehicles/my_vehicles_screen.dart';
 import 'package:regal_service_d_app/views/app/notificationScreen/notification_setting.dart';
@@ -47,10 +53,124 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool isTeamMember = false;
   final _firebaseAuth = FirebaseAuth.instance;
   final userService = UserService.to;
-  final String currentUId = FirebaseAuth.instance.currentUser!.uid;
+  final String currentUId = FirebaseAuth.instance.currentUser?.uid ?? '';
   bool isAnonymous = true;
   bool isProfileComplete = false;
   Map<String, dynamic>? expensesPermission;
+  EffectiveSubscriptionState _subscriptionState =
+      EffectiveSubscriptionState.empty;
+  bool _loadingSubscription = true;
+
+  Future<void> _fetchSubscriptionState() async {
+    try {
+      final sub =
+          await SubscriptionService.instance.fetchCurrentUserSubscription();
+      if (!mounted) return;
+      setState(() {
+        _subscriptionState = sub;
+        _loadingSubscription = false;
+      });
+    } catch (e) {
+      log("Error fetching subscription status: $e");
+      if (mounted) {
+        setState(() => _loadingSubscription = false);
+      }
+    }
+  }
+
+  bool get _isRestrictedLocked =>
+      _firebaseAuth.currentUser?.isAnonymous != true &&
+      !isAnonymous &&
+      isProfileComplete &&
+      !_loadingSubscription &&
+      !_subscriptionState.isGuestOrIncomplete &&
+      !_subscriptionState.canAccessAppFeatures;
+
+  void _openPlanScreen() {
+    Get.to(() => const OwnerChoosePlanScreen(isPaywallGate: false))
+        ?.then((_) => _fetchSubscriptionState());
+  }
+
+  Future<void> _openYoutubeChannel() async {
+    final Uri youtubeUri =
+        Uri.parse('https://www.youtube.com/@trenoopsofficial');
+    try {
+      final launched = await launchUrl(
+        youtubeUri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched) {
+        await launchUrl(youtubeUri, mode: LaunchMode.platformDefault);
+      }
+    } catch (e) {
+      log('Error launching Tutorial Video: $e');
+      showToastMessage('Error', 'Could not open Tutorial Video', Colors.red);
+    }
+  }
+
+  void _guardFeature(String featureTitle, VoidCallback onUnlocked) {
+    if (_isRestrictedLocked) {
+      _showSubscriptionLockedDialog(featureTitle);
+      return;
+    }
+    onUnlocked();
+  }
+
+  void _showSubscriptionLockedDialog(String featureTitle) {
+    final isTeam = _subscriptionState.isTeamMember || isTeamMember;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kWhite,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16.r),
+        ),
+        title: Row(
+          children: [
+            Icon(Icons.lock_outline_rounded, color: kPrimary, size: 22.sp),
+            SizedBox(width: 8.w),
+            Expanded(
+              child: Text(
+                isTeam ? 'Company Plan Inactive' : 'Subscription Required',
+                style: appStyle(16, kDarkGray, FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          isTeam
+              ? 'Your company owner must activate a fleet subscription before $featureTitle can be accessed.'
+              : 'An active Trenoops Fleet Plan is required to access $featureTitle.',
+          style: appStyle(13, kGray, FontWeight.w400),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('Close', style: appStyle(13, kGray, FontWeight.w600)),
+          ),
+          if (!isTeam)
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _openPlanScreen();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kPrimary,
+                foregroundColor: kWhite,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10.r),
+                ),
+                elevation: 0,
+              ),
+              child: Text(
+                'View Plans',
+                style: appStyle(13, kWhite, FontWeight.w600),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Future<void> fetchUserDetails() async {
     try {
@@ -87,6 +207,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     fetchUserDetails();
+    _fetchSubscriptionState();
   }
 
   @override
@@ -111,6 +232,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               GestureDetector(
                   onTap: () => Get.to(() => ProfileDetailsScreen()),
                   child: buildTopProfileSection()),
+              if (!isAnonymous && isProfileComplete) ...[
+                SizedBox(height: 10.h),
+                _buildMembershipCard(),
+              ],
               SizedBox(height: 10.h),
               Container(
                 width: double.maxFinite,
@@ -148,6 +273,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         Get.to(() => ProfileDetailsScreen());
                       }
                     }),
+                    if (!isAnonymous &&
+                        isProfileComplete &&
+                        !isTeamMember &&
+                        !_subscriptionState.isTeamMember)
+                      ListTile(
+                        leading: Icon(
+                          Icons.workspace_premium_rounded,
+                          size: 22.sp,
+                          color: kPrimary,
+                        ),
+                        title: Text(
+                          "Membership & Plans",
+                          style: kIsWeb
+                              ? const TextStyle(color: kDark)
+                              : appStyle(13, kDark, FontWeight.normal),
+                        ),
+                        trailing: const Icon(
+                          Icons.arrow_forward_ios,
+                          size: 18,
+                          color: kGray,
+                        ),
+                        onTap: _openPlanScreen,
+                      ),
                     if (role == "Owner" ||
                         role == "SubOwner" ||
                         role == "Accountant" ||
@@ -157,88 +305,81 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         if (isAnonymous == true || isProfileComplete == false) {
                           Get.to(() => const RegistrationScreen());
                         } else {
-                          Get.to(() => MyCompaniesScreen(
-                                role: role,
-                              ));
+                          _guardFeature(
+                            "My Companies",
+                            () => Get.to(() => MyCompaniesScreen(role: role)),
+                          );
                         }
-                      }),
+                      }, isLocked: _isRestrictedLocked),
                     ],
-
                     if (role == "Owner" || role == "SubOwner") ...[
                       buildListTile("assets/invoice.png", "Pay Invoice", () {
                         if (isAnonymous == true || isProfileComplete == false) {
                           Get.to(() => const RegistrationScreen());
                         } else {
-                          Get.to(() => const PayInvoiceScreen());
+                          _guardFeature(
+                            "Pay Invoice",
+                            () => Get.to(() => const PayInvoiceScreen()),
+                          );
                         }
-                      }),
+                      }, isLocked: _isRestrictedLocked),
                     ],
                     if (role == "Owner" ||
-                        role == "SubOwner" ||
-                        (isTeamMember &&
-                            expensesPermission?['view'] == true)) ...[
+                        expensesPermission?['view'] == true) ...[
                       buildListTile(
                           "assets/other_expenses.png", "Other Expenses", () {
                         if (isAnonymous == true || isProfileComplete == false) {
                           Get.to(() => const RegistrationScreen());
                         } else {
-                          Get.to(() => const OtherExpensesScreen());
+                          _guardFeature(
+                            "Other Expenses",
+                            () => Get.to(() => const OtherExpensesScreen()),
+                          );
                         }
-                      }),
+                      }, isLocked: _isRestrictedLocked),
                     ],
                     buildListTile("assets/myvehicles.png", "My Vehicles", () {
-                      Get.to(() => MyVehiclesScreen());
-                    }),
-                    if (role == "Owner" || role == "SubOwner") ...[
-                      buildListTile("assets/myvehicles.png", "Fleet Sharing", () {
-                        if (isAnonymous == true || isProfileComplete == false) {
-                          Get.to(() => const RegistrationScreen());
-                        } else {
-                          Get.to(() => const FleetSharingScreen());
-                        }
-                      }),
-                    ],
-                    role == 'Driver'
-                        ? SizedBox()
-                        : buildListTile("assets/cheque.png", "Manage Check",
-                            () {
-                            if (isCheque == true) {
-                              Get.to(() => ManageCheckScreen());
-                            } else {
-                              showToastMessage(
-                                  "Info",
-                                  "You are not allowed to access this feature",
-                                  Colors.red);
-                            }
-                          }),
+                      _guardFeature(
+                        "My Vehicles",
+                        () => Get.to(() => MyVehiclesScreen()),
+                      );
+                    }, isLocked: _isRestrictedLocked),
+                    if (role == "Owner" || isCheque == true)
+                      buildListTile("assets/cheque.png", "Manage Check", () {
+                        _guardFeature("Manage Check", () {
+                          if (role == "Owner" || isCheque == true) {
+                            Get.to(() => ManageCheckScreen());
+                          } else {
+                            showToastMessage(
+                                "Info",
+                                "You are not allowed to access this feature",
+                                Colors.red);
+                          }
+                        });
+                      }, isLocked: _isRestrictedLocked),
                     if (role == "Owner" ||
                         role == "Manager" ||
                         role == "Accountant" ||
                         role == "SubOwner") ...[
                       buildListTile("assets/team.png", "Manage Team", () {
-                        Get.to(() => MyTeamScreen());
-                      })
+                        _guardFeature(
+                          "Manage Team",
+                          () => Get.to(() => MyTeamScreen()),
+                        );
+                      }, isLocked: _isRestrictedLocked)
                     ],
-                    // if (role == "Owner" ||
-                    //     role == "Driver" ||
-                    //     role == "SubOwner") ...[
-                    //   buildListTile("assets/manage_trip.png", "My Trips", () {
-                    //     if (isAnonymous == true || isProfileComplete == false) {
-                    //       Get.to(() => RegistrationScreen());
-                    //     } else {
-                    //       Get.to(() => ManageTripsScreen());
-                    //     }
-                    //   }),
-                    // ],
                     if (role == "Owner" || role == "Manager") ...[
                       buildListTile(
                           "assets/manage_trip.png", "Trips Wise Vehicle", () {
                         if (isAnonymous == true || isProfileComplete == false) {
                           Get.to(() => RegistrationScreen());
                         } else {
-                          Get.to(() => TripWiseVehicleScreen());
+                          _guardFeature(
+                            "Trips Wise Vehicle",
+                            () => Get.to(() => TripWiseVehicleScreen()),
+                          );
                         }
-                      }),
+                      }, isLocked: _isRestrictedLocked),
                     ],
                     buildListTile("assets/rating_bw.png", "Ratings", () {
                       Get.to(() => RatingsScreen());
@@ -246,8 +387,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     role == "Driver"
                         ? buildListTile(
                             "assets/rating_bw.png", "Truck Dispatch", () {
-                            Get.to(() => TruckDispatchDashboard());
-                          })
+                            _guardFeature(
+                              "Truck Dispatch",
+                              () => Get.to(() => TruckDispatchDashboard()),
+                            );
+                          }, isLocked: _isRestrictedLocked)
                         : SizedBox(),
                     buildListTile("assets/notification_setting.png",
                         "Notification ON/OFF", () {
@@ -287,6 +431,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         () => Get.to(() => AboutUsScreen())),
                     buildListTile("assets/help_bw.png", "Help",
                         () => Get.to(() => EmergencyContactsScreen())),
+                    ListTile(
+                      onTap: _openYoutubeChannel,
+                      leading: Icon(
+                        FontAwesome.youtube_play,
+                        size: 20.sp,
+                        color: const Color(0xFFFF0000),
+                      ),
+                      trailing: const Icon(
+                        Icons.open_in_new_rounded,
+                        size: 18,
+                        color: kGray,
+                      ),
+                      title: Text(
+                        "Tutorial Video",
+                        style: kIsWeb
+                            ? const TextStyle(color: kDark)
+                            : appStyle(13, kDark, FontWeight.normal),
+                      ),
+                    ),
                     buildListTile("assets/t_c_bw.png", "Terms & Conditions",
                         () => Get.to(() => TermsAndConditions())),
                     buildListTile("assets/privacy_bw.png", "Privacy Policy",
@@ -315,24 +478,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                         ),
                                         onPressed: () async {
                                           try {
-                                            if (isTeamMember == true) {
-                                              await FirebaseFirestore.instance
-                                                  .collection('Users')
-                                                  .doc(currentUId)
-                                                  .update({
-                                                'fcmToken': '',
-                                                'currentDeviceId': null,
-                                                // 'active': false,
-                                              });
-                                            } else {
-                                              await FirebaseFirestore.instance
-                                                  .collection('Users')
-                                                  .doc(currentUId)
-                                                  .update({
-                                                'fcmToken': '',
-                                                'currentDeviceId': null,
-                                              });
-                                            }
+                                            await DeviceIdService
+                                                .clearActiveDeviceSession(
+                                                    currentUId);
 
                                             await userService.signOut();
                                             log("User signed out successfully userid : $currentUId");
@@ -433,18 +581,173 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget buildListTile(String iconName, String title, void Function() onTap) {
+  Widget _buildMembershipCard() {
+    if (_loadingSubscription) {
+      return Container(
+        width: double.maxFinite,
+        padding: EdgeInsets.all(14.w),
+        decoration: BoxDecoration(
+          color: kLightWhite,
+          borderRadius: BorderRadius.circular(12.r),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 18.w,
+              height: 18.w,
+              child: const CircularProgressIndicator(
+                strokeWidth: 2,
+                color: kPrimary,
+              ),
+            ),
+            SizedBox(width: 10.w),
+            Text(
+              'Checking membership status...',
+              style: appStyle(12.5, kGray, FontWeight.w500),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final isActive = _subscriptionState.isSubscriptionActive;
+    final isBypassed = _subscriptionState.isBypassed;
+    final isTeam = _subscriptionState.isTeamMember || isTeamMember;
+    final expiryText = _subscriptionState.expiresAt != null
+        ? DateFormat('MMM d, yyyy').format(_subscriptionState.expiresAt!)
+        : null;
+
+    return Container(
+      width: double.maxFinite,
+      padding: EdgeInsets.all(14.w),
+      decoration: BoxDecoration(
+        color: isActive ? kWhite : kSplashBackground,
+        borderRadius: BorderRadius.circular(14.r),
+        border: Border.all(
+          color: isActive
+              ? kSecondary.withOpacity(0.5)
+              : kPrimary.withOpacity(0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: EdgeInsets.all(8.w),
+                decoration: BoxDecoration(
+                  color: isActive
+                      ? kSecondary.withOpacity(0.14)
+                      : kPrimary.withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(10.r),
+                ),
+                child: Icon(
+                  isActive
+                      ? Icons.verified_rounded
+                      : Icons.workspace_premium_rounded,
+                  color: isActive ? kSecondary : kPrimary,
+                  size: 20.sp,
+                ),
+              ),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isActive
+                          ? (_subscriptionState.planName.isNotEmpty
+                              ? _subscriptionState.planName
+                              : 'Active Fleet Membership')
+                          : (isTeam
+                              ? 'Company Subscription Inactive'
+                              : 'No Active Fleet Plan'),
+                      style: appStyle(13.5, kDarkGray, FontWeight.w700),
+                    ),
+                    SizedBox(height: 2.h),
+                    Text(
+                      isBypassed
+                          ? 'Full access granted (Bypass Account)'
+                          : isActive
+                              ? '${_subscriptionState.vehiclesCount > 0 ? '${_subscriptionState.vehiclesCount} vehicles • ' : ''}${_subscriptionState.billingPeriod.toUpperCase()}${expiryText != null ? ' • Renews $expiryText' : ''}'
+                              : (isTeam
+                                  ? 'Ask your company owner to activate a plan.'
+                                  : 'Subscribe to unlock vehicles, records, invoices & team tools.'),
+                      style: appStyle(11.5, kGray, FontWeight.w400),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
+                decoration: BoxDecoration(
+                  color: isActive ? kSecondary : kPrimary,
+                  borderRadius: BorderRadius.circular(12.r),
+                ),
+                child: Text(
+                  isActive ? 'ACTIVE' : 'LOCKED',
+                  style: appStyle(9.5, kWhite, FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          if (!isTeam) ...[
+            SizedBox(height: 10.h),
+            SizedBox(
+              width: double.infinity,
+              height: 38.h,
+              child: OutlinedButton(
+                onPressed: _openPlanScreen,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: isActive ? kSecondary : kPrimary,
+                  side: BorderSide(
+                    color: isActive ? kSecondary : kPrimary,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10.r),
+                  ),
+                ),
+                child: Text(
+                  isActive ? 'Manage / Upgrade Plan' : 'Choose Fleet Plan',
+                  style: appStyle(
+                    12.5,
+                    isActive ? kSecondary : kPrimary,
+                    FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget buildListTile(
+    String iconName,
+    String title,
+    void Function() onTap, {
+    bool isLocked = false,
+  }) {
     return GestureDetector(
       onTap: onTap,
       child: ListTile(
-        leading:
-            Image.asset(iconName, height: 20.h, width: 20.w, color: kPrimary),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 18, color: kGray),
-        title: Text(title,
-            style: kIsWeb
-                ? TextStyle(color: kDark)
-                : appStyle(13, kDark, FontWeight.normal)),
-        // onTap: onTap,
+        leading: Image.asset(
+          iconName,
+          height: 20.h,
+          width: 20.w,
+          color: isLocked ? kGray : kPrimary,
+        ),
+        trailing: isLocked
+            ? Icon(Icons.lock_outline_rounded, size: 18, color: kPrimary)
+            : const Icon(Icons.arrow_forward_ios, size: 18, color: kGray),
+        title: Text(
+          title,
+          style: kIsWeb
+              ? TextStyle(color: isLocked ? kGray : kDark)
+              : appStyle(13, isLocked ? kGray : kDark, FontWeight.normal),
+        ),
       ),
     );
   }
@@ -492,94 +795,104 @@ class _ProfileScreenState extends State<ProfileScreen> {
         color: kLightWhite,
         borderRadius: BorderRadius.circular(12.r),
       ),
-      child: StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('Users')
-            .doc(currentUId)
-            .snapshots(),
-        builder:
-            (BuildContext context, AsyncSnapshot<DocumentSnapshot> snapshot) {
-          if (snapshot.hasError) {
-            return Text('Error: ${snapshot.error}');
-          }
+      child: currentUId.isEmpty
+          ? const Center(child: Icon(Icons.person, color: kGray))
+          : StreamBuilder<DocumentSnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('Users')
+                  .doc(currentUId)
+                  .snapshots(),
+              builder: (BuildContext context,
+                  AsyncSnapshot<DocumentSnapshot> snapshot) {
+                if (snapshot.hasError) {
+                  return Text('Error: ${snapshot.error}');
+                }
 
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return Center(child: CircularProgressIndicator());
-          }
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
 
-          final data = snapshot.data!.data() as Map<String, dynamic>;
-          final profilePictureUrl = data['profilePicture'] ?? '';
-          final userName = data['userName'] ?? '';
-          final email = data['email'] ?? '';
-          final wallet = data["wallet"] ?? "";
+                if (!snapshot.hasData ||
+                    snapshot.data == null ||
+                    !snapshot.data!.exists ||
+                    snapshot.data!.data() == null) {
+                  return const Center(child: Icon(Icons.person, color: kGray));
+                }
 
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CircleAvatar(
-                radius: 33.r,
-                backgroundColor: kSecondary,
-                child: profilePictureUrl.isEmpty
-                    ? Text(
-                        userName.isNotEmpty ? userName[0] : '',
-                        style: kIsWeb
-                            ? TextStyle(color: kWhite)
-                            : appStyle(20, kWhite, FontWeight.bold),
-                      )
-                    : CircleAvatar(
-                        radius: 33.r,
-                        backgroundImage: NetworkImage(profilePictureUrl),
-                      ),
-              ),
-              SizedBox(width: 10.w),
-              Padding(
-                padding: EdgeInsets.only(top: 15.h),
-                child: Column(
+                final data = snapshot.data!.data() as Map<String, dynamic>;
+                final profilePictureUrl =
+                    (data['profilePicture'] ?? '').toString();
+                final userName = (data['userName'] ?? '').toString();
+                final email = (data['email'] ?? '').toString();
+                final wallet = data["wallet"] ?? "";
+
+                return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ReusableText(
-                      text: userName.isNotEmpty ? userName : '',
-                      style: kIsWeb
-                          ? TextStyle(color: kDark)
-                          : appStyle(15, kDark, FontWeight.bold),
+                    CircleAvatar(
+                      radius: 33.r,
+                      backgroundColor: kSecondary,
+                      child: profilePictureUrl.isEmpty
+                          ? Text(
+                              userName.isNotEmpty ? userName[0] : '',
+                              style: kIsWeb
+                                  ? TextStyle(color: kWhite)
+                                  : appStyle(20, kWhite, FontWeight.bold),
+                            )
+                          : CircleAvatar(
+                              radius: 33.r,
+                              backgroundImage: NetworkImage(profilePictureUrl),
+                            ),
                     ),
-                    ReusableText(
-                      text: email.isNotEmpty ? email : '',
-                      style: kIsWeb
-                          ? TextStyle(color: kDark)
-                          : appStyle(12, kDark, FontWeight.normal),
-                    ),
-                    Spacer(),
-                    Container(
-                      height: 30.h,
-                      width: kIsWeb ? 80.w : 140.w,
-                      // padding: EdgeInsets.only(left: 10.w),
-                      decoration: BoxDecoration(
-                          color: kSuccess.withOpacity(0.8),
-                          borderRadius: BorderRadius.circular(12.r)),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    SizedBox(width: 10.w),
+                    Padding(
+                      padding: EdgeInsets.only(top: 15.h),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Image.asset("assets/wallet_3.png",
-                              height: 20.h, width: 20.w, color: kWhite),
-                          SizedBox(width: 5.w),
                           ReusableText(
-                            text: "\$${wallet}",
+                            text: userName.isNotEmpty ? userName : '',
                             style: kIsWeb
-                                ? TextStyle(color: kWhite)
-                                : appStyle(17, kWhite, FontWeight.bold),
+                                ? TextStyle(color: kDark)
+                                : appStyle(15, kDark, FontWeight.bold),
                           ),
+                          ReusableText(
+                            text: email.isNotEmpty ? email : '',
+                            style: kIsWeb
+                                ? TextStyle(color: kDark)
+                                : appStyle(12, kDark, FontWeight.normal),
+                          ),
+                          Spacer(),
+                          Container(
+                            height: 30.h,
+                            width: kIsWeb ? 80.w : 140.w,
+                            // padding: EdgeInsets.only(left: 10.w),
+                            decoration: BoxDecoration(
+                                color: kSuccess.withOpacity(0.8),
+                                borderRadius: BorderRadius.circular(12.r)),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Image.asset("assets/wallet_3.png",
+                                    height: 20.h, width: 20.w, color: kWhite),
+                                SizedBox(width: 5.w),
+                                ReusableText(
+                                  text: "\$${wallet}",
+                                  style: kIsWeb
+                                      ? TextStyle(color: kWhite)
+                                      : appStyle(17, kWhite, FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Spacer(),
                         ],
                       ),
-                    ),
-                    Spacer(),
+                    )
                   ],
-                ),
-              )
-            ],
-          );
-        },
-      ),
+                );
+              },
+            ),
     );
   }
 

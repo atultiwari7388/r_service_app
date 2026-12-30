@@ -107,25 +107,39 @@ class _MyJobsCardState extends State<MyJobsCard> {
       final double userLong = (widget.userLong).toDouble();
       final userLocation = LatLng(userLat, userLong);
 
-      QuerySnapshot snapshot =
+      QuerySnapshot<Map<String, dynamic>> snapshot =
           await FirebaseFirestore.instance.collection('Mechanics').get();
 
-      List<Map<String, dynamic>> mechanics = snapshot.docs.map((doc) {
-        return {
+      List<Map<String, dynamic>> mechanics = [];
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        final uid = (data['uid'] ?? '').toString().trim();
+        final name = (data['userName'] ?? data['name'] ?? '').toString().trim();
+        final loc = data['location'];
+        final selectedServices = data['selected_services'];
+        if (uid.isEmpty ||
+            name.isEmpty ||
+            loc is! Map ||
+            loc['latitude'] is! num ||
+            loc['longitude'] is! num ||
+            selectedServices is! List) {
+          continue;
+        }
+        mechanics.add({
           'id': doc.id,
-          'name': doc['userName'],
-          'location': doc['location'],
-          'selected_services': doc['selected_services'],
-          'active': doc['active'],
-        };
-      }).toList();
+          'name': name,
+          'location': loc,
+          'selected_services': selectedServices,
+          'active': data['active'] == true,
+        });
+      }
 
       // ✅ Only update UI if widget is still mounted
       if (!mounted) return;
 
       setState(() {
         _availableMechanics = mechanics.where((mechanic) {
-          final loc = mechanic['location'];
+          final loc = mechanic['location'] as Map;
           final double lat = (loc['latitude'] as num).toDouble();
           final double lng = (loc['longitude'] as num).toDouble();
 
@@ -136,8 +150,8 @@ class _MyJobsCardState extends State<MyJobsCard> {
             lng,
           );
 
-          bool serviceMatch =
-              mechanic['selected_services'].contains(widget.serviceName);
+          final servicesList = mechanic['selected_services'] as List;
+          bool serviceMatch = servicesList.contains(widget.serviceName);
           bool isActive = mechanic['active'] == true;
 
           return distance <= widget.nearByDistance && serviceMatch && isActive;
@@ -516,7 +530,8 @@ class _MyJobsCardState extends State<MyJobsCard> {
                         buildButton(kPrimary, "Cancel", widget.onCancelBtnTap),
                       SizedBox(width: 10.w),
                       if (widget.currentStatus == 0) SizedBox(width: 10.w),
-                      (widget.mechanicOffers.isNotEmpty || widget.currentStatus >= 1)
+                      (widget.mechanicOffers.isNotEmpty ||
+                              widget.currentStatus >= 1)
                           ? buildButton(kSecondary, "View", widget.onButtonTap)
                           : SizedBox(),
                     ],

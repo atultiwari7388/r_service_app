@@ -371,7 +371,7 @@ class _MyVehiclesScreenState extends State<MyVehiclesScreen>
                     padding: EdgeInsets.only(top: 4.h),
                     child: Row(
                       children: [
-                        Icon(Icons.lock_clock_outlined,
+                        Icon(Icons.swap_horiz_rounded,
                             size: 13.sp, color: Colors.amber.shade900),
                         SizedBox(width: 4.w),
                         Expanded(

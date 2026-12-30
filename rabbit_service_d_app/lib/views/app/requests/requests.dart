@@ -11,7 +11,6 @@ import '../../../utils/app_styles.dart';
 import '../../../utils/constants.dart';
 import '../../../widgets/reusable_text.dart';
 import '../profile/profile_screen.dart';
-import '../../../services/job_workflow.dart';
 
 class RequestsScreen extends StatefulWidget {
   const RequestsScreen({
@@ -192,21 +191,35 @@ class _RequestsScreenState extends State<RequestsScreen> {
                     return Center(child: Text("No Mechanic Found"));
                   }
 
-                  final job = snapshot.data!.data() as Map<String, dynamic>? ?? {};
+                  final job =
+                      snapshot.data!.data() as Map<String, dynamic>? ?? {};
                   final userLat = (job["userLat"] is num)
                       ? (job["userLat"] as num).toDouble()
-                      : (double.tryParse(job["userLat"]?.toString() ?? "") ?? 0.0);
+                      : (double.tryParse(job["userLat"]?.toString() ?? "") ??
+                          0.0);
                   final userLng = (job["userLong"] is num)
                       ? (job["userLong"] as num).toDouble()
-                      : (double.tryParse(job["userLong"]?.toString() ?? "") ?? 0.0);
+                      : (double.tryParse(job["userLong"]?.toString() ?? "") ??
+                          0.0);
                   final orderId = (job["orderId"] ?? widget.id).toString();
-                  final userId = (job["userId"] ?? widget.currentUId).toString();
+                  final userId =
+                      (job["userId"] ?? widget.currentUId).toString();
                   final jobStatus = (job["status"] is num)
                       ? (job["status"] as num).toInt()
                       : (int.tryParse(job["status"]?.toString() ?? "") ?? 0);
                   final List<dynamic> images = job['images'] ?? [];
                   final mechanicsOffer =
                       job["mechanicsOffer"] as List<dynamic>? ?? [];
+
+                  // Check if any mechanic has an accepted offer (status between 2 and 5)
+                  final hasAcceptedOffer = mechanicsOffer.any((offer) {
+                    if (offer is! Map) return false;
+                    final st = (offer['status'] is num)
+                        ? (offer['status'] as num).toInt()
+                        : (int.tryParse(offer['status']?.toString() ?? '') ??
+                            0);
+                    return st >= 2 && st <= 5;
+                  });
 
                   // Show "No Mechanic Found" if no offers exist
                   if (mechanicsOffer.isEmpty) {
@@ -221,7 +234,8 @@ class _RequestsScreenState extends State<RequestsScreen> {
                       final mechanic = mechanicsOffer[mecIndex];
                       if (mechanic is! Map) return const SizedBox.shrink();
 
-                      final mName = (mechanic["mName"] ?? "Mechanic").toString();
+                      final mName =
+                          (mechanic["mName"] ?? "Mechanic").toString();
                       final arrivalCharges =
                           (mechanic["arrivalCharges"] ?? 0).toString();
                       final fixPrice = (mechanic["fixPrice"] ?? 0).toString();
@@ -234,27 +248,28 @@ class _RequestsScreenState extends State<RequestsScreen> {
                       final mNumber = mechanic["mNumber"] ?? "";
                       final mStatus = (mechanic["status"] is num)
                           ? (mechanic["status"] as num).toInt()
-                          : (int.tryParse(mechanic["status"]?.toString() ?? "") ?? 1);
+                          : (int.tryParse(
+                                  mechanic["status"]?.toString() ?? "") ??
+                              1);
                       final mLatitude = mechanic["latitude"];
                       final mLongitude = mechanic["longitude"];
                       final mecLatitude = (mechanic['latitude'] is num)
                           ? (mechanic['latitude'] as num).toDouble()
-                          : (double.tryParse(mechanic['latitude']?.toString() ?? "") ?? 0.0);
+                          : (double.tryParse(
+                                  mechanic['latitude']?.toString() ?? "") ??
+                              0.0);
                       final mecLongitude = (mechanic['longitude'] is num)
                           ? (mechanic['longitude'] as num).toDouble()
-                          : (double.tryParse(mechanic['longitude']?.toString() ?? "") ?? 0.0);
+                          : (double.tryParse(
+                                  mechanic['longitude']?.toString() ?? "") ??
+                              0.0);
 
                       double distance = calculateDistance(
                           userLat, userLng, mecLatitude, mecLongitude);
                       distance = distance < 1 ? 1 : distance;
 
-                      // Before acceptance: live quotes only (withdrawn quotes hidden).
-                      // After acceptance: only the accepted work order.
-                      final acceptedIdx = acceptedOfferIndex(job);
-                      if (acceptedIdx >= 0 && mecIndex != acceptedIdx) {
-                        return const SizedBox.shrink();
-                      }
-                      if (acceptedIdx < 0 && mStatus != JobStatus.quoted) {
+                      // If there's an accepted offer, only display the accepted mechanic
+                      if (hasAcceptedOffer && !(mStatus >= 2 && mStatus <= 5)) {
                         return const SizedBox.shrink();
                       }
 
@@ -280,14 +295,45 @@ class _RequestsScreenState extends State<RequestsScreen> {
                           isImage: job["isImageSelected"] ?? false,
                           isPriceEnabled: job["fixPriceEnabled"] ?? false,
                           reviewSubmitted: job["reviewSubmitted"] ?? false,
+                          repairCompletedByTechnician:
+                              job["repairCompletedByTechnician"] == true,
+                          customerSignOff: job["customerSignOff"] == true,
+                          customerSignOffRejected:
+                              job["customerSignOffRejected"] == true,
+                          customerSignOffNote:
+                              (job["customerSignOffNote"] ?? "").toString(),
+                          jobStartedAt: job["jobStartedAt"],
+                          mechanicCompletedAt: job["mechanicCompletedAt"],
+                          jobDurationMinutes:
+                              (job["jobDurationMinutes"] as num?)?.toInt(),
+                          chargeBreakdown: job["chargeBreakdown"] is Map
+                              ? Map<String, dynamic>.from(
+                                  job["chargeBreakdown"] as Map)
+                              : null,
+                          upfrontPaidAmount:
+                              (job["upfrontPaidAmount"] as num?)?.toDouble() ??
+                                  (job["paidAmount"] as num?)?.toDouble(),
+                          upfrontPayMode:
+                              (job["upfrontPayMode"] ?? job["payMode"] ?? "")
+                                  .toString(),
+                          finalPaymentPaid: job["finalPaymentPaid"] == true,
+                          assignedMemberName:
+                              (job["assignedMemberName"] ?? "").toString(),
+                          assignedMemberPhone:
+                              (job["assignedMemberPhone"] ?? "").toString(),
+                          assignmentStatus:
+                              (job["assignmentStatus"] ?? "").toString(),
                           onCallTap: () {
-                            makePhoneCall(mNumber.toString());
+                            final techPhone =
+                                (job["assignedMemberPhone"] ?? "").toString().trim();
+                            makePhoneCall(techPhone.isNotEmpty
+                                ? techPhone
+                                : mNumber.toString());
                           },
                           onDirectionTapButton: () async {
                             try {
                               if (!kIsWeb &&
-                                  defaultTargetPlatform ==
-                                      TargetPlatform.iOS) {
+                                  defaultTargetPlatform == TargetPlatform.iOS) {
                                 final Uri appleMapsUri = Uri.parse(
                                     'https://maps.apple.com/?daddr=$mLatitude,$mLongitude&dirflg=d');
                                 if (await canLaunchUrl(appleMapsUri)) {
@@ -309,8 +355,7 @@ class _RequestsScreenState extends State<RequestsScreen> {
                               print('Error launching maps: $e');
                             }
                           },
-                          description: (job["description"] ?? "").toString(),
-                          jobData: job);
+                          description: (job["description"] ?? "").toString());
                     },
                   );
                 },

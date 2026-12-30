@@ -16,9 +16,13 @@ import 'package:photo_view/photo_view.dart';
 
 class RecordsDetailsScreen extends StatelessWidget {
   final Map<String, dynamic> record;
+  final String highlightedService;
 
-  const RecordsDetailsScreen({Key? key, required this.record})
-      : super(key: key);
+  const RecordsDetailsScreen({
+    Key? key,
+    required this.record,
+    this.highlightedService = '',
+  }) : super(key: key);
 
   Future<void> _printDocumentOrImage(
       BuildContext context, String url, bool isPdf) async {
@@ -165,6 +169,11 @@ class RecordsDetailsScreen extends StatelessWidget {
           .compareTo((b['serviceName'] ?? '').toString().toLowerCase()));
     final date = _formatDateSafe(record['date']);
     final vehicleType = vehicle['vehicleType'] ?? 'N/A';
+    final isDryVan =
+        (vehicle['companyName'] ?? '').toString().trim().toUpperCase() ==
+                'DRY VAN' ||
+            (vehicle['engineName'] ?? '').toString().trim().toUpperCase() ==
+                'DRY VAN';
 
     final StringBuffer buffer = StringBuffer();
     buffer.writeln("🚗 *SERVICE RECORD DETAILS*");
@@ -174,10 +183,12 @@ class RecordsDetailsScreen extends StatelessWidget {
     buffer.writeln("• *Type:* $vehicleType");
     buffer.writeln("• *Date:* $date");
     buffer.writeln("• *Workshop:* ${record['workshopName'] ?? 'N/A'}");
-    if (vehicleType == "Truck") {
-      buffer.writeln("• *Miles:* ${record['miles'] ?? 'N/A'}");
-    } else {
-      buffer.writeln("• *Hours:* ${record['hours'] ?? 'N/A'}");
+    if (!isDryVan) {
+      if (vehicleType == "Truck") {
+        buffer.writeln("• *Miles:* ${record['miles'] ?? 'N/A'}");
+      } else {
+        buffer.writeln("• *Hours:* ${record['hours'] ?? 'N/A'}");
+      }
     }
     if (record['invoice'] != null &&
         record['invoice'].toString().trim().isNotEmpty) {
@@ -294,15 +305,26 @@ class RecordsDetailsScreen extends StatelessWidget {
                   Divider(height: 24.h),
                   buildInfoRow(Icons.storefront_outlined,
                       record['workshopName'] ?? 'N/A'),
-                  Divider(height: 24.h),
-                  buildInfoRow(
-                    vehicleType == "Truck"
-                        ? Icons.speed
-                        : Icons.access_time_outlined,
-                    vehicleType == "Truck"
-                        ? '${record['miles'] ?? 'N/A'} Miles'
-                        : '${record['hours'] ?? 'N/A'} Hours',
-                  ),
+                  if ((record['vehicleDetails']?['companyName'] ?? '')
+                              .toString()
+                              .trim()
+                              .toUpperCase() !=
+                          'DRY VAN' &&
+                      (record['vehicleDetails']?['engineName'] ?? '')
+                              .toString()
+                              .trim()
+                              .toUpperCase() !=
+                          'DRY VAN') ...[
+                    Divider(height: 24.h),
+                    buildInfoRow(
+                      vehicleType == "Truck"
+                          ? Icons.speed
+                          : Icons.access_time_outlined,
+                      vehicleType == "Truck"
+                          ? '${record['miles'] ?? 'N/A'} Miles'
+                          : '${record['hours'] ?? 'N/A'} Hours',
+                    ),
+                  ],
                   Divider(height: 24.h),
                   buildInfoRow(
                     Icons.receipt_outlined,
@@ -336,8 +358,26 @@ class RecordsDetailsScreen extends StatelessWidget {
                         service['nextNotificationValue'] != null &&
                             service['nextNotificationValue'] != 0;
 
-                    return Padding(
-                      padding: EdgeInsets.symmetric(vertical: 4.h),
+                    final serviceNameStr =
+                        (service['serviceName'] ?? '').toString();
+                    final highlightQuery =
+                        highlightedService.trim().toLowerCase();
+                    final isHighlighted = highlightQuery.isNotEmpty &&
+                        serviceNameStr.toLowerCase().contains(highlightQuery);
+
+                    return Container(
+                      margin: EdgeInsets.symmetric(vertical: 2.h),
+                      padding: isHighlighted
+                          ? EdgeInsets.symmetric(horizontal: 8.w, vertical: 6.h)
+                          : EdgeInsets.symmetric(vertical: 4.h),
+                      decoration: isHighlighted
+                          ? BoxDecoration(
+                              color: const Color(0xFFFFF59D),
+                              borderRadius: BorderRadius.circular(8.r),
+                              border: Border.all(
+                                  color: const Color(0xFFFBC02D), width: 0.8),
+                            )
+                          : null,
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -346,9 +386,14 @@ class RecordsDetailsScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  service['serviceName'] ?? '',
+                                  serviceNameStr,
                                   style: appStyleUniverse(
-                                      14, kDark, FontWeight.w500),
+                                    14,
+                                    kDark,
+                                    isHighlighted
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
                                 ),
                                 if (subServices.isNotEmpty)
                                   Padding(
@@ -381,10 +426,16 @@ class RecordsDetailsScreen extends StatelessWidget {
                       ),
                     );
                   }),
-                  if (record["description"].isNotEmpty) ...[
+                  if ((record['description'] ?? '')
+                      .toString()
+                      .trim()
+                      .isNotEmpty) ...[
                     Divider(height: 24.h),
                     buildInfoRow(
-                        Icons.description_outlined, record['description']),
+                      Icons.description_outlined,
+                      (record['description'] ?? '').toString().trim(),
+                      maxLines: 15,
+                    ),
                   ],
                   if (imageUrl != null && imageUrl.toString().isNotEmpty) ...[
                     Builder(builder: (context) {
@@ -662,16 +713,20 @@ class RecordsDetailsScreen extends StatelessWidget {
     );
   }
 
-  Widget buildInfoRow(IconData icon, String vText) {
+  Widget buildInfoRow(IconData icon, String vText, {int maxLines = 4}) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 20, color: kSecondary),
+        Padding(
+          padding: EdgeInsets.only(top: 2.h),
+          child: Icon(icon, size: 20, color: kSecondary),
+        ),
         SizedBox(width: 8.w),
         Expanded(
           child: Text(
             vText,
             style: appStyleUniverse(16, kDarkGray, FontWeight.w400),
-            maxLines: 3,
+            maxLines: maxLines,
             overflow: TextOverflow.ellipsis,
           ),
         ),

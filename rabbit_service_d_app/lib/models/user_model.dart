@@ -64,7 +64,8 @@ class UserModel {
     Map<String, dynamic>? expensesPermission,
     DateTime? createdAt,
     DateTime? updatedAt,
-  })  : expensesPermission = expensesPermission ?? {'view': true, 'edit': true, 'add': true},
+  })  : expensesPermission =
+            expensesPermission ?? {'view': true, 'edit': true, 'add': true},
         createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
 

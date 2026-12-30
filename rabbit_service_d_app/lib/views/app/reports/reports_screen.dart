@@ -9,20 +9,21 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
-import 'package:printing/printing.dart';
+// import 'package:printing/printing.dart';
 import 'package:regal_service_d_app/controllers/reports_controller.dart';
 import 'package:regal_service_d_app/utils/app_styles.dart';
 import 'package:regal_service_d_app/utils/constants.dart';
-import 'package:regal_service_d_app/utils/generate_pdf.dart';
+// import 'package:regal_service_d_app/utils/generate_pdf.dart';
 import 'package:regal_service_d_app/utils/show_toast_msg.dart';
 import 'package:regal_service_d_app/views/app/auth/registration_screen.dart';
-import 'package:regal_service_d_app/views/app/cloudNotiMsg/cloud_noti_msg.dart';
+// import 'package:regal_service_d_app/views/app/cloudNotiMsg/cloud_noti_msg.dart';
 import 'package:regal_service_d_app/views/app/dashboard/widgets/add_vehicle_screen.dart';
 import 'package:regal_service_d_app/views/app/profile/profile_screen.dart';
 import 'package:regal_service_d_app/views/app/reports/widgets/miles_details_screen.dart';
 import 'package:regal_service_d_app/views/app/reports/widgets/records_details_screen.dart';
 import 'package:regal_service_d_app/widgets/custom_button.dart';
 import 'package:multi_select_flutter/multi_select_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
@@ -36,6 +37,323 @@ class _ReportsScreenState extends State<ReportsScreen>
   late TabController _tabController;
   final ScrollController _scrollController = ScrollController();
   bool _isSavingMiles = false;
+  bool _isMilesReminderDialogOpen = false;
+  static const Duration _milesReminderInterval = Duration(hours: 12);
+
+  String _milesReminderPrefsKey(ReportsController reController) {
+    final uid = reController.currentUId.isNotEmpty
+        ? reController.currentUId
+        : reController.effectiveUserId;
+    return 'miles_reminder_last_at_$uid';
+  }
+
+  Future<void> _recordMilesReminderTimestamp(
+      ReportsController reController) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(
+        _milesReminderPrefsKey(reController),
+        DateTime.now().millisecondsSinceEpoch,
+      );
+    } catch (e) {
+      debugPrint('Failed saving miles reminder timestamp: $e');
+    }
+  }
+
+  Future<void> _showUpdateMilesDialog({
+    required ReportsController reController,
+    required bool isReminder,
+    List<Map<String, dynamic>>? dueVehicles,
+  }) async {
+    if (!mounted) return;
+    if (reController.selectableVehicles.isEmpty) {
+      if (!isReminder) {
+        showToastMessage(
+          "No Vehicles",
+          "Please add a vehicle first to update miles.",
+          kPrimary,
+        );
+      }
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() {
+      reController.showAddMiles = false;
+      reController.showSearchFilter = false;
+      reController.showAddRecords = false;
+    });
+
+    final result = await showDialog<({bool hasNotifications, bool isTruck})>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => _UpdateMilesHoursDialog(
+        reController: reController,
+        isReminder: isReminder,
+        dueVehicles: dueVehicles,
+        onSaveReading: (vehicleId, vehicleData, enteredValue) =>
+            _saveVehicleReadingValue(
+          reController: reController,
+          vehicleId: vehicleId,
+          selectedVehicleSnapshot: vehicleData,
+          enteredValue: enteredValue,
+        ),
+      ),
+    );
+
+    if (!mounted || result == null) return;
+    setState(() {});
+    if (!result.hasNotifications) {
+      _showNoServiceDueDialog();
+    } else {
+      showToastMessage(
+        "Success",
+        "${result.isTruck ? 'Miles' : 'Hours'} saved successfully",
+        kPrimary,
+      );
+    }
+  }
+
+  Future<({bool hasNotifications, bool isTruck})> _saveVehicleReadingValue({
+    required ReportsController reController,
+    required String vehicleId,
+    required Map<String, dynamic> selectedVehicleSnapshot,
+    required int enteredValue,
+  }) async {
+    final isTruck = selectedVehicleSnapshot['vehicleType'] == 'Truck';
+
+    final dataServicesSnapshot = await FirebaseFirestore.instance
+        .collection("Users")
+        .doc(reController.effectiveUserId)
+        .collection("DataServices")
+        .where("vehicleId", isEqualTo: vehicleId)
+        .get();
+
+    final vehicleDoc = await FirebaseFirestore.instance
+        .collection("Users")
+        .doc(reController.effectiveUserId)
+        .collection("Vehicles")
+        .doc(vehicleId)
+        .get();
+
+    if (!vehicleDoc.exists) {
+      throw 'Vehicle data not found';
+    }
+
+    final vehicleData = vehicleDoc.data() ?? {};
+    final dynamic rawReading = isTruck
+        ? (vehicleData['currentMiles'] ??
+            vehicleData['miles'] ??
+            vehicleData['prevMilesValue'] ??
+            selectedVehicleSnapshot['currentMiles'] ??
+            selectedVehicleSnapshot['miles'])
+        : (vehicleData['hoursReading'] ??
+            vehicleData['hours'] ??
+            vehicleData['prevHoursReadingValue'] ??
+            selectedVehicleSnapshot['hoursReading'] ??
+            selectedVehicleSnapshot['hours']);
+
+    final String cleanReadingStr = (rawReading ?? '0')
+        .toString()
+        .replaceAll(',', '')
+        .replaceAll(' ', '')
+        .trim();
+
+    final int currentReading = int.tryParse(cleanReadingStr) ??
+        double.tryParse(cleanReadingStr)?.toInt() ??
+        0;
+
+    final nowIso = DateTime.now().toIso8601String();
+    final data = {
+      "updatedAt": DateFormat('yyyy-MM-dd').format(DateTime.now()),
+      "milesLastUpdatedAt": nowIso,
+      isTruck ? "prevMilesValue" : "prevHoursReadingValue":
+          currentReading.toString(),
+      isTruck ? "currentMiles" : "hoursReading": enteredValue.toString(),
+      isTruck ? "miles" : "hoursReading": enteredValue.toString(),
+      isTruck ? 'currentMilesArray' : 'hoursReadingArray':
+          FieldValue.arrayUnion([
+        {
+          isTruck ? "miles" : "hours": enteredValue,
+          "date": nowIso,
+        }
+      ]),
+    };
+
+    final currentUserDoc = await FirebaseFirestore.instance
+        .collection('Users')
+        .doc(reController.effectiveUserId)
+        .get();
+
+    final isTeamMember = currentUserDoc.data()?['isTeamMember'] == true;
+    final ownerUid = isTeamMember
+        ? (currentUserDoc.data()?['createdBy'] ?? reController.effectiveUserId)
+        : reController.effectiveUserId;
+
+    await FirebaseFirestore.instance
+        .collection("Users")
+        .doc(ownerUid)
+        .collection("Vehicles")
+        .doc(vehicleId)
+        .update(data);
+
+    final teamMembersSnapshot = await FirebaseFirestore.instance
+        .collection('Users')
+        .where('createdBy', isEqualTo: ownerUid)
+        .where('isTeamMember', isEqualTo: true)
+        .get();
+
+    for (final doc in teamMembersSnapshot.docs) {
+      final teamMemberUid = doc.id;
+      final teamMemberVehicleDoc = await FirebaseFirestore.instance
+          .collection('Users')
+          .doc(teamMemberUid)
+          .collection('Vehicles')
+          .doc(vehicleId)
+          .get();
+
+      if (teamMemberVehicleDoc.exists) {
+        await FirebaseFirestore.instance
+            .collection('Users')
+            .doc(teamMemberUid)
+            .collection("Vehicles")
+            .doc(vehicleId)
+            .update(data);
+      }
+    }
+
+    if (isTeamMember && reController.effectiveUserId != ownerUid) {
+      final currentUserVehicleDoc = await FirebaseFirestore.instance
+          .collection('Users')
+          .doc(reController.effectiveUserId)
+          .collection('Vehicles')
+          .doc(vehicleId)
+          .get();
+
+      if (currentUserVehicleDoc.exists) {
+        await FirebaseFirestore.instance
+            .collection('Users')
+            .doc(reController.effectiveUserId)
+            .collection("Vehicles")
+            .doc(vehicleId)
+            .update(data);
+      }
+    }
+
+    debugPrint(
+        '${isTruck ? 'Miles' : 'Hours'} updated successfully in Firestore!');
+
+    bool hasNotifications = false;
+    try {
+      final Map<String, dynamic> milesCallPayload = {
+        'userId': reController.currentUId,
+        'vehicleId': vehicleId,
+        'actionType': 'miles',
+        'source': kIsWeb ? 'Web' : (Platform.isAndroid ? 'Android' : 'iOS'),
+        'enteredMiles': isTruck ? enteredValue : null,
+        'previousMiles': isTruck ? currentReading : null,
+        'enteredHours': !isTruck ? enteredValue : null,
+        'previousHours': !isTruck ? currentReading : null,
+      };
+
+      if (dataServicesSnapshot.docs.isEmpty) {
+        final HttpsCallable callable = FirebaseFunctions.instance
+            .httpsCallable('checkAndNotifyUserForVehicleService');
+        final result = await callable.call(milesCallPayload);
+
+        log('checkAndNotifyUserForVehicleService result: ${result.data}');
+        if (result.data is Map) {
+          final resMap = Map<String, dynamic>.from(result.data as Map);
+          if (resMap.containsKey('hasNotifications')) {
+            hasNotifications = resMap['hasNotifications'] == true;
+          } else if (resMap['message'] != null) {
+            final msg = resMap['message'].toString().toLowerCase();
+            hasNotifications = msg.contains('notifications sent to') ||
+                msg.contains('service reminder') ||
+                msg.contains('needs attention');
+          }
+        }
+      } else {
+        final HttpsCallable callable = FirebaseFunctions.instance
+            .httpsCallable('checkDataServicesAndNotify');
+        final result = await callable.call(milesCallPayload);
+
+        log('checkDataServicesAndNotify result: ${result.data}');
+        if (result.data is Map) {
+          final resMap = Map<String, dynamic>.from(result.data as Map);
+          if (resMap.containsKey('hasNotifications')) {
+            hasNotifications = resMap['hasNotifications'] == true;
+          } else if (resMap['message'] != null) {
+            final msg = resMap['message'].toString().toLowerCase();
+            hasNotifications = msg.contains('notifications sent to') ||
+                msg.contains('service reminder') ||
+                msg.contains('needs attention');
+          }
+        }
+      }
+    } catch (cfErr) {
+      debugPrint('Cloud Function execution note: $cfErr');
+    }
+
+    for (var v in reController.vehicles) {
+      if (v['id'] == vehicleId) {
+        v['milesLastUpdatedAt'] = nowIso;
+        if (isTruck) {
+          v['currentMiles'] = enteredValue.toString();
+          v['miles'] = enteredValue.toString();
+          v['prevMilesValue'] = currentReading.toString();
+        } else {
+          v['hoursReading'] = enteredValue.toString();
+          v['hours'] = enteredValue.toString();
+          v['prevHoursReadingValue'] = currentReading.toString();
+        }
+        break;
+      }
+    }
+
+    await _recordMilesReminderTimestamp(reController);
+    return (hasNotifications: hasNotifications, isTruck: isTruck);
+  }
+
+  Future<void> _checkAndPromptMilesReminder(
+      ReportsController reController) async {
+    if (reController.hasCheckedMilesReminder) return;
+    reController.hasCheckedMilesReminder = true;
+
+    final selectable = reController.selectableVehicles;
+    if (selectable.isEmpty) return;
+
+    final dueVehicles = reController.getVehiclesDueForMilesUpdate(
+      threshold: _milesReminderInterval,
+    );
+    if (dueVehicles.isEmpty) return;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _milesReminderPrefsKey(reController);
+      final lastShownMs = prefs.getInt(key);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+
+      if (lastShownMs != null &&
+          (nowMs - lastShownMs) < _milesReminderInterval.inMilliseconds) {
+        return;
+      }
+
+      if (!mounted || _isMilesReminderDialogOpen) return;
+      _isMilesReminderDialogOpen = true;
+      await prefs.setInt(key, nowMs);
+
+      await _showUpdateMilesDialog(
+        reController: reController,
+        isReminder: true,
+        dueVehicles: dueVehicles,
+      );
+    } catch (e) {
+      debugPrint('Miles reminder check error: $e');
+    } finally {
+      _isMilesReminderDialogOpen = false;
+    }
+  }
 
   @override
   void initState() {
@@ -53,8 +371,24 @@ class _ReportsScreenState extends State<ReportsScreen>
   @override
   Widget build(BuildContext context) {
     return GetBuilder<ReportsController>(
+        init: Get.isRegistered<ReportsController>()
+            ? Get.find<ReportsController>()
+            : ReportsController(),
         autoRemove: false,
         builder: (reController) {
+          if (reController.currentUser != null &&
+              !reController.currentUser!.isAnonymous &&
+              (reController.isAdd == true || reController.isView == true) &&
+              reController.areVehiclesReady &&
+              !reController.hasCheckedMilesReminder &&
+              !_isMilesReminderDialogOpen &&
+              !reController.showAddMiles) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                _checkAndPromptMilesReminder(reController);
+              }
+            });
+          }
           final filteredRecords = reController.getFilteredRecords();
           return Scaffold(
             appBar: AppBar(
@@ -67,14 +401,18 @@ class _ReportsScreenState extends State<ReportsScreen>
                 width: 120.w,
               ),
               actions: [
-                if (reController.currentUser != null)
-                  buildNotificationBadge(reController.effectiveUserId),
-                if (reController.currentUser != null) SizedBox(width: 10.w),
+                // Top notification icon moved to floating bottom navigation bar
+                // if (reController.currentUser != null)
+                //   buildNotificationBadge(reController.effectiveUserId),
+                // if (reController.currentUser != null) SizedBox(width: 10.w),
                 reController.currentUser == null
-                    ? CircleAvatar(
-                        radius: 19.r,
-                        backgroundColor: kPrimary,
-                        child: Icon(Icons.person, color: kWhite),
+                    ? GestureDetector(
+                        onTap: () => Get.to(() => const ProfileScreen()),
+                        child: CircleAvatar(
+                          radius: 19.r,
+                          backgroundColor: kPrimary,
+                          child: Icon(Icons.person, color: kWhite),
+                        ),
                       )
                     : buildProfileAvatar(reController.currentUId),
                 SizedBox(width: 20.w),
@@ -98,461 +436,451 @@ class _ReportsScreenState extends State<ReportsScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              // Search Record Add Miles Button Section
+                              // Focus-Mode Active Filters Bar OR Full Top Controls
+                              if (reController.isSearchResultsFocused) ...[
+                                _buildActiveFilterBar(context, reController,
+                                    filteredRecords.length),
+                                SizedBox(height: 8.h),
+                              ] else ...[
+                                // Search Record Add Miles Button Section
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceAround,
+                                  children: [
+                                    // Removed PopupMenuButton
+                                    buildCustomRowButton(
+                                        Icons.search, "Search", kPrimary, () {
+                                      FocusScope.of(context).unfocus();
+                                      if (reController.currentUser == null) {
+                                        showLoginPrompt();
+                                        return;
+                                      }
 
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceAround,
-                                children: [
-                                  // Removed PopupMenuButton
-                                  buildCustomRowButton(
-                                      Icons.search, "Search", kPrimary, () {
-                                    FocusScope.of(context).unfocus();
-                                    if (reController.currentUser == null) {
-                                      showLoginPrompt();
-                                      return;
-                                    }
-
-                                    setState(() {
-                                      reController.showSearchFilter =
-                                          !reController.showSearchFilter;
-                                      reController.showAddRecords = false;
-                                      reController.showAddMiles = false;
-                                      reController.showVehicleSearch = true;
-                                    });
-                                  }),
-                                  buildCustomRowButton(
-                                      Icons.add, "Records", kSecondary, () {
-                                    FocusScope.of(context).unfocus();
-                                    if (reController.currentUser == null) {
-                                      showLoginPrompt();
-                                      return;
-                                    }
-                                    //firstly clear the filters if any are applied
-                                    reController.resetFilters();
-
-                                    if (reController.isAdd == true) {
                                       setState(() {
-                                        reController.showAddRecords =
-                                            !reController.showAddRecords;
-                                        reController.showSearchFilter = false;
-                                        reController.showAddMiles = false;
-
-                                        if (reController.showAddRecords) {
-                                          final now = DateTime.now();
-                                          reController.selectedDate = now;
-                                          reController.dateController.text =
-                                              DateFormat('MM-dd-yyyy')
-                                                  .format(now);
-
-                                          if (reController
-                                                      .selectedVehicleData !=
-                                                  null &&
-                                              reController.selectedVehicleData!
-                                                  .isNotEmpty) {
-                                            final vType = (reController
-                                                            .selectedVehicleData![
-                                                        'vehicleType'] ??
-                                                    '')
-                                                .toString();
-                                            if (vType == 'Truck') {
-                                              final cMiles = reController
-                                                  .selectedVehicleData![
-                                                      'currentMiles']
-                                                  ?.toString()
-                                                  .trim();
-                                              reController.milesController
-                                                  .text = (cMiles != null &&
-                                                      cMiles.isNotEmpty &&
-                                                      cMiles != '0')
-                                                  ? cMiles
-                                                  : '25000';
-                                            } else if (vType == 'Trailer') {
-                                              final cHours = reController
-                                                  .selectedVehicleData![
-                                                      'hoursReading']
-                                                  ?.toString()
-                                                  .trim();
-                                              reController.hoursController
-                                                  .text = (cHours != null &&
-                                                      cHours.isNotEmpty &&
-                                                      cHours != '0')
-                                                  ? cHours
-                                                  : '2500';
-                                            }
-                                          } else {
-                                            reController.milesController.text =
-                                                '25000';
-                                            reController.hoursController.text =
-                                                '2500';
-                                          }
-                                        }
-                                      });
-                                    } else {
-                                      showToastMessage(
-                                          "Alert!",
-                                          "Sorry you don't have access",
-                                          kPrimary);
-                                    }
-                                  }),
-                                  buildCustomRowButton(
-                                      Icons.add, "Miles", kPrimary, () {
-                                    FocusScope.of(context).unfocus();
-                                    if (reController.currentUser == null) {
-                                      showLoginPrompt();
-                                      return;
-                                    }
-
-                                    if (reController.isAdd == true ||
-                                        reController.isView == true) {
-                                      setState(() {
-                                        reController.showAddMiles =
-                                            !reController.showAddMiles;
-                                        reController.showSearchFilter = false;
+                                        reController.showSearchFilter =
+                                            !reController.showSearchFilter;
                                         reController.showAddRecords = false;
-
-                                        if (reController.showAddMiles &&
-                                            reController.selectedVehicleData !=
-                                                null) {
-                                          final vType = (reController
-                                                          .selectedVehicleData![
-                                                      'vehicleType'] ??
-                                                  '')
-                                              .toString();
-                                          if (vType == 'Truck') {
-                                            final cMiles = reController
-                                                .selectedVehicleData![
-                                                    'currentMiles']
-                                                ?.toString()
-                                                .trim();
-                                            reController.todayMilesController
-                                                .text = (cMiles != null &&
-                                                    cMiles.isNotEmpty &&
-                                                    cMiles != '0')
-                                                ? cMiles
-                                                : '25000';
-                                          } else if (vType == 'Trailer') {
-                                            final cHours = reController
-                                                .selectedVehicleData![
-                                                    'hoursReading']
-                                                ?.toString()
-                                                .trim();
-                                            reController.hoursController.text =
-                                                (cHours != null &&
-                                                        cHours.isNotEmpty &&
-                                                        cHours != '0')
-                                                    ? cHours
-                                                    : '2500';
-                                          }
+                                        reController.showAddMiles = false;
+                                        if (reController.showSearchFilter) {
+                                          reController.showCombinedSearch =
+                                              false;
+                                          reController.showVehicleSearch = true;
+                                          reController.showServiceSearch = true;
+                                          reController.showDateSearch = false;
+                                          reController.showInvoiceSearch =
+                                              false;
                                         }
                                       });
-                                    } else {
-                                      showToastMessage(
-                                          "Alert!",
-                                          "Sorry you don't have access",
-                                          kPrimary);
-                                    }
-                                  }),
+                                    }),
+                                    buildCustomRowButton(
+                                        Icons.add, "Records", kSecondary, () {
+                                      FocusScope.of(context).unfocus();
+                                      if (reController.currentUser == null) {
+                                        showLoginPrompt();
+                                        return;
+                                      }
+                                      //firstly clear the filters if any are applied
+                                      reController.resetFilters();
+
+                                      if (reController.isAdd == true) {
+                                        setState(() {
+                                          reController.showAddRecords =
+                                              !reController.showAddRecords;
+                                          reController.showSearchFilter = false;
+                                          reController.showAddMiles = false;
+
+                                          if (reController.showAddRecords) {
+                                            final now = DateTime.now();
+                                            reController.selectedDate = now;
+                                            reController.dateController.text =
+                                                DateFormat('MM-dd-yyyy')
+                                                    .format(now);
+
+                                            if (reController
+                                                        .selectedVehicleData !=
+                                                    null &&
+                                                reController
+                                                    .selectedVehicleData!
+                                                    .isNotEmpty) {
+                                              if (reController.isDryVanVehicle(
+                                                  reController
+                                                      .selectedVehicleData)) {
+                                                reController.milesController
+                                                    .clear();
+                                                reController.hoursController
+                                                    .clear();
+                                              } else {
+                                                final vType = (reController
+                                                                .selectedVehicleData![
+                                                            'vehicleType'] ??
+                                                        '')
+                                                    .toString();
+                                                if (vType == 'Truck') {
+                                                  final cMiles = reController
+                                                      .selectedVehicleData![
+                                                          'currentMiles']
+                                                      ?.toString()
+                                                      .trim();
+                                                  reController.milesController
+                                                      .text = (cMiles != null &&
+                                                          cMiles.isNotEmpty &&
+                                                          cMiles != '0')
+                                                      ? cMiles
+                                                      : '25000';
+                                                } else if (vType == 'Trailer') {
+                                                  final cHours = reController
+                                                      .selectedVehicleData![
+                                                          'hoursReading']
+                                                      ?.toString()
+                                                      .trim();
+                                                  reController.hoursController
+                                                      .text = (cHours != null &&
+                                                          cHours.isNotEmpty &&
+                                                          cHours != '0')
+                                                      ? cHours
+                                                      : '2500';
+                                                }
+                                              }
+                                            } else {
+                                              reController.milesController
+                                                  .clear();
+                                              reController.hoursController
+                                                  .clear();
+                                            }
+                                          }
+                                        });
+                                      } else {
+                                        showToastMessage(
+                                            "Alert!",
+                                            "Sorry you don't have access",
+                                            kPrimary);
+                                      }
+                                    }),
+                                    buildCustomRowButton(
+                                        Icons.add, "Miles", kPrimary, () {
+                                      FocusScope.of(context).unfocus();
+                                      if (reController.currentUser == null) {
+                                        showLoginPrompt();
+                                        return;
+                                      }
+
+                                      if (reController.isAdd == true ||
+                                          reController.isView == true) {
+                                        _showUpdateMilesDialog(
+                                          reController: reController,
+                                          isReminder: false,
+                                        );
+                                      } else {
+                                        showToastMessage(
+                                            "Alert!",
+                                            "Sorry you don't have access",
+                                            kPrimary);
+                                      }
+                                    }),
+                                  ],
+                                ),
+
+                                // Search & Filter Section
+                                if (reController.showSearchFilter) ...[
+                                  SizedBox(height: 10.h),
+                                  buildSearchFilterMethod(
+                                      context, reController),
                                 ],
-                              ),
 
-                              // Search & Filter Section
-                              if (reController.showSearchFilter) ...[
-                                SizedBox(height: 10.h),
-                                buildSearchFilterMethod(context, reController),
-                              ],
+                                if (reController.showAddRecords) ...[
+                                  SizedBox(height: 10.h),
+                                  buildAddRecordMethod(reController, context),
+                                ],
 
-                              if (reController.showAddRecords) ...[
-                                SizedBox(height: 10.h),
-                                buildAddRecordMethod(reController, context),
-                              ],
+                                if (reController.showAddMiles) ...[
+                                  SizedBox(height: 10.h),
+                                  buildAddMilesMethod(reController, context),
+                                ],
 
-                              if (reController.showAddMiles) ...[
-                                SizedBox(height: 10.h),
-                                buildAddMilesMethod(reController, context),
-                              ],
-
-                              // Invoice Summary Box
-                              (reController.role == "Owner" ||
-                                      reController.role == "SubOwner" ||
-                                      reController.role == "Accountant")
-                                  ? Card(
-                                      elevation: 4,
-                                      margin: EdgeInsets.symmetric(vertical: 8),
-                                      child: Padding(
-                                        padding: EdgeInsets.all(12),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.stretch,
-                                          children: [
-                                            Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment
-                                                      .spaceBetween,
-                                              children: [
-                                                Text(
-                                                  'Invoice Summary',
-                                                  style: TextStyle(
-                                                    fontSize: 18,
-                                                    fontWeight: FontWeight.bold,
-                                                    color: kDark,
+                                // Invoice Summary Box
+                                (reController.role == "Owner" ||
+                                        reController.isView == true)
+                                    ? Card(
+                                        elevation: 4,
+                                        margin:
+                                            EdgeInsets.symmetric(vertical: 8),
+                                        child: Padding(
+                                          padding: EdgeInsets.all(12),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment
+                                                        .spaceBetween,
+                                                children: [
+                                                  Text(
+                                                    'Invoice Summary',
+                                                    style: TextStyle(
+                                                      fontSize: 18,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: kDark,
+                                                    ),
                                                   ),
-                                                ),
-                                                Row(
-                                                  children: [
-                                                    IconButton(
-                                                      icon: Icon(
-                                                          Icons.filter_alt,
-                                                          color: kPrimary),
-                                                      onPressed: () {
-                                                        setState(() {
-                                                          reController
-                                                                  .showVehicleFilter =
-                                                              !reController
-                                                                  .showVehicleFilter;
-                                                        });
-                                                      },
-                                                    ),
-                                                    IconButton(
-                                                      icon: Icon(
-                                                          Icons.date_range,
-                                                          color: kPrimary),
-                                                      onPressed: () async {
-                                                        final DateTimeRange?
-                                                            picked =
-                                                            await showDateRangePicker(
-                                                          context: context,
-                                                          firstDate:
-                                                              DateTime(2000),
-                                                          lastDate:
-                                                              DateTime(2100),
-                                                          initialDateRange: reController
-                                                                          .summaryStartDate !=
-                                                                      null &&
-                                                                  reController
-                                                                          .summaryEndDate !=
-                                                                      null
-                                                              ? DateTimeRange(
-                                                                  start: reController
-                                                                      .summaryStartDate!,
-                                                                  end: reController
-                                                                      .summaryEndDate!)
-                                                              : null,
-                                                        );
-                                                        if (picked != null) {
-                                                          setState(() {
-                                                            reController
-                                                                    .summaryStartDate =
-                                                                picked.start;
-                                                            reController
-                                                                    .summaryEndDate =
-                                                                picked.end;
-                                                          });
-                                                        }
-                                                      },
-                                                    ),
-                                                    if (reController
-                                                                .summaryStartDate !=
-                                                            null ||
-                                                        reController
-                                                                .summaryEndDate !=
-                                                            null)
+                                                  Row(
+                                                    children: [
                                                       IconButton(
-                                                        icon: Icon(Icons.clear,
-                                                            color: Colors.red),
+                                                        icon: Icon(
+                                                            Icons.filter_alt,
+                                                            color: kPrimary),
                                                         onPressed: () {
                                                           setState(() {
                                                             reController
-                                                                    .summaryStartDate =
-                                                                null;
-                                                            reController
-                                                                    .summaryEndDate =
-                                                                null;
+                                                                    .showVehicleFilter =
+                                                                !reController
+                                                                    .showVehicleFilter;
                                                           });
                                                         },
                                                       ),
-                                                  ],
-                                                ),
-                                              ],
-                                            ),
-
-                                            // Show vehicle type filter only when showVehicleFilter is true
-                                            if (reController
-                                                .showVehicleFilter) ...[
-                                              SizedBox(height: 8),
-                                              Row(
-                                                children: [
-                                                  Expanded(
-                                                    child:
-                                                        DropdownButtonFormField<
-                                                            String>(
-                                                      value: reController
-                                                          .summaryVehicleTypeFilter,
-                                                      items: [
-                                                        'All',
-                                                        'Truck',
-                                                        'Trailer'
-                                                      ].map((String value) {
-                                                        return DropdownMenuItem<
-                                                            String>(
-                                                          value: value,
-                                                          child: Text(value),
-                                                        );
-                                                      }).toList(),
-                                                      onChanged: (value) {
-                                                        setState(() {
-                                                          reController
-                                                                  .summaryVehicleTypeFilter =
-                                                              value!;
-                                                          reController
-                                                              .selectedSummaryVehicles
-                                                              .clear();
-                                                        });
-                                                      },
-                                                      decoration:
-                                                          InputDecoration(
-                                                        labelText:
-                                                            'Vehicle Type',
-                                                        border:
-                                                            OutlineInputBorder(),
+                                                      IconButton(
+                                                        icon: Icon(
+                                                            Icons.date_range,
+                                                            color: kPrimary),
+                                                        onPressed: () async {
+                                                          final DateTimeRange?
+                                                              picked =
+                                                              await showDateRangePicker(
+                                                            context: context,
+                                                            firstDate:
+                                                                DateTime(2000),
+                                                            lastDate:
+                                                                DateTime(2100),
+                                                            initialDateRange: reController
+                                                                            .summaryStartDate !=
+                                                                        null &&
+                                                                    reController
+                                                                            .summaryEndDate !=
+                                                                        null
+                                                                ? DateTimeRange(
+                                                                    start: reController
+                                                                        .summaryStartDate!,
+                                                                    end: reController
+                                                                        .summaryEndDate!)
+                                                                : null,
+                                                          );
+                                                          if (picked != null) {
+                                                            setState(() {
+                                                              reController
+                                                                      .summaryStartDate =
+                                                                  picked.start;
+                                                              reController
+                                                                      .summaryEndDate =
+                                                                  picked.end;
+                                                            });
+                                                          }
+                                                        },
                                                       ),
-                                                    ),
-                                                  ),
-                                                  SizedBox(width: 10),
-                                                  IconButton(
-                                                    icon: Icon(Icons.refresh,
-                                                        color: kPrimary),
-                                                    onPressed: () {
-                                                      setState(() {
-                                                        reController
-                                                            .selectedSummaryVehicles
-                                                            .clear();
-                                                        reController
-                                                                .summaryVehicleTypeFilter =
-                                                            'All';
-                                                      });
-                                                    },
-                                                    tooltip: 'Clear Filters',
+                                                      if (reController
+                                                                  .summaryStartDate !=
+                                                              null ||
+                                                          reController
+                                                                  .summaryEndDate !=
+                                                              null)
+                                                        IconButton(
+                                                          icon: Icon(
+                                                              Icons.clear,
+                                                              color:
+                                                                  Colors.red),
+                                                          onPressed: () {
+                                                            setState(() {
+                                                              reController
+                                                                      .summaryStartDate =
+                                                                  null;
+                                                              reController
+                                                                      .summaryEndDate =
+                                                                  null;
+                                                            });
+                                                          },
+                                                        ),
+                                                    ],
                                                   ),
                                                 ],
                                               ),
 
-                                              // Vehicle Selection (only show if not 'All')
+                                              // Show vehicle type filter only when showVehicleFilter is true
                                               if (reController
-                                                      .summaryVehicleTypeFilter !=
-                                                  'All')
-                                                Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
+                                                  .showVehicleFilter) ...[
+                                                SizedBox(height: 8),
+                                                Row(
                                                   children: [
-                                                    SizedBox(height: 8),
-                                                    Text('Select Vehicles:',
-                                                        style: TextStyle(
-                                                            fontWeight:
-                                                                FontWeight
-                                                                    .bold)),
-                                                    SizedBox(height: 8),
-                                                    Container(
-                                                      height: 150,
-                                                      child: ListView.builder(
-                                                        shrinkWrap: true,
-                                                        itemCount: reController
-                                                            .vehicles
-                                                            .where((vehicle) {
-                                                          return reController
-                                                                      .summaryVehicleTypeFilter ==
-                                                                  'All' ||
-                                                              vehicle['vehicleType'] ==
-                                                                  reController
-                                                                      .summaryVehicleTypeFilter;
-                                                        }).length,
-                                                        itemBuilder:
-                                                            (context, index) {
-                                                          final filteredVehicles =
-                                                              reController
-                                                                  .vehicles
-                                                                  .where(
-                                                                      (vehicle) {
+                                                    Expanded(
+                                                      child:
+                                                          DropdownButtonFormField<
+                                                              String>(
+                                                        value: reController
+                                                            .summaryVehicleTypeFilter,
+                                                        items: [
+                                                          'All',
+                                                          'Truck',
+                                                          'Trailer'
+                                                        ].map((String value) {
+                                                          return DropdownMenuItem<
+                                                              String>(
+                                                            value: value,
+                                                            child: Text(value),
+                                                          );
+                                                        }).toList(),
+                                                        onChanged: (value) {
+                                                          setState(() {
+                                                            reController
+                                                                    .summaryVehicleTypeFilter =
+                                                                value!;
+                                                            reController
+                                                                .selectedSummaryVehicles
+                                                                .clear();
+                                                          });
+                                                        },
+                                                        decoration:
+                                                            InputDecoration(
+                                                          labelText:
+                                                              'Vehicle Type',
+                                                          border:
+                                                              OutlineInputBorder(),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    SizedBox(width: 10),
+                                                    IconButton(
+                                                      icon: Icon(Icons.refresh,
+                                                          color: kPrimary),
+                                                      onPressed: () {
+                                                        setState(() {
+                                                          reController
+                                                              .selectedSummaryVehicles
+                                                              .clear();
+                                                          reController
+                                                                  .summaryVehicleTypeFilter =
+                                                              'All';
+                                                        });
+                                                      },
+                                                      tooltip: 'Clear Filters',
+                                                    ),
+                                                  ],
+                                                ),
+
+                                                // Vehicle Selection (only show if not 'All')
+                                                if (reController
+                                                        .summaryVehicleTypeFilter !=
+                                                    'All')
+                                                  Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      SizedBox(height: 8),
+                                                      Text('Select Vehicles:',
+                                                          style: TextStyle(
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .bold)),
+                                                      SizedBox(height: 8),
+                                                      Container(
+                                                        height: 150,
+                                                        child: ListView.builder(
+                                                          shrinkWrap: true,
+                                                          itemCount: reController
+                                                              .vehicles
+                                                              .where((vehicle) {
                                                             return reController
                                                                         .summaryVehicleTypeFilter ==
                                                                     'All' ||
                                                                 vehicle['vehicleType'] ==
                                                                     reController
                                                                         .summaryVehicleTypeFilter;
-                                                          }).toList();
+                                                          }).length,
+                                                          itemBuilder:
+                                                              (context, index) {
+                                                            final filteredVehicles =
+                                                                reController
+                                                                    .vehicles
+                                                                    .where(
+                                                                        (vehicle) {
+                                                              return reController
+                                                                          .summaryVehicleTypeFilter ==
+                                                                      'All' ||
+                                                                  vehicle['vehicleType'] ==
+                                                                      reController
+                                                                          .summaryVehicleTypeFilter;
+                                                            }).toList();
 
-                                                          final vehicle =
-                                                              filteredVehicles[
-                                                                  index];
-                                                          final isSelected =
-                                                              reController
-                                                                  .selectedSummaryVehicles
-                                                                  .contains(
-                                                                      vehicle[
-                                                                          'id']);
+                                                            final vehicle =
+                                                                filteredVehicles[
+                                                                    index];
+                                                            final isSelected =
+                                                                reController
+                                                                    .selectedSummaryVehicles
+                                                                    .contains(
+                                                                        vehicle[
+                                                                            'id']);
 
-                                                          return CheckboxListTile(
-                                                            title: Text(
-                                                                '${vehicle['vehicleNumber']} (${vehicle['companyName']})'),
-                                                            value: isSelected,
-                                                            onChanged:
-                                                                (bool? value) {
-                                                              setState(() {
-                                                                if (value ==
-                                                                    true) {
-                                                                  reController
-                                                                      .selectedSummaryVehicles
-                                                                      .add(vehicle[
-                                                                          'id']);
-                                                                } else {
-                                                                  reController
-                                                                      .selectedSummaryVehicles
-                                                                      .remove(vehicle[
-                                                                          'id']);
-                                                                }
-                                                              });
-                                                            },
-                                                          );
-                                                        },
+                                                            return CheckboxListTile(
+                                                              title: Text(
+                                                                  '${vehicle['vehicleNumber']} (${vehicle['companyName']})'),
+                                                              value: isSelected,
+                                                              onChanged: (bool?
+                                                                  value) {
+                                                                setState(() {
+                                                                  if (value ==
+                                                                      true) {
+                                                                    reController
+                                                                        .selectedSummaryVehicles
+                                                                        .add(vehicle[
+                                                                            'id']);
+                                                                  } else {
+                                                                    reController
+                                                                        .selectedSummaryVehicles
+                                                                        .remove(
+                                                                            vehicle['id']);
+                                                                  }
+                                                                });
+                                                              },
+                                                            );
+                                                          },
+                                                        ),
                                                       ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              SizedBox(height: 8),
-                                            ],
-
-                                            Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment
-                                                      .spaceBetween,
-                                              children: [
-                                                _buildSummaryItem(
-                                                    'Total',
-                                                    reController
-                                                            .calculateInvoiceTotals()[
-                                                        'total']!),
-                                                _buildSummaryItem(
-                                                    'Trucks',
-                                                    reController
-                                                            .calculateInvoiceTotals()[
-                                                        'truck']!),
-                                                _buildSummaryItem(
-                                                    'Trailers',
-                                                    reController
-                                                            .calculateInvoiceTotals()[
-                                                        'trailer']!),
-                                                _buildSummaryItem(
-                                                    'Others',
-                                                    reController
-                                                            .calculateInvoiceTotals()[
-                                                        'other']!),
+                                                    ],
+                                                  ),
+                                                SizedBox(height: 8),
                                               ],
-                                            ),
-                                          ],
+
+                                              Builder(
+                                                builder: (_) {
+                                                  final totals = reController
+                                                      .calculateInvoiceTotals();
+                                                  return Row(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .spaceBetween,
+                                                    children: [
+                                                      _buildSummaryItem('Total',
+                                                          totals['total'] ?? 0),
+                                                      _buildSummaryItem(
+                                                          'Trucks',
+                                                          totals['truck'] ?? 0),
+                                                      _buildSummaryItem(
+                                                          'Trailers',
+                                                          totals['trailer'] ??
+                                                              0),
+                                                      _buildSummaryItem(
+                                                          'Others',
+                                                          totals['other'] ?? 0),
+                                                    ],
+                                                  );
+                                                },
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                      ),
-                                    )
-                                  : SizedBox(),
+                                      )
+                                    : SizedBox(),
+                              ],
 
                               reController.currentUser == null
                                   ? AbsorbPointer(
@@ -629,25 +957,92 @@ class _ReportsScreenState extends State<ReportsScreen>
                                               children: [
                                                 if (filteredRecords.isEmpty)
                                                   Center(
-                                                    child: Column(
-                                                      children: [
-                                                        Icon(
-                                                            Icons
-                                                                .note_alt_outlined,
-                                                            size: 80,
-                                                            color: kPrimary
-                                                                .withOpacity(
-                                                                    0.5)),
-                                                        const SizedBox(
-                                                            height: 16),
-                                                        Text('No records found',
+                                                    child: Padding(
+                                                      padding:
+                                                          EdgeInsets.symmetric(
+                                                              vertical: 24.h),
+                                                      child: Column(
+                                                        children: [
+                                                          Icon(
+                                                              Icons
+                                                                  .note_alt_outlined,
+                                                              size: 80,
+                                                              color: kPrimary
+                                                                  .withOpacity(
+                                                                      0.5)),
+                                                          const SizedBox(
+                                                              height: 16),
+                                                          Text(
+                                                            reController
+                                                                    .hasActiveRecordFilters
+                                                                ? 'No records match your filters'
+                                                                : 'No records found',
                                                             style:
                                                                 appStyleUniverse(
                                                                     18,
                                                                     kDarkGray,
                                                                     FontWeight
-                                                                        .w500)),
-                                                      ],
+                                                                        .w500),
+                                                          ),
+                                                          if (reController
+                                                              .hasActiveRecordFilters) ...[
+                                                            SizedBox(
+                                                                height: 14.h),
+                                                            Row(
+                                                              mainAxisAlignment:
+                                                                  MainAxisAlignment
+                                                                      .center,
+                                                              children: [
+                                                                OutlinedButton
+                                                                    .icon(
+                                                                  onPressed:
+                                                                      () {
+                                                                    reController
+                                                                        .editActiveFilters();
+                                                                  },
+                                                                  icon: Icon(
+                                                                      Icons
+                                                                          .tune,
+                                                                      size: 16,
+                                                                      color:
+                                                                          kPrimary),
+                                                                  label: Text(
+                                                                    'Edit Filters',
+                                                                    style: appStyleUniverse(
+                                                                        13,
+                                                                        kPrimary,
+                                                                        FontWeight
+                                                                            .w600),
+                                                                  ),
+                                                                  style: OutlinedButton
+                                                                      .styleFrom(
+                                                                    side: BorderSide(
+                                                                        color:
+                                                                            kPrimary),
+                                                                  ),
+                                                                ),
+                                                                SizedBox(
+                                                                    width:
+                                                                        10.w),
+                                                                ElevatedButton(
+                                                                  onPressed:
+                                                                      reController
+                                                                          .resetFilters,
+                                                                  style: ElevatedButton
+                                                                      .styleFrom(
+                                                                    backgroundColor:
+                                                                        kPrimary,
+                                                                    foregroundColor:
+                                                                        kWhite,
+                                                                  ),
+                                                                  child: const Text(
+                                                                      'Clear All'),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ],
+                                                        ],
+                                                      ),
                                                     ),
                                                   )
                                                 else
@@ -655,32 +1050,32 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                     crossAxisAlignment:
                                                         CrossAxisAlignment.end,
                                                     children: [
-                                                      CircleAvatar(
-                                                        backgroundColor:
-                                                            kPrimary,
-                                                        foregroundColor: kWhite,
-                                                        radius: 20.r,
-                                                        child: IconButton(
-                                                          onPressed: () async {
-                                                            try {
-                                                              final pdfBytes =
-                                                                  await generateRecordPdf(
-                                                                      filteredRecords);
-                                                              await Printing
-                                                                  .layoutPdf(
-                                                                onLayout:
-                                                                    (format) =>
-                                                                        pdfBytes,
-                                                              );
-                                                            } catch (e) {
-                                                              print(
-                                                                  'Printing error: $e');
-                                                            }
-                                                          },
-                                                          icon:
-                                                              Icon(Icons.print),
-                                                        ),
-                                                      ),
+                                                      // CircleAvatar(
+                                                      //   backgroundColor:
+                                                      //       kPrimary,
+                                                      //   foregroundColor: kWhite,
+                                                      //   radius: 20.r,
+                                                      //   child: IconButton(
+                                                      //     onPressed: () async {
+                                                      //       try {
+                                                      //         final pdfBytes =
+                                                      //             await generateRecordPdf(
+                                                      //                 filteredRecords);
+                                                      //         await Printing
+                                                      //             .layoutPdf(
+                                                      //           onLayout:
+                                                      //               (format) =>
+                                                      //                   pdfBytes,
+                                                      //         );
+                                                      //       } catch (e) {
+                                                      //         print(
+                                                      //             'Printing error: $e');
+                                                      //       }
+                                                      //     },
+                                                      //     icon:
+                                                      //         Icon(Icons.print),
+                                                      //   ),
+                                                      // ),
                                                       ListView.builder(
                                                         shrinkWrap: true,
                                                         physics:
@@ -693,22 +1088,43 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                           final record =
                                                               filteredRecords[
                                                                   index];
-                                                          final services =
-                                                              record['services']
+                                                          final services = (record[
+                                                                      'services']
                                                                   as List<
-                                                                      dynamic>;
+                                                                      dynamic>?) ??
+                                                              const [];
                                                           final date = reController
                                                               .formatDateSafe(
                                                                   record[
                                                                       'date']);
+                                                          final invoiceStr =
+                                                              (record['invoice'] ??
+                                                                      '')
+                                                                  .toString();
+                                                          final vehicleDetails =
+                                                              record['vehicleDetails']
+                                                                  as Map<String,
+                                                                      dynamic>?;
+                                                          final descStr =
+                                                              (record['description'] ??
+                                                                      '')
+                                                                  .toString();
+                                                          final invoiceAmountStr =
+                                                              (record['invoiceAmount'] ??
+                                                                      '')
+                                                                  .toString();
 
                                                           return Container(
                                                             child:
                                                                 GestureDetector(
-                                                              onTap: () => Get.to(() =>
-                                                                  RecordsDetailsScreen(
-                                                                      record:
-                                                                          record)),
+                                                              onTap: () =>
+                                                                  Get.to(() =>
+                                                                      RecordsDetailsScreen(
+                                                                        record:
+                                                                            record,
+                                                                        highlightedService:
+                                                                            reController.filterService,
+                                                                      )),
                                                               child: Card(
                                                                 elevation: 0,
                                                                 shape:
@@ -754,7 +1170,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                                             mainAxisAlignment:
                                                                                 MainAxisAlignment.spaceBetween,
                                                                             children: [
-                                                                              if (record['invoice'].isNotEmpty)
+                                                                              if (invoiceStr.isNotEmpty)
                                                                                 Container(
                                                                                   padding: EdgeInsets.symmetric(
                                                                                     horizontal: 12.w,
@@ -770,7 +1186,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                                                       // SizedBox(width: 8.w),
                                                                                       SizedBox(
                                                                                         width: 50.w,
-                                                                                        child: Text("#${record['invoice']}", overflow: TextOverflow.ellipsis, style: appStyleUniverse(13, kDark, FontWeight.w500)),
+                                                                                        child: Text("#$invoiceStr", overflow: TextOverflow.ellipsis, style: appStyleUniverse(13, kDark, FontWeight.w500)),
                                                                                       ),
                                                                                     ],
                                                                                   ),
@@ -922,21 +1338,15 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                                         buildInfoRow(
                                                                           Icons
                                                                               .directions_car_outlined,
-                                                                          '${record['vehicleDetails']['vehicleNumber']} (${record['vehicleDetails']['companyName']})',
+                                                                          '${vehicleDetails?['vehicleNumber'] ?? ''} (${vehicleDetails?['companyName'] ?? ''})',
                                                                         ),
                                                                         Divider(
                                                                             height:
                                                                                 24.h),
-                                                                        buildInfoRow(
-                                                                          Icons
-                                                                              .build_outlined,
-                                                                          () {
-                                                                            List<String>
-                                                                                serviceNames =
-                                                                                services.map((service) => service['serviceName'].toString()).toList();
-                                                                            serviceNames.sort();
-                                                                            return serviceNames.join(", ");
-                                                                          }(),
+                                                                        _buildServicesInfoRow(
+                                                                          services,
+                                                                          reController
+                                                                              .filterService,
                                                                         ),
                                                                         Divider(
                                                                             height:
@@ -944,16 +1354,16 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                                         buildInfoRow(
                                                                           Icons
                                                                               .store_outlined,
-                                                                          record['workshopName'] ??
-                                                                              'N/A',
+                                                                          (record['workshopName'] ?? 'N/A')
+                                                                              .toString(),
                                                                         ),
-                                                                        if (record["description"]
+                                                                        if (descStr
                                                                             .isNotEmpty) ...[
                                                                           Divider(
                                                                               height: 24.h),
                                                                           buildInfoRow(
                                                                             Icons.description_outlined,
-                                                                            record['description'],
+                                                                            descStr,
                                                                           ),
                                                                         ],
                                                                         Divider(
@@ -963,16 +1373,18 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                                           mainAxisAlignment:
                                                                               MainAxisAlignment.spaceBetween,
                                                                           children: [
-                                                                            if (record["invoiceAmount"].isNotEmpty) ...[
+                                                                            if (invoiceAmountStr.isNotEmpty) ...[
                                                                               Row(
                                                                                 children: [
                                                                                   Text("Invoice Amount :", style: appStyle(14, kDark, FontWeight.w500)),
                                                                                   SizedBox(width: 8.w),
-                                                                                  Text('${record['invoiceAmount']}', style: appStyleUniverse(14, kPrimary, FontWeight.bold)),
+                                                                                  Text(invoiceAmountStr, style: appStyleUniverse(14, kPrimary, FontWeight.bold)),
                                                                                 ],
                                                                               ),
                                                                             ],
-                                                                            if (record.containsKey("miles") &&
+                                                                            if (!reController.isDryVanVehicle(
+                                                                                    vehicleDetails) &&
+                                                                                record.containsKey("miles") &&
                                                                                 record['miles'] != 0)
                                                                               Row(
                                                                                 children: [
@@ -981,7 +1393,9 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                                                   Text('${record['miles']}', style: appStyleUniverse(14, kPrimary, FontWeight.bold)),
                                                                                 ],
                                                                               ),
-                                                                            if (record.containsKey("hours") &&
+                                                                            if (!reController.isDryVanVehicle(
+                                                                                    vehicleDetails) &&
+                                                                                record.containsKey("hours") &&
                                                                                 record['hours'] != 0)
                                                                               Row(
                                                                                 children: [
@@ -1017,121 +1431,110 @@ class _ReportsScreenState extends State<ReportsScreen>
                                             ),
                                           ),
 
-                                    // My Miles Tab
-                                    (reController.isAnonymous == true ||
-                                            reController.isProfileComplete ==
-                                                false)
-                                        ? Center(
+                                    // My Miles Tab (non-Dry Van, sorted latest-date-first)
+                                    Builder(builder: (context) {
+                                      final milesVehicles =
+                                          reController.getMilesTabVehicles();
+                                      if (reController.isAnonymous == true ||
+                                          reController.isProfileComplete ==
+                                              false) {
+                                        return Center(
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(Icons.lock,
+                                                  size: 50, color: Colors.grey),
+                                              SizedBox(height: 20),
+                                              Text(
+                                                  'Please Create an account to \nadd miles and view miles',
+                                                  style: TextStyle(
+                                                      color: Colors.grey)),
+                                              SizedBox(height: 20),
+                                              CustomButton(
+                                                  text: "Register/Login",
+                                                  onPress: () =>
+                                                      showLoginPrompt(),
+                                                  color: kPrimary)
+                                            ],
+                                          ),
+                                        );
+                                      }
+                                      if (milesVehicles.isEmpty) {
+                                        return Center(
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(30.0),
                                             child: Column(
                                               mainAxisAlignment:
                                                   MainAxisAlignment.center,
                                               children: [
-                                                Icon(Icons.lock,
-                                                    size: 50,
+                                                Icon(
+                                                    Icons
+                                                        .directions_car_outlined,
+                                                    size: 60,
                                                     color: Colors.grey),
-                                                SizedBox(height: 20),
+                                                const SizedBox(height: 12),
                                                 Text(
-                                                    'Please Create an account to \nadd miles and view miles',
-                                                    style: TextStyle(
-                                                        color: Colors.grey)),
-                                                SizedBox(height: 20),
-                                                CustomButton(
-                                                    text: "Register/Login",
-                                                    onPress: () =>
-                                                        showLoginPrompt(),
-                                                    color: kPrimary)
+                                                  'No vehicles found',
+                                                  style: appStyleUniverse(
+                                                      16,
+                                                      kDarkGray,
+                                                      FontWeight.w500),
+                                                ),
                                               ],
                                             ),
-                                          )
-                                        : reController.displayVehicles.isEmpty
-                                            ? Center(
-                                                child: Padding(
-                                                  padding: const EdgeInsets.all(
-                                                      30.0),
-                                                  child: Column(
-                                                    mainAxisAlignment:
-                                                        MainAxisAlignment
-                                                            .center,
-                                                    children: [
-                                                      Icon(
-                                                          Icons
-                                                              .directions_car_outlined,
-                                                          size: 60,
-                                                          color: Colors.grey),
-                                                      const SizedBox(
-                                                          height: 12),
-                                                      Text(
-                                                        'No vehicles found',
-                                                        style: appStyleUniverse(
-                                                            16,
-                                                            kDarkGray,
-                                                            FontWeight.w500),
-                                                      ),
-                                                    ],
-                                                  ),
+                                          ),
+                                        );
+                                      }
+                                      return ListView.builder(
+                                        itemCount: milesVehicles.length,
+                                        itemBuilder: (context, index) {
+                                          final vehicle = milesVehicles[index];
+                                          final isTruck =
+                                              (vehicle['vehicleType'] ?? '')
+                                                      .toString()
+                                                      .toLowerCase() ==
+                                                  "truck";
+                                          final lastDate = reController
+                                              .getVehicleLastReadingDate(
+                                                  vehicle);
+                                          final dateSuffix = lastDate != null
+                                              ? ' • Logged: $lastDate'
+                                              : '';
+                                          return GestureDetector(
+                                            onTap: () => Get.to(() =>
+                                                MilesDetailsScreen(
+                                                    milesRecord: vehicle,
+                                                    ownerUserId: reController
+                                                        .effectiveUserId)),
+                                            child: Card(
+                                              margin: EdgeInsets.symmetric(
+                                                  vertical: 8.h),
+                                              child: ListTile(
+                                                title: Text(
+                                                  '${vehicle['vehicleNumber']} (${vehicle['companyName']})',
+                                                  style: appStyleUniverse(16,
+                                                      kDark, FontWeight.w500),
                                                 ),
-                                              )
-                                            : ListView.builder(
-                                                itemCount: reController
-                                                    .displayVehicles.length,
-                                                itemBuilder: (context, index) {
-                                                  final vehicle = reController
-                                                      .displayVehicles[index];
-                                                  final isTruck =
-                                                      (vehicle['vehicleType'] ??
-                                                                  '')
-                                                              .toString()
-                                                              .toLowerCase() ==
-                                                          "truck";
-                                                  final lastDate = reController
-                                                      .getVehicleLastReadingDate(
-                                                          vehicle);
-                                                  final dateSuffix = lastDate !=
-                                                          null
-                                                      ? ' • Logged: $lastDate'
-                                                      : '';
-                                                  return GestureDetector(
-                                                    onTap: () => Get.to(() =>
-                                                        MilesDetailsScreen(
-                                                            milesRecord:
-                                                                vehicle)),
-                                                    child: Card(
-                                                      margin:
-                                                          EdgeInsets.symmetric(
-                                                              vertical: 8.h),
-                                                      child: ListTile(
-                                                        title: Text(
-                                                          '${vehicle['vehicleNumber']} (${vehicle['companyName']})',
-                                                          style:
-                                                              appStyleUniverse(
-                                                                  16,
-                                                                  kDark,
-                                                                  FontWeight
-                                                                      .w500),
-                                                        ),
-                                                        subtitle: Text(
-                                                          isTruck
-                                                              ? 'Current Miles: ${vehicle['currentMiles'] ?? '0'}$dateSuffix'
-                                                              : 'Hours Reading: ${vehicle['hoursReading'] ?? '0'}$dateSuffix',
-                                                          style:
-                                                              appStyleUniverse(
-                                                                  13,
-                                                                  kDarkGray,
-                                                                  FontWeight
-                                                                      .normal),
-                                                        ),
-                                                        trailing: Icon(
-                                                            Icons
-                                                                .directions_car_outlined,
-                                                            color: kPrimary),
-                                                      ),
-                                                    ).animate().fadeIn(
-                                                        duration: 400.ms,
-                                                        delay:
-                                                            (index * 100).ms),
-                                                  );
-                                                },
+                                                subtitle: Text(
+                                                  isTruck
+                                                      ? 'Current Miles: ${vehicle['currentMiles'] ?? '0'}$dateSuffix'
+                                                      : 'Hours Reading: ${vehicle['hoursReading'] ?? '0'}$dateSuffix',
+                                                  style: appStyleUniverse(13,
+                                                      kDarkGray, FontWeight.normal),
+                                                ),
+                                                trailing: Icon(
+                                                    Icons
+                                                        .directions_car_outlined,
+                                                    color: kPrimary),
                                               ),
+                                            ).animate().fadeIn(
+                                                duration: 400.ms,
+                                                delay: (index * 100).ms),
+                                          );
+                                        },
+                                      );
+                                    }),
                                   ],
                                 ),
                               ),
@@ -1176,6 +1579,8 @@ class _ReportsScreenState extends State<ReportsScreen>
                     value: reController.selectedVehicle,
                     hint: const Text('Select Vehicle'),
                     items: (reController.selectableVehicles
+                          .where((v) => !reController.isDryVanVehicle(v))
+                          .toList()
                           ..sort((a, b) => a['vehicleNumber']
                               .toString()
                               .toLowerCase()
@@ -1200,13 +1605,13 @@ class _ReportsScreenState extends State<ReportsScreen>
 
                       return DropdownMenuItem<String>(
                         value: vehicle['id'],
-                        enabled: !isAssigned,
+                        enabled: true,
                         child: Text(
                           displayText,
                           style: appStyleUniverse(
                             13,
-                            isAssigned ? kGray : kDark,
-                            isAssigned ? FontWeight.w300 : FontWeight.normal,
+                            kDark,
+                            FontWeight.normal,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1238,7 +1643,8 @@ class _ReportsScreenState extends State<ReportsScreen>
             ] else if (reController.selectedVehicle != null &&
                 reController.selectedVehicleData?['vehicleType'] ==
                     'Trailer') ...[
-              if (reController.selectedVehicleData?['companyName'] != "DRY VAN")
+              if (!reController
+                  .isDryVanVehicle(reController.selectedVehicleData))
                 TextField(
                   controller: reController.hoursController,
                   decoration: InputDecoration(
@@ -1251,7 +1657,9 @@ class _ReportsScreenState extends State<ReportsScreen>
             ],
 
             if (reController.selectedVehicle != null &&
-                reController.selectedVehicleData != null) ...[
+                reController.selectedVehicleData != null &&
+                !reController
+                    .isDryVanVehicle(reController.selectedVehicleData)) ...[
               Builder(builder: (context) {
                 final isTruck =
                     reController.selectedVehicleData?['vehicleType'] == 'Truck';
@@ -1264,35 +1672,91 @@ class _ReportsScreenState extends State<ReportsScreen>
                 final lastDate = reController.getVehicleLastReadingDate(
                     reController.selectedVehicleData);
 
-                if (readingStr.isEmpty || readingStr == '0') {
-                  return const SizedBox.shrink();
-                }
+                final int prevNumericReading = int.tryParse(
+                        readingStr.replaceAll(',', '').replaceAll(' ', '')) ??
+                    double.tryParse(
+                            readingStr.replaceAll(',', '').replaceAll(' ', ''))
+                        ?.toInt() ??
+                    0;
+                final activeReadingController = isTruck
+                    ? reController.todayMilesController
+                    : reController.hoursController;
 
-                return Container(
-                  margin: EdgeInsets.only(top: 8.h, bottom: 4.h),
-                  padding:
-                      EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
-                  decoration: BoxDecoration(
-                    color: kSecondary.withOpacity(0.08),
-                    borderRadius: BorderRadius.circular(8.r),
-                    border: Border.all(color: kSecondary.withOpacity(0.25)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.history, size: 18.sp, color: kSecondary),
-                      SizedBox(width: 8.w),
-                      Expanded(
-                        child: Text(
-                          lastDate != null
-                              ? (isTruck
-                                  ? "Last Mileage on $lastDate"
-                                  : "Last Hours on $lastDate")
-                              : "Previous reading: $readingStr ${isTruck ? 'miles' : 'hours'}",
-                          style: appStyle(12, kDark, FontWeight.w500),
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (readingStr.isNotEmpty && readingStr != '0')
+                      Container(
+                        margin: EdgeInsets.only(top: 8.h, bottom: 4.h),
+                        padding: EdgeInsets.symmetric(
+                            horizontal: 12.w, vertical: 10.h),
+                        decoration: BoxDecoration(
+                          color: kSecondary.withOpacity(0.08),
+                          borderRadius: BorderRadius.circular(8.r),
+                          border:
+                              Border.all(color: kSecondary.withOpacity(0.25)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.history, size: 18.sp, color: kSecondary),
+                            SizedBox(width: 8.w),
+                            Expanded(
+                              child: Text(
+                                lastDate != null
+                                    ? (isTruck
+                                        ? "Last Mileage on $lastDate ($readingStr mi)"
+                                        : "Last Hours on $lastDate ($readingStr hrs)")
+                                    : "Previous reading: $readingStr ${isTruck ? 'miles' : 'hours'}",
+                                style: appStyle(12, kDark, FontWeight.w500),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: activeReadingController,
+                      builder: (context, textVal, _) {
+                        final clean = textVal.text
+                            .replaceAll(',', '')
+                            .replaceAll(' ', '')
+                            .trim();
+                        final entered = int.tryParse(clean) ??
+                            double.tryParse(clean)?.toInt();
+                        if (prevNumericReading <= 0 ||
+                            entered == null ||
+                            entered >= prevNumericReading) {
+                          return const SizedBox.shrink();
+                        }
+                        final fmt = NumberFormat('#,###');
+                        final unit = isTruck ? 'mi' : 'hrs';
+                        return Container(
+                          margin: EdgeInsets.only(top: 8.h),
+                          padding: EdgeInsets.symmetric(
+                              horizontal: 12.w, vertical: 10.h),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(8.r),
+                            border: Border.all(color: Colors.amber.shade400),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.warning_amber_rounded,
+                                  size: 18.sp, color: Colors.amber.shade800),
+                              SizedBox(width: 8.w),
+                              Expanded(
+                                child: Text(
+                                  "Warning: Entered reading (${fmt.format(entered)} $unit) is lower than the previous reading (${fmt.format(prevNumericReading)} $unit). You will be asked to confirm this correction before saving.",
+                                  style: appStyle(11.5, Colors.amber.shade900,
+                                      FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 );
               }),
             ],
@@ -1301,11 +1765,7 @@ class _ReportsScreenState extends State<ReportsScreen>
             //Save Miles Button
 
             if (reController.selectedVehicleData != null) ...[
-              if (reController.selectedVehicleData?['vehicleType'] == 'Truck' ||
-                  (reController.selectedVehicleData?['vehicleType'] ==
-                          'Trailer' &&
-                      reController.selectedVehicleData?['companyName'] !=
-                          'DRY VAN'))
+              if (!reController.isDryVanVehicle(reController.selectedVehicleData))
                 CustomButton(
                   onPress: _isSavingMiles
                       ? null
@@ -1318,17 +1778,6 @@ class _ReportsScreenState extends State<ReportsScreen>
                               ? reController.todayMilesController
                               : reController.hoursController;
                           final value = controller.text.trim();
-
-                          if (reController
-                                  .selectedVehicleData?['isAssignedToOther'] ==
-                              true) {
-                            showToastMessage(
-                              "Vehicle Lent Out",
-                              "This vehicle is currently assigned to another fleet under Fleet Sharing and miles cannot be logged.",
-                              kRed,
-                            );
-                            return;
-                          }
 
                           if (reController.selectedVehicle == null ||
                               value.isEmpty) {
@@ -1357,282 +1806,54 @@ class _ReportsScreenState extends State<ReportsScreen>
                             return;
                           }
 
+                          final rawPrev = isTruck
+                              ? (reController
+                                      .selectedVehicleData?['currentMiles'] ??
+                                  reController.selectedVehicleData?['miles'] ??
+                                  reController
+                                      .selectedVehicleData?['prevMilesValue'])
+                              : (reController
+                                      .selectedVehicleData?['hoursReading'] ??
+                                  reController.selectedVehicleData?['hours'] ??
+                                  reController.selectedVehicleData?[
+                                      'prevHoursReadingValue']);
+                          final cleanPrev = (rawPrev ?? '0')
+                              .toString()
+                              .replaceAll(',', '')
+                              .replaceAll(' ', '')
+                              .trim();
+                          final int prevValue = int.tryParse(cleanPrev) ??
+                              double.tryParse(cleanPrev)?.toInt() ??
+                              0;
+
+                          if (prevValue > 0 && parsedEnteredValue < prevValue) {
+                            final vNum = (reController.selectedVehicleData?[
+                                        'vehicleNumber'] ??
+                                    'this vehicle')
+                                .toString();
+                            final confirmed = await _confirmLowerReadingDialog(
+                              context,
+                              vehicleLabel: vNum,
+                              isTruck: isTruck,
+                              previousReading: prevValue,
+                              enteredReading: parsedEnteredValue,
+                            );
+                            if (!confirmed || !mounted) return;
+                          }
+
                           setState(() {
                             _isSavingMiles = true;
                           });
 
                           try {
-                            final int enteredValue = parsedEnteredValue;
-                            final vehicleId = reController.selectedVehicle!;
-                            final vehicleNumber =
-                                (reController.selectedVehicleData?[
-                                            'vehicleNumber'] ??
-                                        'Vehicle')
-                                    .toString();
-                            final companyName = (reController
-                                        .selectedVehicleData?['companyName'] ??
-                                    '')
-                                .toString();
-                            final vehicleType = (reController
-                                        .selectedVehicleData?['vehicleType'] ??
-                                    (isTruck ? 'Truck' : 'Trailer'))
-                                .toString();
+                            final outcome = await _saveVehicleReadingValue(
+                              reController: reController,
+                              vehicleId: reController.selectedVehicle!,
+                              selectedVehicleSnapshot:
+                                  reController.selectedVehicleData ?? const {},
+                              enteredValue: parsedEnteredValue,
+                            );
 
-                            // Temporarily commented out DataServices query used for cloud function checks
-                            // // Check if DataServices subcollection exists and is not empty
-                            // final dataServicesSnapshot = await FirebaseFirestore
-                            //     .instance
-                            //     .collection("Users")
-                            //     .doc(reController.effectiveUserId)
-                            //     .collection("DataServices")
-                            //     .where("vehicleId", isEqualTo: vehicleId)
-                            //     .get();
-
-                            // Fetch current reading (Miles/Hours) for the selected vehicle
-                            final vehicleDoc = await FirebaseFirestore.instance
-                                .collection("Users")
-                                .doc(reController.effectiveUserId)
-                                .collection("Vehicles")
-                                .doc(vehicleId)
-                                .get();
-
-                            if (!vehicleDoc.exists) {
-                              throw 'Vehicle data not found';
-                            }
-
-                            final vehicleData = vehicleDoc.data() ?? {};
-                            final dynamic rawReading = isTruck
-                                ? (vehicleData['currentMiles'] ??
-                                    vehicleData['miles'] ??
-                                    vehicleData['prevMilesValue'] ??
-                                    reController
-                                        .selectedVehicleData?['currentMiles'] ??
-                                    reController.selectedVehicleData?['miles'])
-                                : (vehicleData['hoursReading'] ??
-                                    vehicleData['hours'] ??
-                                    vehicleData['prevHoursReadingValue'] ??
-                                    reController
-                                        .selectedVehicleData?['hoursReading'] ??
-                                    reController.selectedVehicleData?['hours']);
-
-                            final String cleanReadingStr = (rawReading ?? '0')
-                                .toString()
-                                .replaceAll(',', '')
-                                .replaceAll(' ', '')
-                                .trim();
-
-                            final int currentReading =
-                                int.tryParse(cleanReadingStr) ??
-                                    double.tryParse(cleanReadingStr)?.toInt() ??
-                                    0;
-
-                            final data = {
-                              "updatedAt": DateFormat('yyyy-MM-dd')
-                                  .format(DateTime.now()),
-                              isTruck
-                                      ? "prevMilesValue"
-                                      : "prevHoursReadingValue":
-                                  currentReading.toString(),
-                              isTruck ? "currentMiles" : "hoursReading":
-                                  enteredValue.toString(),
-                              isTruck ? "miles" : "hoursReading":
-                                  enteredValue.toString(),
-                              isTruck
-                                  ? 'currentMilesArray'
-                                  : 'hoursReadingArray': FieldValue.arrayUnion([
-                                {
-                                  isTruck ? "miles" : "hours": enteredValue,
-                                  "date": DateTime.now().toIso8601String(),
-                                }
-                              ]),
-                            };
-
-                            // Get current user data to determine if we're a team member
-                            final currentUserDoc = await FirebaseFirestore
-                                .instance
-                                .collection('Users')
-                                .doc(reController.effectiveUserId)
-                                .get();
-
-                            final isTeamMember =
-                                currentUserDoc.data()?['isTeamMember'] == true;
-                            final ownerUid = isTeamMember
-                                ? (currentUserDoc.data()?['createdBy'] ??
-                                    reController.effectiveUserId)
-                                : reController.effectiveUserId;
-
-                            // Update owner's vehicle first
-                            await FirebaseFirestore.instance
-                                .collection("Users")
-                                .doc(ownerUid)
-                                .collection("Vehicles")
-                                .doc(vehicleId)
-                                .update(data);
-
-                            // Query all team members under this owner
-                            final teamMembersSnapshot = await FirebaseFirestore
-                                .instance
-                                .collection('Users')
-                                .where('createdBy', isEqualTo: ownerUid)
-                                .where('isTeamMember', isEqualTo: true)
-                                .get();
-
-                            // Save to all team members who have this vehicle
-                            for (final doc in teamMembersSnapshot.docs) {
-                              final teamMemberUid = doc.id;
-
-                              final teamMemberVehicleDoc =
-                                  await FirebaseFirestore.instance
-                                      .collection('Users')
-                                      .doc(teamMemberUid)
-                                      .collection('Vehicles')
-                                      .doc(vehicleId)
-                                      .get();
-
-                              if (teamMemberVehicleDoc.exists) {
-                                await FirebaseFirestore.instance
-                                    .collection('Users')
-                                    .doc(teamMemberUid)
-                                    .collection("Vehicles")
-                                    .doc(vehicleId)
-                                    .update(data);
-                              }
-                            }
-
-                            // If current user is team member, also update their own vehicle
-                            if (isTeamMember &&
-                                reController.effectiveUserId != ownerUid) {
-                              final currentUserVehicleDoc =
-                                  await FirebaseFirestore.instance
-                                      .collection('Users')
-                                      .doc(reController.effectiveUserId)
-                                      .collection('Vehicles')
-                                      .doc(vehicleId)
-                                      .get();
-
-                              if (currentUserVehicleDoc.exists) {
-                                await FirebaseFirestore.instance
-                                    .collection('Users')
-                                    .doc(reController.effectiveUserId)
-                                    .collection("Vehicles")
-                                    .doc(vehicleId)
-                                    .update(data);
-                              }
-                            }
-
-                            debugPrint(
-                                '${isTruck ? 'Miles' : 'Hours'} updated successfully in Firestore!');
-
-                            // Temporarily commented out Cloud Function calls on miles/hours update
-                            // // Call the appropriate cloud function to evaluate service intervals
-                            // bool hasNotifications = false;
-                            // bool isFirstTime = false;
-                            // List<dynamic> serviceNotifications = [];
-                            // String functionMessage = '';
-
-                            // try {
-                            //   final Map<String, dynamic> milesCallPayload = {
-                            //     'userId': reController.currentUId,
-                            //     'vehicleId': vehicleId,
-                            //     'actionType': 'miles',
-                            //     'source': kIsWeb
-                            //         ? 'Web'
-                            //         : (Platform.isAndroid ? 'Android' : 'iOS'),
-                            //     'enteredMiles': isTruck ? enteredValue : null,
-                            //     'previousMiles': isTruck ? currentReading : null,
-                            //     'enteredHours': !isTruck ? enteredValue : null,
-                            //     'previousHours': !isTruck ? currentReading : null,
-                            //   };
-
-                            //   if (dataServicesSnapshot.docs.isEmpty) {
-                            //     final HttpsCallable callable =
-                            //         FirebaseFunctions.instance.httpsCallable(
-                            //             'checkAndNotifyUserForVehicleService');
-
-                            //     final result =
-                            //         await callable.call(milesCallPayload);
-
-                            //     log('checkAndNotifyUserForVehicleService result: ${result.data}');
-                            //     if (result.data is Map) {
-                            //       final resMap = Map<String, dynamic>.from(
-                            //           result.data as Map);
-                            //       if (resMap.containsKey('hasNotifications')) {
-                            //         hasNotifications =
-                            //             resMap['hasNotifications'] == true;
-                            //       } else if (resMap['message'] != null) {
-                            //         final msg = resMap['message']
-                            //             .toString()
-                            //             .toLowerCase();
-                            //         hasNotifications =
-                            //             msg.contains('notifications sent to') ||
-                            //                 msg.contains('service reminder') ||
-                            //                 msg.contains('needs attention');
-                            //       }
-                            //       isFirstTime = resMap['isFirstTime'] == true;
-                            //       if (resMap['serviceNotifications'] is List) {
-                            //         serviceNotifications = List.from(
-                            //             resMap['serviceNotifications']);
-                            //       }
-                            //       functionMessage =
-                            //           resMap['message']?.toString() ?? '';
-                            //     }
-                            //   } else {
-                            //     final HttpsCallable callable =
-                            //         FirebaseFunctions.instance.httpsCallable(
-                            //             'checkDataServicesAndNotify');
-
-                            //     final result =
-                            //         await callable.call(milesCallPayload);
-
-                            //     log('checkDataServicesAndNotify result: ${result.data}');
-                            //     if (result.data is Map) {
-                            //       final resMap = Map<String, dynamic>.from(
-                            //           result.data as Map);
-                            //       if (resMap.containsKey('hasNotifications')) {
-                            //         hasNotifications =
-                            //             resMap['hasNotifications'] == true;
-                            //       } else if (resMap['message'] != null) {
-                            //         final msg = resMap['message']
-                            //             .toString()
-                            //             .toLowerCase();
-                            //         hasNotifications =
-                            //             msg.contains('notifications sent to') ||
-                            //                 msg.contains('service reminder') ||
-                            //                 msg.contains('needs attention');
-                            //       }
-                            //       isFirstTime = resMap['isFirstTime'] == true;
-                            //       if (resMap['serviceNotifications'] is List) {
-                            //         serviceNotifications = List.from(
-                            //             resMap['serviceNotifications']);
-                            //       }
-                            //       functionMessage =
-                            //           resMap['message']?.toString() ?? '';
-                            //     }
-                            //   }
-                            // } catch (cfErr) {
-                            //   debugPrint(
-                            //       'Cloud Function execution note: $cfErr');
-                            // }
-
-                            // Update local vehicle data so old vehicles immediately reflect the updated reading
-                            for (var v in reController.vehicles) {
-                              if (v['id'] == vehicleId) {
-                                if (isTruck) {
-                                  v['currentMiles'] = enteredValue.toString();
-                                  v['miles'] = enteredValue.toString();
-                                  v['prevMilesValue'] =
-                                      currentReading.toString();
-                                } else {
-                                  v['hoursReading'] = enteredValue.toString();
-                                  v['hours'] = enteredValue.toString();
-                                  v['prevHoursReadingValue'] =
-                                      currentReading.toString();
-                                }
-                                break;
-                              }
-                            }
-
-                            // Clear form fields
                             reController.todayMilesController.clear();
                             reController.hoursController.clear();
 
@@ -1642,21 +1863,15 @@ class _ReportsScreenState extends State<ReportsScreen>
                               reController.selectedVehicleType = '';
                             });
 
-                            // Temporarily commented out notification check dialog while cloud functions are disabled
-                            // if (!hasNotifications) {
-                            //   _showNoServiceDueDialog();
-                            // } else {
-                            //   showToastMessage(
-                            //     "Success",
-                            //     "${isTruck ? 'Miles' : 'Hours'} saved successfully",
-                            //     kPrimary,
-                            //   );
-                            // }
-                            showToastMessage(
-                              "Success",
-                              "${isTruck ? 'Miles' : 'Hours'} saved successfully",
-                              kPrimary,
-                            );
+                            if (!outcome.hasNotifications) {
+                              _showNoServiceDueDialog();
+                            } else {
+                              showToastMessage(
+                                "Success",
+                                "${outcome.isTruck ? 'Miles' : 'Hours'} saved successfully",
+                                kPrimary,
+                              );
+                            }
                           } catch (e) {
                             setState(() {
                               _isSavingMiles = false;
@@ -1791,13 +2006,13 @@ class _ReportsScreenState extends State<ReportsScreen>
 
                       return DropdownMenuItem<String>(
                         value: vehicle['id'],
-                        enabled: !isAssigned,
+                        enabled: true,
                         child: Text(
                           displayText,
                           style: appStyleUniverse(
                             14,
-                            isAssigned ? kGray : kDark,
-                            isAssigned ? FontWeight.w300 : FontWeight.normal,
+                            kDark,
+                            FontWeight.normal,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1897,18 +2112,19 @@ class _ReportsScreenState extends State<ReportsScreen>
               MultiSelectDialogField(
                 dialogHeight: 300,
                 items: reController.packages.where((package) {
-                  List<String>? vehicleTypes = reController
-                      .selectedVehicleData?['vehicleType']
-                      .toString()
-                      .toLowerCase()
-                      .split('/');
+                  List<String> vehicleTypes =
+                      (reController.selectedVehicleData?['vehicleType'] ?? '')
+                          .toString()
+                          .toLowerCase()
+                          .split('/');
 
-                  List<String> packageTypes = List<String>.from(package['type'])
-                      .map((t) => t.toLowerCase())
-                      .toList(); // Convert package types to lowercase
+                  List<String> packageTypes =
+                      List<String>.from(package['type'] ?? const [])
+                          .map((t) => t.toLowerCase())
+                          .toList(); // Convert package types to lowercase
 
-                  return packageTypes.any((type) => vehicleTypes!
-                      .contains(type)); // Check if any type matches
+                  return packageTypes.any((type) =>
+                      vehicleTypes.contains(type)); // Check if any type matches
                 }).map((package) {
                   return MultiSelectItem<String>(
                     package['name'], // Display the package name
@@ -2131,7 +2347,9 @@ class _ReportsScreenState extends State<ReportsScreen>
             ],
 
             if (reController.selectedVehicleData?['vehicleType'] ==
-                "Trailer") ...[
+                    "Trailer" &&
+                !reController
+                    .isDryVanVehicle(reController.selectedVehicleData)) ...[
               SizedBox(
                 height: 40.h,
                 child: TextField(
@@ -2343,30 +2561,34 @@ class _ReportsScreenState extends State<ReportsScreen>
             ),
             SizedBox(height: 10.h),
 
-            SizedBox(
-              height: 40.h,
-              child: TextField(
-                controller: reController.invoiceAmountController,
-                decoration: InputDecoration(
-                  labelText: 'Invoice Amount (Optional)',
-                  labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
+            TextField(
+              controller: reController.invoiceAmountController,
+              style: appStyleUniverse(14, kDark, FontWeight.normal),
+              decoration: InputDecoration(
+                labelText: 'Invoice Amount (Optional)',
+                labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12.w, vertical: 12.h),
+                border: const OutlineInputBorder(),
               ),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
             ),
             SizedBox(height: 10.h),
-            SizedBox(
-              height: 40.h,
-              child: TextField(
-                controller: reController.descriptionController,
-                decoration: InputDecoration(
-                  labelText: 'Description (Optional)',
-                  labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: TextInputType.text,
+            TextField(
+              controller: reController.descriptionController,
+              minLines: 2,
+              maxLines: 5,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              style: appStyleUniverse(14, kDark, FontWeight.normal),
+              decoration: InputDecoration(
+                labelText: 'Description (Optional)',
+                labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
+                alignLabelWithHint: true,
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12.w, vertical: 12.h),
+                border: const OutlineInputBorder(),
               ),
             ),
             SizedBox(height: 10.h),
@@ -2574,6 +2796,32 @@ class _ReportsScreenState extends State<ReportsScreen>
 //MARK: - Search & Filter Method
   Widget buildSearchFilterMethod(
       BuildContext context, ReportsController reController) {
+    final sortedVehicles =
+        List<Map<String, dynamic>>.from(reController.displayVehicles)
+          ..sort((a, b) => a['vehicleNumber']
+              .toString()
+              .toLowerCase()
+              .compareTo(b['vehicleNumber'].toString().toLowerCase()));
+    final vehicleIds = sortedVehicles
+        .map((v) => v['id']?.toString())
+        .whereType<String>()
+        .toSet();
+    final currentVehicleValue = (reController.selectedVehicle != null &&
+            vehicleIds.contains(reController.selectedVehicle))
+        ? reController.selectedVehicle
+        : null;
+
+    final serviceNames = reController.services
+        .map((s) => (s['sName'] ?? '').toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final currentServiceValue = (reController.filterService.isNotEmpty &&
+            serviceNames.contains(reController.filterService))
+        ? reController.filterService
+        : null;
+
     return Card(
       elevation: 4,
       child: Padding(
@@ -2587,24 +2835,39 @@ class _ReportsScreenState extends State<ReportsScreen>
                 Text('Search & Filter',
                     style: appStyleUniverse(18, kDark, FontWeight.normal)),
 
-                // Filter Icon
-                IconButton(
-                  icon: Icon(Icons.filter_list, color: kPrimary),
+                // Advance Search Button
+                OutlinedButton.icon(
                   onPressed: () {
-                    // Show popup with options for filtering
                     showDialog(
                       context: context,
                       builder: (context) {
                         return AlertDialog(
-                          title: Text('Filter Options'),
+                          title: const Text('Advance Search'),
                           content: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               ListTile(
-                                title: Text('Search by Vehicle'),
+                                title:
+                                    const Text('Search by Vehicle & Service'),
                                 onTap: () {
-                                  // Handle search by vehicle
-
+                                  setState(() {
+                                    reController.showCombinedSearch = false;
+                                    reController.showVehicleSearch = true;
+                                    reController.showServiceSearch = true;
+                                    reController.showDateSearch = false;
+                                    reController.showInvoiceSearch = false;
+                                    reController.filterInvoice = '';
+                                    reController.invoiceSearchController
+                                        .clear();
+                                    reController.startDate = null;
+                                    reController.endDate = null;
+                                  });
+                                  Navigator.of(context).pop();
+                                },
+                              ),
+                              ListTile(
+                                title: const Text('Search by Vehicle'),
+                                onTap: () {
                                   setState(() {
                                     reController.showCombinedSearch = false;
                                     reController.showVehicleSearch = true;
@@ -2612,6 +2875,9 @@ class _ReportsScreenState extends State<ReportsScreen>
                                     reController.showDateSearch = false;
                                     reController.showInvoiceSearch = false;
                                     reController.filterService = '';
+                                    reController.filterInvoice = '';
+                                    reController.invoiceSearchController
+                                        .clear();
                                     reController.startDate = null;
                                     reController.endDate = null;
                                   });
@@ -2619,17 +2885,20 @@ class _ReportsScreenState extends State<ReportsScreen>
                                 },
                               ),
                               ListTile(
-                                title: Text('Search by Service'),
+                                title: const Text('Search by Service'),
                                 onTap: () {
-                                  setState(() {});
-                                  // Handle search by service
                                   setState(() {
                                     reController.showCombinedSearch = false;
                                     reController.showVehicleSearch = false;
                                     reController.showServiceSearch = true;
                                     reController.showDateSearch = false;
                                     reController.showInvoiceSearch = false;
+                                    reController.selectedVehicle = null;
+                                    reController.selectedVehicleData = null;
                                     reController.filterVehicle = '';
+                                    reController.filterInvoice = '';
+                                    reController.invoiceSearchController
+                                        .clear();
                                     reController.startDate = null;
                                     reController.endDate = null;
                                   });
@@ -2637,7 +2906,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                 },
                               ),
                               ListTile(
-                                title: Text('Search by Date'),
+                                title: const Text('Search by Date'),
                                 onTap: () {
                                   setState(() {
                                     reController.showCombinedSearch = false;
@@ -2645,15 +2914,19 @@ class _ReportsScreenState extends State<ReportsScreen>
                                     reController.showServiceSearch = false;
                                     reController.showDateSearch = true;
                                     reController.showInvoiceSearch = false;
+                                    reController.selectedVehicle = null;
+                                    reController.selectedVehicleData = null;
                                     reController.filterVehicle = '';
                                     reController.filterService = '';
+                                    reController.filterInvoice = '';
+                                    reController.invoiceSearchController
+                                        .clear();
                                   });
-                                  // Handle search by date
                                   Navigator.of(context).pop();
                                 },
                               ),
                               ListTile(
-                                  title: Text('Search by Invoice'),
+                                  title: const Text('Search by Invoice'),
                                   onTap: () {
                                     setState(() {
                                       reController.showCombinedSearch = false;
@@ -2661,6 +2934,8 @@ class _ReportsScreenState extends State<ReportsScreen>
                                       reController.showServiceSearch = false;
                                       reController.showDateSearch = false;
                                       reController.showInvoiceSearch = true;
+                                      reController.selectedVehicle = null;
+                                      reController.selectedVehicleData = null;
                                       reController.filterVehicle = '';
                                       reController.filterService = '';
                                       reController.startDate = null;
@@ -2669,7 +2944,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                     Navigator.of(context).pop();
                                   }),
                               ListTile(
-                                  title: Text('Search All'),
+                                  title: const Text('Search All'),
                                   onTap: () {
                                     setState(() {
                                       reController.showCombinedSearch = true;
@@ -2677,8 +2952,13 @@ class _ReportsScreenState extends State<ReportsScreen>
                                       reController.showServiceSearch = false;
                                       reController.showDateSearch = false;
                                       reController.showInvoiceSearch = false;
+                                      reController.selectedVehicle = null;
+                                      reController.selectedVehicleData = null;
                                       reController.filterVehicle = '';
                                       reController.filterService = '';
+                                      reController.filterInvoice = '';
+                                      reController.invoiceSearchController
+                                          .clear();
                                       reController.startDate = null;
                                       reController.endDate = null;
                                     });
@@ -2691,35 +2971,49 @@ class _ReportsScreenState extends State<ReportsScreen>
                               onPressed: () {
                                 Navigator.of(context).pop();
                               },
-                              child: Text('Close'),
+                              child: const Text('Close'),
                             ),
                           ],
                         );
                       },
                     );
                   },
+                  icon: Icon(Icons.tune, size: 16.sp, color: kPrimary),
+                  label: Text(
+                    'Advance Search',
+                    style: appStyleUniverse(12, kPrimary, FontWeight.w600),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: kPrimary),
+                    padding:
+                        EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8.r),
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                 ),
               ],
             ),
-            SizedBox(height: 16.h),
+            SizedBox(height: 14.h),
             if (reController.showVehicleSearch ||
-                reController.showCombinedSearch)
+                reController.showCombinedSearch) ...[
               DropdownButtonFormField<String>(
+                key:
+                    ValueKey('search_vehicle_${currentVehicleValue ?? 'none'}'),
                 isExpanded: true,
+                initialValue: currentVehicleValue,
+                decoration: InputDecoration(
+                  labelText: 'Search Vehicle',
+                  labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  prefixIcon: Icon(Icons.local_shipping, color: kPrimary),
+                ),
                 hint: const Text('Select Vehicle'),
-                items: (List<Map<String, dynamic>>.from(
-                        reController.displayVehicles)
-                      ..sort((a, b) => a['vehicleNumber']
-                          .toString()
-                          .toLowerCase()
-                          .compareTo(
-                              b['vehicleNumber'].toString().toLowerCase())))
-                    .map((vehicle) {
-                  // final String myCompany =
-                  //     (vehicle['myCompany'] ?? '').toString().trim();
-                  // final String displayText = myCompany.isNotEmpty
-                  //     ? '${vehicle['vehicleNumber']} (${vehicle['companyName']}) ($myCompany)'
-                  //     : '${vehicle['vehicleNumber']} (${vehicle['companyName']})';
+                items: sortedVehicles.map((vehicle) {
                   final String displayText =
                       '${vehicle['vehicleNumber']} (${vehicle['companyName']})';
                   return DropdownMenuItem<String>(
@@ -2740,10 +3034,50 @@ class _ReportsScreenState extends State<ReportsScreen>
                   });
                 },
               ),
-            SizedBox(height: 16.h),
+              SizedBox(height: 12.h),
+            ],
+            if (reController.showServiceSearch ||
+                reController.showCombinedSearch) ...[
+              DropdownButtonFormField<String>(
+                key:
+                    ValueKey('search_service_${currentServiceValue ?? 'none'}'),
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'Search by Service',
+                  labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  prefixIcon: Icon(Icons.build, color: kPrimary),
+                ),
+                items: serviceNames.map((serviceName) {
+                  return DropdownMenuItem<String>(
+                    value: serviceName,
+                    child: Text(
+                      serviceName,
+                      style: appStyleUniverse(14, kDark, FontWeight.normal),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  );
+                }).toList(),
+                onChanged: (value) {
+                  setState(() {
+                    reController.filterService = value ?? '';
+                  });
+                },
+                initialValue: currentServiceValue,
+                hint: Text(
+                  'Select Service',
+                  style: appStyleUniverse(14, kDark, FontWeight.normal),
+                ),
+              ),
+              SizedBox(height: 12.h),
+            ],
             if (reController.showInvoiceSearch ||
-                reController.showCombinedSearch)
+                reController.showCombinedSearch) ...[
               TextField(
+                controller: reController.invoiceSearchController,
                 decoration: InputDecoration(
                   labelText: 'Search by Invoice',
                   labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
@@ -2758,49 +3092,8 @@ class _ReportsScreenState extends State<ReportsScreen>
                   });
                 },
               ),
-            SizedBox(height: 16.h),
-            if ((reController.showVehicleSearch ||
-                    reController.showCombinedSearch) &&
-                (reController.showServiceSearch || reController.showDateSearch))
-              SizedBox(height: 16.h),
-            if (reController.showServiceSearch ||
-                reController.showCombinedSearch)
-              DropdownButtonFormField<String>(
-                decoration: InputDecoration(
-                  labelText: 'Search by Service',
-                  labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  prefixIcon: Icon(Icons.build, color: kPrimary),
-                ),
-                items: reController.services.map((service) {
-                  return DropdownMenuItem<String>(
-                    value: service['sName'],
-                    child: Text(
-                      service['sName'],
-                      style: appStyleUniverse(14, kDark, FontWeight.normal),
-                    ),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  setState(() {
-                    reController.filterService = value ?? '';
-                  });
-                },
-                value: reController.filterService.isEmpty
-                    ? null
-                    : reController.filterService,
-                hint: Text(
-                  'Select Service',
-                  style: appStyleUniverse(14, kDark, FontWeight.normal),
-                ),
-              ),
-            SizedBox(height: 16.h),
-            if ((reController.showServiceSearch ||
-                    reController.showCombinedSearch) &&
-                reController.showDateSearch)
-              SizedBox(height: 16.h),
+              SizedBox(height: 12.h),
+            ],
             if (reController.showDateSearch ||
                 reController.showCombinedSearch) ...[
               Row(
@@ -2880,11 +3173,93 @@ class _ReportsScreenState extends State<ReportsScreen>
               ),
             ],
             SizedBox(height: 16.h),
-            CustomButton(
-                text: "Clear",
-                onPress: reController.resetFilters,
-                color: kPrimary),
-            SizedBox(height: 16.h),
+            Builder(
+              builder: (context) {
+                final matchCount = reController.getFilteredRecords().length;
+                final hasDraft = reController.hasAnyFilterDraft;
+                return Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: reController.resetFilters,
+                        style: OutlinedButton.styleFrom(
+                          side: BorderSide(color: kPrimary),
+                          padding: EdgeInsets.symmetric(vertical: 12.h),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10.r),
+                          ),
+                        ),
+                        child: Text(
+                          'Clear',
+                          style:
+                              appStyleUniverse(14, kPrimary, FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: 12.w),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          if (!hasDraft) {
+                            showToastMessage(
+                              'Select Filter',
+                              'Please select a vehicle, service, invoice, or date.',
+                              kPrimary,
+                            );
+                            return;
+                          }
+                          if (reController.startDate != null &&
+                              reController.endDate == null) {
+                            showToastMessage(
+                              'Select End Date',
+                              'Please select an end date to apply date filter.',
+                              kPrimary,
+                            );
+                            return;
+                          }
+                          if (reController.endDate != null &&
+                              reController.startDate == null) {
+                            showToastMessage(
+                              'Select Start Date',
+                              'Please select a start date to apply date filter.',
+                              kPrimary,
+                            );
+                            return;
+                          }
+                          FocusScope.of(context).unfocus();
+                          if (_tabController.index != 0) {
+                            _tabController.animateTo(0);
+                          }
+                          reController.enterSearchFocusMode();
+                          if (_scrollController.hasClients) {
+                            _scrollController.animateTo(
+                              0,
+                              duration: const Duration(milliseconds: 250),
+                              curve: Curves.easeOut,
+                            );
+                          }
+                        },
+                        icon: Icon(Icons.search, size: 17.sp, color: kWhite),
+                        label: Text(
+                          'Show $matchCount ${matchCount == 1 ? 'Record' : 'Records'}',
+                          style: appStyleUniverse(14, kWhite, FontWeight.w600),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: kPrimary,
+                          foregroundColor: kWhite,
+                          padding: EdgeInsets.symmetric(vertical: 12.h),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10.r),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+            SizedBox(height: 8.h),
           ],
         ),
       ),
@@ -2939,6 +3314,7 @@ class _ReportsScreenState extends State<ReportsScreen>
   }
 
   GestureDetector buildProfileAvatar(currentUId) {
+    final uid = (currentUId ?? '').toString().trim();
     return GestureDetector(
       onTap: () => Get.to(() => const ProfileScreen(),
           transition: Transition.cupertino,
@@ -2946,91 +3322,383 @@ class _ReportsScreenState extends State<ReportsScreen>
       child: CircleAvatar(
         radius: 19.r,
         backgroundColor: kPrimary,
-        child: StreamBuilder<DocumentSnapshot>(
-          stream: FirebaseFirestore.instance
-              .collection('Users')
-              .doc(currentUId)
-              .snapshots(),
-          builder:
-              (BuildContext context, AsyncSnapshot<DocumentSnapshot> snapshot) {
-            if (snapshot.hasError) {
-              return Text('Error: ${snapshot.error}');
-            }
+        child: uid.isEmpty
+            ? const Icon(Icons.person, color: kWhite)
+            : StreamBuilder<DocumentSnapshot>(
+                stream: FirebaseFirestore.instance
+                    .collection('Users')
+                    .doc(uid)
+                    .snapshots(),
+                builder: (BuildContext context,
+                    AsyncSnapshot<DocumentSnapshot> snapshot) {
+                  if (snapshot.hasError) {
+                    return const Icon(Icons.person, color: kWhite);
+                  }
 
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const CircularProgressIndicator();
-            }
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const CircularProgressIndicator(
+                      color: kWhite,
+                      strokeWidth: 2,
+                    );
+                  }
 
-            final data = snapshot.data!.data() as Map<String, dynamic>;
-            final userPhoto = data['profilePicture'] ?? '';
-            final userName = data['userName'] ?? '';
+                  if (!snapshot.hasData ||
+                      snapshot.data == null ||
+                      !snapshot.data!.exists ||
+                      snapshot.data!.data() == null) {
+                    return const Icon(Icons.person, color: kWhite);
+                  }
 
-            if (userPhoto.isEmpty) {
-              return Text(
-                userName.isNotEmpty ? userName[0] : '',
-                style: kIsWeb
-                    ? TextStyle(color: kWhite)
-                    : appStyle(20, kWhite, FontWeight.w500),
-              );
-            } else {
-              return ClipOval(
-                child: Image.network(
-                  userPhoto,
-                  width: 38.r, // Set appropriate size for the image
-                  height: 35.r,
-                  fit: BoxFit.cover,
-                ),
-              );
-            }
-          },
-        ),
+                  final data = snapshot.data!.data() as Map<String, dynamic>;
+                  final userPhoto = (data['profilePicture'] ?? '').toString();
+                  final userName = (data['userName'] ?? '').toString();
+
+                  if (userPhoto.isEmpty) {
+                    return Text(
+                      userName.isNotEmpty ? userName[0] : '',
+                      style: kIsWeb
+                          ? const TextStyle(color: kWhite)
+                          : appStyle(20, kWhite, FontWeight.w500),
+                    );
+                  } else {
+                    return ClipOval(
+                      child: Image.network(
+                        userPhoto,
+                        width: 38.r, // Set appropriate size for the image
+                        height: 35.r,
+                        fit: BoxFit.cover,
+                      ),
+                    );
+                  }
+                },
+              ),
       ),
     );
   }
 
-  StreamBuilder<QuerySnapshot<Object?>> buildNotificationBadge(currentUId) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('Users')
-          .doc(currentUId)
-          .collection('UserNotifications')
-          .where('isRead', isEqualTo: false)
-          .snapshots(),
-      builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          return Container();
-        }
-        int unreadCount = snapshot.data!.docs.length;
-        return unreadCount > 0
-            ? Badge(
-                backgroundColor: kSecondary,
-                label: Text(unreadCount.toString(),
-                    style: appStyle(12, kWhite, FontWeight.normal)),
-                child: GestureDetector(
-                  onTap: () => Get.to(() =>
-                      CloudNotificationMessageCenter(currentUId: currentUId)),
-                  child: CircleAvatar(
-                      backgroundColor: kPrimary,
-                      radius: 17.r,
-                      child: Icon(Icons.notifications,
-                          size: 25.sp, color: kWhite)),
+  // Top notification helper commented out (moved to floating bottom nav icon)
+  // Widget buildNotificationBadge(currentUId) {
+  //   final uid = (currentUId ?? '').toString().trim();
+  //   if (uid.isEmpty) return const SizedBox.shrink();
+  //
+  //   return StreamBuilder<QuerySnapshot>(
+  //     stream: FirebaseFirestore.instance
+  //         .collection('Users')
+  //         .doc(uid)
+  //         .collection('UserNotifications')
+  //         .where('isRead', isEqualTo: false)
+  //         .snapshots(),
+  //     builder: (context, snapshot) {
+  //       if (!snapshot.hasData || snapshot.data == null) {
+  //         return Container();
+  //       }
+  //       int unreadCount = snapshot.data!.docs.length;
+  //       return unreadCount > 0
+  //           ? Badge(
+  //               backgroundColor: kSecondary,
+  //               label: Text(unreadCount.toString(),
+  //                   style: appStyle(12, kWhite, FontWeight.normal)),
+  //               child: GestureDetector(
+  //                 onTap: () => Get.to(() =>
+  //                     CloudNotificationMessageCenter(currentUId: currentUId)),
+  //                 child: CircleAvatar(
+  //                     backgroundColor: kPrimary,
+  //                     radius: 17.r,
+  //                     child: Icon(Icons.notifications,
+  //                         size: 25.sp, color: kWhite)),
+  //               ),
+  //             )
+  //           : Badge(
+  //               backgroundColor: kSecondary,
+  //               label: Text(unreadCount.toString(),
+  //                   style: appStyle(12, kWhite, FontWeight.normal)),
+  //               child: GestureDetector(
+  //                 onTap: () => Get.to(() =>
+  //                     CloudNotificationMessageCenter(currentUId: currentUId)),
+  //                 child: CircleAvatar(
+  //                     backgroundColor: kPrimary,
+  //                     radius: 17.r,
+  //                     child: Icon(Icons.notifications,
+  //                         size: 25.sp, color: kWhite)),
+  //               ),
+  //             );
+  //     },
+  //   );
+  // }
+
+  Widget _buildActiveFilterBar(
+    BuildContext context,
+    ReportsController reController,
+    int resultCount,
+  ) {
+    final List<Widget> chips = [];
+
+    if (reController.selectedVehicle != null) {
+      final matchedVehicle = reController.displayVehicles.firstWhere(
+        (v) => v['id'] == reController.selectedVehicle,
+        orElse: () => <String, dynamic>{},
+      );
+      final vehLabel =
+          (matchedVehicle['vehicleNumber'] ?? '').toString().trim();
+      chips.add(
+        _buildFilterChip(
+          label: 'Vehicle: ${vehLabel.isNotEmpty ? vehLabel : 'Selected'}',
+          onRemove: () {
+            reController.selectedVehicle = null;
+            reController.selectedVehicleData = null;
+            reController.filterVehicle = '';
+            if (!reController.hasAnyFilterDraft) {
+              reController.resetFilters();
+            } else {
+              reController.update();
+            }
+          },
+        ),
+      );
+    }
+
+    if (reController.filterService.trim().isNotEmpty) {
+      chips.add(
+        _buildFilterChip(
+          label: 'Service: ${reController.filterService.trim()}',
+          backgroundColor: const Color(0xFFFFF176),
+          borderColor: const Color(0xFFFBC02D),
+          onRemove: () {
+            reController.filterService = '';
+            if (!reController.hasAnyFilterDraft) {
+              reController.resetFilters();
+            } else {
+              reController.update();
+            }
+          },
+        ),
+      );
+    }
+
+    if (reController.filterInvoice.trim().isNotEmpty) {
+      chips.add(
+        _buildFilterChip(
+          label: 'Invoice: ${reController.filterInvoice.trim()}',
+          onRemove: () {
+            reController.filterInvoice = '';
+            reController.invoiceSearchController.clear();
+            if (!reController.hasAnyFilterDraft) {
+              reController.resetFilters();
+            } else {
+              reController.update();
+            }
+          },
+        ),
+      );
+    }
+
+    if (reController.startDate != null && reController.endDate != null) {
+      final rangeLabel =
+          '${DateFormat('MM/dd/yy').format(reController.startDate!)} - ${DateFormat('MM/dd/yy').format(reController.endDate!)}';
+      chips.add(
+        _buildFilterChip(
+          label: 'Date: $rangeLabel',
+          onRemove: () {
+            reController.startDate = null;
+            reController.endDate = null;
+            if (!reController.hasAnyFilterDraft) {
+              reController.resetFilters();
+            } else {
+              reController.update();
+            }
+          },
+        ),
+      );
+    }
+
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12.r),
+        border: Border.all(color: kPrimary.withValues(alpha: 0.28)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                decoration: BoxDecoration(
+                  color: kPrimary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(6.r),
                 ),
-              )
-            : Badge(
-                backgroundColor: kSecondary,
-                label: Text(unreadCount.toString(),
-                    style: appStyle(12, kWhite, FontWeight.normal)),
-                child: GestureDetector(
-                  onTap: () => Get.to(() =>
-                      CloudNotificationMessageCenter(currentUId: currentUId)),
-                  child: CircleAvatar(
-                      backgroundColor: kPrimary,
-                      radius: 17.r,
-                      child: Icon(Icons.notifications,
-                          size: 25.sp, color: kWhite)),
+                child: Text(
+                  '$resultCount ${resultCount == 1 ? 'Record' : 'Records'} Found',
+                  style: appStyleUniverse(12, kPrimary, FontWeight.w700),
                 ),
-              );
-      },
+              ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: reController.editActiveFilters,
+                icon: Icon(Icons.tune, size: 15.sp, color: kSecondary),
+                label: Text(
+                  'Edit',
+                  style: appStyleUniverse(12, kSecondary, FontWeight.w600),
+                ),
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              SizedBox(width: 6.w),
+              ElevatedButton.icon(
+                onPressed: reController.resetFilters,
+                icon: Icon(Icons.close, size: 14.sp, color: kWhite),
+                label: Text(
+                  'Clear',
+                  style: appStyleUniverse(12, kWhite, FontWeight.w600),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: kPrimary,
+                  foregroundColor: kWhite,
+                  elevation: 0,
+                  padding:
+                      EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8.r),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (chips.isNotEmpty) ...[
+            SizedBox(height: 8.h),
+            Wrap(
+              spacing: 6.w,
+              runSpacing: 6.h,
+              children: chips,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterChip({
+    required String label,
+    required VoidCallback onRemove,
+    Color? backgroundColor,
+    Color? borderColor,
+  }) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+      decoration: BoxDecoration(
+        color: backgroundColor ?? kLightWhite,
+        borderRadius: BorderRadius.circular(16.r),
+        border: Border.all(
+          color: borderColor ?? kGrayLight.withValues(alpha: 0.7),
+          width: 0.8,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              style: appStyleUniverse(12, kDark, FontWeight.w600),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          SizedBox(width: 4.w),
+          GestureDetector(
+            onTap: onRemove,
+            child: Icon(Icons.cancel, size: 15.sp, color: kDarkGray),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildServicesInfoRow(
+    List<dynamic> services,
+    String activeServiceFilter,
+  ) {
+    final List<String> serviceNames = services
+        .map((service) => (service['serviceName'] ?? '').toString().trim())
+        .where((name) => name.isNotEmpty)
+        .toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+    final String query = activeServiceFilter.trim().toLowerCase();
+    if (query.isEmpty) {
+      return buildInfoRow(Icons.build_outlined, serviceNames.join(", "));
+    }
+
+    final List<InlineSpan> spans = [];
+    for (int i = 0; i < serviceNames.length; i++) {
+      final name = serviceNames[i];
+      final isMatch = name.toLowerCase().contains(query);
+      if (isMatch) {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 2.h),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF176),
+                borderRadius: BorderRadius.circular(5.r),
+                border: Border.all(color: const Color(0xFFFBC02D), width: 0.8),
+              ),
+              child: Text(
+                name,
+                style: appStyleUniverse(14, kDark, FontWeight.w700),
+              ),
+            ),
+          ),
+        );
+      } else {
+        spans.add(
+          TextSpan(
+            text: name,
+            style: appStyleUniverse(16, kDarkGray, FontWeight.w400),
+          ),
+        );
+      }
+      if (i < serviceNames.length - 1) {
+        spans.add(
+          TextSpan(
+            text: ', ',
+            style: appStyleUniverse(16, kDarkGray, FontWeight.w400),
+          ),
+        );
+      }
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(top: 2.h),
+          child: Icon(Icons.build_outlined, size: 20, color: kSecondary),
+        ),
+        SizedBox(width: 8.w),
+        Expanded(
+          child: Text.rich(
+            TextSpan(children: spans),
+            maxLines: 5,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
     );
   }
 
@@ -3124,4 +3792,600 @@ class _ReportsScreenState extends State<ReportsScreen>
   //     );
   //   }
   // }
+}
+
+Future<bool> _confirmLowerReadingDialog(
+  BuildContext context, {
+  required String vehicleLabel,
+  required bool isTruck,
+  required int previousReading,
+  required int enteredReading,
+}) async {
+  final fmt = NumberFormat('#,###');
+  final unit = isTruck ? 'mi' : 'hrs';
+  final result = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogCtx) {
+      return AlertDialog(
+        backgroundColor: kWhite,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18.r),
+        ),
+        titlePadding: EdgeInsets.zero,
+        title: Container(
+          padding: EdgeInsets.symmetric(horizontal: 18.w, vertical: 14.h),
+          decoration: BoxDecoration(
+            color: Colors.amber.shade700,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(18.r)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: kWhite, size: 22.sp),
+              SizedBox(width: 8.w),
+              Expanded(
+                child: Text(
+                  'Confirm Lower Reading',
+                  style: appStyle(16, kWhite, FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'The reading entered for $vehicleLabel is lower than the previous recorded reading.',
+              style: appStyle(13, kDark, FontWeight.w500),
+            ),
+            SizedBox(height: 12.h),
+            Container(
+              padding: EdgeInsets.all(12.r),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                borderRadius: BorderRadius.circular(10.r),
+                border: Border.all(color: Colors.amber.shade200),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Previous Reading:',
+                          style: appStyle(12, kDarkGray, FontWeight.w500)),
+                      Text('${fmt.format(previousReading)} $unit',
+                          style: appStyle(12.5, kDark, FontWeight.w700)),
+                    ],
+                  ),
+                  SizedBox(height: 6.h),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Entered Reading:',
+                          style: appStyle(12, kDarkGray, FontWeight.w500)),
+                      Text('${fmt.format(enteredReading)} $unit',
+                          style: appStyle(
+                              12.5, Colors.amber.shade900, FontWeight.w700)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(height: 10.h),
+            Text(
+              'Please double-check for typos, or confirm if this is an intentional ${isTruck ? "odometer" : "hour-meter"} correction.',
+              style: appStyle(11.5, kGray, FontWeight.w500),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: Text(
+              'Edit Reading',
+              style: appStyle(13, kDarkGray, FontWeight.w600),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.amber.shade700,
+              foregroundColor: kWhite,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10.r),
+              ),
+            ),
+            child: Text(
+              'Confirm Correction',
+              style: appStyle(13, kWhite, FontWeight.w700),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+  return result == true;
+}
+
+class _UpdateMilesHoursDialog extends StatefulWidget {
+  final ReportsController reController;
+  final bool isReminder;
+  final List<Map<String, dynamic>>? dueVehicles;
+  final Future<({bool hasNotifications, bool isTruck})> Function(
+    String vehicleId,
+    Map<String, dynamic> vehicleData,
+    int enteredValue,
+  ) onSaveReading;
+
+  const _UpdateMilesHoursDialog({
+    required this.reController,
+    required this.isReminder,
+    this.dueVehicles,
+    required this.onSaveReading,
+  });
+
+  @override
+  State<_UpdateMilesHoursDialog> createState() =>
+      _UpdateMilesHoursDialogState();
+}
+
+class _UpdateMilesHoursDialogState extends State<_UpdateMilesHoursDialog> {
+  final TextEditingController _readingController = TextEditingController();
+  late final List<Map<String, dynamic>> _sortedVehicles;
+  String? _selectedVehicleId;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _sortedVehicles = [...widget.reController.selectableVehicles]..sort(
+        (a, b) => (a['vehicleNumber'] ?? '')
+            .toString()
+            .toLowerCase()
+            .compareTo((b['vehicleNumber'] ?? '').toString().toLowerCase()));
+
+    _selectedVehicleId = _resolveInitialVehicleId();
+  }
+
+  @override
+  void dispose() {
+    _readingController.dispose();
+    super.dispose();
+  }
+
+  String? _resolveInitialVehicleId() {
+    if (_sortedVehicles.isEmpty) return null;
+
+    if (widget.isReminder &&
+        widget.dueVehicles != null &&
+        widget.dueVehicles!.isNotEmpty) {
+      final eligibleDue = widget.dueVehicles!.firstWhere(
+        (v) =>
+            !widget.reController.isDryVanVehicle(v) &&
+            _sortedVehicles.any((sv) => sv['id'] == v['id']),
+        orElse: () => widget.dueVehicles!.first,
+      );
+      final dueId = eligibleDue['id']?.toString();
+      if (dueId != null && _sortedVehicles.any((v) => v['id'] == dueId)) {
+        return dueId;
+      }
+    }
+
+    final controllerSelected = widget.reController.selectedVehicle;
+    if (controllerSelected != null &&
+        _sortedVehicles.any((v) => v['id'] == controllerSelected)) {
+      return controllerSelected;
+    }
+
+    final firstTrackable = _sortedVehicles.firstWhere(
+      (v) => !widget.reController.isDryVanVehicle(v),
+      orElse: () => _sortedVehicles.first,
+    );
+    return firstTrackable['id']?.toString();
+  }
+
+  Map<String, dynamic>? get _selectedVehicleData {
+    if (_selectedVehicleId == null) return null;
+    for (final v in _sortedVehicles) {
+      if (v['id']?.toString() == _selectedVehicleId) {
+        return v;
+      }
+    }
+    return null;
+  }
+
+  int _extractCurrentReading(Map<String, dynamic>? vehicle, bool isTruck) {
+    if (vehicle == null) return 0;
+    final dynamic raw = isTruck
+        ? (vehicle['currentMiles'] ??
+            vehicle['miles'] ??
+            vehicle['prevMilesValue'])
+        : (vehicle['hoursReading'] ??
+            vehicle['hours'] ??
+            vehicle['prevHoursReadingValue']);
+    final clean =
+        (raw ?? '0').toString().replaceAll(',', '').replaceAll(' ', '').trim();
+    return int.tryParse(clean) ?? double.tryParse(clean)?.toInt() ?? 0;
+  }
+
+  Future<void> _handleSave() async {
+    final vehicle = _selectedVehicleData;
+    final vehicleId = _selectedVehicleId;
+    if (vehicle == null || vehicleId == null) {
+      showToastMessage("Required", "Please select a vehicle", kPrimary);
+      return;
+    }
+
+    if (widget.reController.isDryVanVehicle(vehicle)) {
+      showToastMessage(
+        "Not Applicable",
+        "Dry Van trailers do not require miles or hours readings.",
+        kPrimary,
+      );
+      return;
+    }
+
+    final isTruck = vehicle['vehicleType'] == 'Truck';
+    final rawText =
+        _readingController.text.replaceAll(',', '').replaceAll(' ', '').trim();
+
+    if (rawText.isEmpty) {
+      showToastMessage(
+        "Required",
+        "Please enter current ${isTruck ? 'odometer reading' : 'hours reading'}",
+        kPrimary,
+      );
+      return;
+    }
+
+    final parsedValue =
+        int.tryParse(rawText) ?? double.tryParse(rawText)?.toInt();
+    if (parsedValue == null) {
+      showToastMessage(
+        "Invalid Input",
+        "Please enter a valid number for ${isTruck ? 'miles' : 'hours'}",
+        kPrimary,
+      );
+      return;
+    }
+
+    final int lastReading = _extractCurrentReading(vehicle, isTruck);
+    if (lastReading > 0 && parsedValue < lastReading) {
+      final vehicleLabel =
+          (vehicle['vehicleNumber'] ?? 'this vehicle').toString();
+      final confirmed = await _confirmLowerReadingDialog(
+        context,
+        vehicleLabel: vehicleLabel,
+        isTruck: isTruck,
+        previousReading: lastReading,
+        enteredReading: parsedValue,
+      );
+      if (!confirmed || !mounted) return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      final outcome = await widget.onSaveReading(
+        vehicleId,
+        vehicle,
+        parsedValue,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(outcome);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      showToastMessage(
+        "Error",
+        "Failed to save ${isTruck ? 'miles' : 'hours'}: $e",
+        kPrimary,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vehicle = _selectedVehicleData;
+    final bool isTruck = vehicle?['vehicleType'] == 'Truck';
+    final bool isDryVanTrailer = widget.reController.isDryVanVehicle(vehicle);
+    final int lastReading = _extractCurrentReading(vehicle, isTruck);
+    final String formattedLast = NumberFormat('#,###').format(lastReading);
+    final String? lastDate =
+        widget.reController.getVehicleLastReadingDate(vehicle);
+
+    return Dialog(
+      backgroundColor: kWhite,
+      insetPadding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 24.h),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22.r),
+      ),
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 22.h),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Update Miles / Hours',
+                textAlign: TextAlign.center,
+                style: appStyle(20, kDark, FontWeight.w800),
+              ),
+              SizedBox(height: 5.h),
+              Text(
+                'Keep your maintenance reminders accurate.',
+                textAlign: TextAlign.center,
+                style: appStyle(12.5, kGray, FontWeight.w500),
+              ),
+              SizedBox(height: 18.h),
+              Text(
+                'Vehicle',
+                style: appStyle(13, kDark, FontWeight.w700),
+              ),
+              SizedBox(height: 6.h),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                value: _selectedVehicleId,
+                icon: Icon(
+                  Icons.arrow_drop_down_rounded,
+                  color: kDarkGray,
+                  size: 24.sp,
+                ),
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: kWhite,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12.w,
+                    vertical: 11.h,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10.r),
+                    borderSide: BorderSide(color: Colors.grey.shade300),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10.r),
+                    borderSide: BorderSide(color: Colors.grey.shade300),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10.r),
+                    borderSide: BorderSide(color: kSecondary, width: 1.4),
+                  ),
+                ),
+                items: _sortedVehicles.map((v) {
+                  final bool isAssigned = v['isAssignedToOther'] == true;
+                  final sharedWith = v['sharedWith'] as Map<String, dynamic>?;
+                  final borrower = (sharedWith?['borrowerCompanyName'] ??
+                          sharedWith?['borrowerName'] ??
+                          '')
+                      .toString()
+                      .trim();
+                  final assignedTag = borrower.isNotEmpty
+                      ? ' [Lent to $borrower]'
+                      : ' [Lent Out]';
+                  final String displayText = isAssigned
+                      ? '${v['vehicleNumber']} (${v['companyName']})$assignedTag'
+                      : '${v['vehicleNumber']} (${v['companyName']})';
+
+                  return DropdownMenuItem<String>(
+                    value: v['id']?.toString(),
+                    child: Text(
+                      displayText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: appStyle(13.5, kDark, FontWeight.w600),
+                    ),
+                  );
+                }).toList(),
+                onChanged: _isSaving
+                    ? null
+                    : (value) {
+                        setState(() {
+                          _selectedVehicleId = value;
+                          _readingController.clear();
+                        });
+                      },
+              ),
+              if (vehicle != null && !isDryVanTrailer) ...[
+                SizedBox(height: 12.h),
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 12.w,
+                    vertical: 10.h,
+                  ),
+                  decoration: BoxDecoration(
+                    color: kSecondary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10.r),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.speed_rounded,
+                        color: kSecondary,
+                        size: 19.sp,
+                      ),
+                      SizedBox(width: 8.w),
+                      Flexible(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Last recorded: $formattedLast ${isTruck ? 'mi' : 'hrs'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: appStyle(13.5, kDark, FontWeight.w700),
+                            ),
+                            if (lastDate != null && lastDate.isNotEmpty) ...[
+                              SizedBox(height: 2.h),
+                              Text(
+                                'Last updated: $lastDate',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style:
+                                    appStyle(11.5, kDarkGray, FontWeight.w500),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: 14.h),
+                Text(
+                  isTruck ? 'Current Odometer (mi)' : 'Current Hours (hrs)',
+                  style: appStyle(13, kDark, FontWeight.w700),
+                ),
+                SizedBox(height: 6.h),
+                TextField(
+                  controller: _readingController,
+                  enabled: !_isSaving,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (_) => setState(() {}),
+                  style: appStyle(14, kDark, FontWeight.w600),
+                  decoration: InputDecoration(
+                    hintText: 'Enter current reading',
+                    hintStyle: appStyle(13.5, kGray, FontWeight.w400),
+                    filled: true,
+                    fillColor: kWhite,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12.w,
+                      vertical: 12.h,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10.r),
+                      borderSide: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10.r),
+                      borderSide: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10.r),
+                      borderSide: BorderSide(color: kSecondary, width: 1.4),
+                    ),
+                  ),
+                ),
+                SizedBox(height: 5.h),
+                Text(
+                  "Enter the total reading, not today's usage.",
+                  style: appStyle(11, kGray, FontWeight.w500),
+                ),
+                Builder(builder: (context) {
+                  final rawLive = _readingController.text
+                      .replaceAll(',', '')
+                      .replaceAll(' ', '')
+                      .trim();
+                  final liveVal = int.tryParse(rawLive) ??
+                      double.tryParse(rawLive)?.toInt();
+                  if (lastReading <= 0 ||
+                      liveVal == null ||
+                      liveVal >= lastReading) {
+                    return const SizedBox.shrink();
+                  }
+                  final unit = isTruck ? 'mi' : 'hrs';
+                  return Container(
+                    margin: EdgeInsets.only(top: 10.h),
+                    padding:
+                        EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade50,
+                      borderRadius: BorderRadius.circular(10.r),
+                      border: Border.all(color: Colors.amber.shade400),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.warning_amber_rounded,
+                            color: Colors.amber.shade800, size: 17.sp),
+                        SizedBox(width: 6.w),
+                        Expanded(
+                          child: Text(
+                            "Warning: Entered reading (${NumberFormat('#,###').format(liveVal)} $unit) is lower than the previous reading ($formattedLast $unit). You will be asked to confirm this correction before saving.",
+                            style: appStyle(
+                                11, Colors.amber.shade900, FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                SizedBox(height: 16.h),
+                SizedBox(
+                  height: 46.h,
+                  child: ElevatedButton(
+                    onPressed: _isSaving ? null : _handleSave,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kSecondary,
+                      foregroundColor: kWhite,
+                      disabledBackgroundColor:
+                          kSecondary.withValues(alpha: 0.6),
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10.r),
+                      ),
+                    ),
+                    child: _isSaving
+                        ? SizedBox(
+                            height: 20.w,
+                            width: 20.w,
+                            child: const CircularProgressIndicator(
+                              color: kWhite,
+                              strokeWidth: 2.2,
+                            ),
+                          )
+                        : Text(
+                            'Save Reading',
+                            style: appStyle(15, kWhite, FontWeight.w700),
+                          ),
+                  ),
+                ),
+              ] else if (vehicle != null && isDryVanTrailer) ...[
+                SizedBox(height: 12.h),
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 12.w,
+                    vertical: 10.h,
+                  ),
+                  decoration: BoxDecoration(
+                    color: kOffWhite,
+                    borderRadius: BorderRadius.circular(10.r),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: Text(
+                    'Dry Van trailers do not require miles/hours reading. Please select another vehicle.',
+                    textAlign: TextAlign.center,
+                    style: appStyle(12, kDarkGray, FontWeight.w500),
+                  ),
+                ),
+                SizedBox(height: 12.h),
+              ],
+              if (widget.isReminder) ...[
+                SizedBox(height: 6.h),
+                TextButton(
+                  onPressed:
+                      _isSaving ? null : () => Navigator.of(context).pop(),
+                  child: Text(
+                    'Skip Today',
+                    style: appStyle(14.5, kPrimary, FontWeight.w700),
+                  ),
+                ),
+              ] else
+                SizedBox(height: 12.h),
+              Text(
+                'You can update miles / hours anytime.',
+                textAlign: TextAlign.center,
+                style: appStyle(11, kGray, FontWeight.w400),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

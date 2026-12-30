@@ -331,7 +331,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:regal_service_d_app/services/notification_navigation_service.dart';
 
 class PushNotification {
   static final FirebaseMessaging _firebaseMessaging =
@@ -375,8 +374,24 @@ class PushNotification {
       provisional: false,
     );
 
+    // Allow iOS to show banners and play sound in foreground
+    await _firebaseMessaging.setForegroundNotificationPresentationOptions(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+
     String? fcmToken;
     try {
+      if (Platform.isIOS) {
+        String? apnsToken = await _firebaseMessaging.getAPNSToken();
+        int retry = 0;
+        while (apnsToken == null && retry < 6) {
+          await Future.delayed(const Duration(milliseconds: 500));
+          apnsToken = await _firebaseMessaging.getAPNSToken();
+          retry++;
+        }
+      }
       fcmToken = await _firebaseMessaging.getToken();
       log("Device Token: $fcmToken");
     } catch (e) {
@@ -502,10 +517,9 @@ class PushNotification {
     }
   }
 
-  @pragma('vm:entry-point')
   static void onNotificationTap(NotificationResponse notificationResponse) {
     log("Tapped on notification: ${notificationResponse.payload}");
-    NotificationNavigationService.openNotificationCenter();
+    // Implement navigation or other actions here based on payload
   }
 
   static Future<void> showNewJobNotification({
@@ -527,7 +541,7 @@ class PushNotification {
 
     final DarwinNotificationDetails iOSNotificationDetails =
         DarwinNotificationDetails(
-      sound: 'new_job_sound.mp3',
+      sound: 'default_sound.mp3',
       presentAlert: true,
       presentBadge: true,
       presentSound: true,

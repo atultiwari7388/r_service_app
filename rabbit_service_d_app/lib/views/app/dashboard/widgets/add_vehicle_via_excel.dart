@@ -5,7 +5,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -169,7 +168,7 @@ class _AddVehicleViaExcelScreenState extends State<AddVehicleViaExcelScreen> {
         }
       } else if (vehicleType == 'Trailer') {
         // Set default values for trailer if not provided
-        data['hoursReading'] = data['hoursReading']?.toString() ?? '0';
+        data['hoursReading'] = data['hoursReading']?.toString() ?? '1000';
         data['dot'] = data['dot']?.toString() ?? 'RB123';
         data['iccms'] = data['iccms']?.toString() ?? 'RB123';
 
@@ -281,12 +280,12 @@ class _AddVehicleViaExcelScreenState extends State<AddVehicleViaExcelScreen> {
           'prevMilesValue': '',
           'firstTimeMiles': '',
           'oilChangeDate': oilChangeDateStr,
-          'hoursReading': data['hoursReading']?.toString() ?? '0',
-          'prevHoursReadingValue': data['hoursReading']?.toString() ?? '0',
+          'hoursReading': data['hoursReading']?.toString() ?? '1000',
+          'prevHoursReadingValue': data['hoursReading']?.toString() ?? '1000',
           'hoursReadingArray': [
             {
               "hours": int.parse(
-                  data['hoursReading']?.toString() ?? 0.toString()),
+                  data['hoursReading']?.toString() ?? 1000.toString()),
               "date": DateTime.now().toIso8601String()
             }
           ],
@@ -480,53 +479,52 @@ class _AddVehicleViaExcelScreenState extends State<AddVehicleViaExcelScreen> {
                         SizedBox(height: 5.h),
                         Divider(),
                         SizedBox(height: 5.h),
-                        CustomButton(
-                          text: "Select Excel File",
-                          onPress: () async {
-                            FilePickerResult? result =
-                                await FilePicker.pickFiles(
-                              type: FileType.custom,
-                              allowedExtensions: ['xlsx'],
-                            );
+                        // CustomButton(
+                        //   text: "Select Excel File",
+                        //   onPress: () async {
+                        //     final files = await FilePicker.pickFiles(
+                        //       type: FileType.custom,
+                        //       allowedExtensions: ['xlsx'],
+                        //     );
 
-                            if (result != null) {
-                              setState(() => isParsing = true);
-                              try {
-                                String filePath = result.files.single.path!;
-                                var bytes = File(filePath).readAsBytesSync();
-                                var excel = Excel.decodeBytes(bytes);
-                                var sheet =
-                                    excel.tables[excel.tables.keys.first]!;
+                        //     if (files.isNotEmpty && files.first.path != null) {
+                        //       setState(() => isParsing = true);
+                        //       try {
+                        //         String filePath = files.first.path!;
+                        //         var bytes = File(filePath).readAsBytesSync();
+                        //         var excel = Excel.decodeBytes(bytes);
+                        //         var sheet =
+                        //             excel.tables[excel.tables.keys.first]!;
 
-                                List<String?> headers = sheet.rows[0]
-                                    .map((cell) => cell?.value.toString())
-                                    .toList();
+                        //         List<String?> headers = sheet.rows[0]
+                        //             .map((cell) => cell?.value.toString())
+                        //             .toList();
 
-                                List<Map<String, dynamic>> data = [];
-                                for (int i = 1; i < sheet.rows.length; i++) {
-                                  var row = sheet.rows[i];
-                                  Map<String, dynamic> rowData = {};
-                                  for (int j = 0; j < headers.length; j++) {
-                                    rowData[headers[j]!] =
-                                        row[j]?.value?.toString() ?? '';
-                                  }
-                                  data.add(rowData);
-                                }
+                        //         List<Map<String, dynamic>> data = [];
+                        //         for (int i = 1; i < sheet.rows.length; i++) {
+                        //           var row = sheet.rows[i];
+                        //           Map<String, dynamic> rowData = {};
+                        //           for (int j = 0; j < headers.length; j++) {
+                        //             rowData[headers[j]!] =
+                        //                 row[j]?.value?.toString() ?? '';
+                        //           }
+                        //           data.add(rowData);
+                        //         }
 
-                                setState(() {
-                                  excelData = data;
-                                  _isBtnEnable = data.isNotEmpty;
-                                  isParsing = false;
-                                });
-                              } catch (e) {
-                                setState(() => isParsing = false);
-                                showToastMessage('Error',
-                                    'Failed to parse Excel file: $e', kRed);
-                              }
-                            }
-                          },
-                          color: kSecondary,
-                        ),
+                        //         setState(() {
+                        //           excelData = data;
+                        //           _isBtnEnable = data.isNotEmpty;
+                        //           isParsing = false;
+                        //         });
+                        //       } catch (e) {
+                        //         setState(() => isParsing = false);
+                        //         showToastMessage('Error',
+                        //             'Failed to parse Excel file: $e', kRed);
+                        //       }
+                        //     }
+                        //   },
+                        //   color: kSecondary,
+                        // ),
                       ],
                     ),
                   ),

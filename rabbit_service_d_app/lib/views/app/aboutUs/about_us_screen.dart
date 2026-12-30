@@ -35,6 +35,7 @@ class AboutUsScreen extends StatelessWidget {
           } else {
             // Show the description from Firestore
             return SingleChildScrollView(
+              physics: BouncingScrollPhysics(),
               child: Padding(
                 padding: kIsWeb ? EdgeInsets.all(60) : EdgeInsets.all(16.0),
                 child: Text(

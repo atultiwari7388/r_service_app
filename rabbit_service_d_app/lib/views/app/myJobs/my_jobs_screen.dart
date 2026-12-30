@@ -8,7 +8,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:regal_service_d_app/controllers/dashboard_controller.dart';
 import 'package:regal_service_d_app/views/app/auth/login_screen.dart';
-import 'package:regal_service_d_app/views/app/cloudNotiMsg/cloud_noti_msg.dart';
+// import 'package:regal_service_d_app/views/app/cloudNotiMsg/cloud_noti_msg.dart';
 import 'package:regal_service_d_app/views/app/myJobs/widgets/my_jobs_card.dart';
 import '../../../utils/app_styles.dart';
 import '../../../utils/constants.dart';
@@ -172,52 +172,53 @@ class _MyJobsScreenState extends State<MyJobsScreen> {
         actions: currentUser == null
             ? []
             : [
-                StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('Users')
-                      .doc(currentUId)
-                      .collection('UserNotifications')
-                      .where('isRead', isEqualTo: false)
-                      .snapshots(),
-                  builder: (context, snapshot) {
-                    if (!snapshot.hasData) {
-                      return Container();
-                    }
-                    int unreadCount = snapshot.data!.docs.length;
-                    return unreadCount > 0
-                        ? Badge(
-                            backgroundColor: kSecondary,
-                            label: Text(unreadCount.toString(),
-                                style: appStyle(12, kWhite, FontWeight.normal)),
-                            child: GestureDetector(
-                              onTap: () => Get.to(() =>
-                                  CloudNotificationMessageCenter(
-                                      currentUId: currentUId)),
-                              child: CircleAvatar(
-                                  backgroundColor: kPrimary,
-                                  radius: 17.r,
-                                  child: Icon(Icons.notifications,
-                                      size: 25.sp, color: kWhite)),
-                            ),
-                          )
-                        : Badge(
-                            backgroundColor: kSecondary,
-                            label: Text(unreadCount.toString(),
-                                style: appStyle(12, kWhite, FontWeight.normal)),
-                            child: GestureDetector(
-                              onTap: () => Get.to(() =>
-                                  CloudNotificationMessageCenter(
-                                      currentUId: currentUId)),
-                              child: CircleAvatar(
-                                  backgroundColor: kPrimary,
-                                  radius: 17.r,
-                                  child: Icon(Icons.notifications,
-                                      size: 25.sp, color: kWhite)),
-                            ),
-                          );
-                  },
-                ),
-                SizedBox(width: 10.w),
+                // Top notification icon moved to floating bottom navigation bar
+                // StreamBuilder<QuerySnapshot>(
+                //   stream: FirebaseFirestore.instance
+                //       .collection('Users')
+                //       .doc(currentUId)
+                //       .collection('UserNotifications')
+                //       .where('isRead', isEqualTo: false)
+                //       .snapshots(),
+                //   builder: (context, snapshot) {
+                //     if (!snapshot.hasData) {
+                //       return Container();
+                //     }
+                //     int unreadCount = snapshot.data!.docs.length;
+                //     return unreadCount > 0
+                //         ? Badge(
+                //             backgroundColor: kSecondary,
+                //             label: Text(unreadCount.toString(),
+                //                 style: appStyle(12, kWhite, FontWeight.normal)),
+                //             child: GestureDetector(
+                //               onTap: () => Get.to(() =>
+                //                   CloudNotificationMessageCenter(
+                //                       currentUId: currentUId)),
+                //               child: CircleAvatar(
+                //                   backgroundColor: kPrimary,
+                //                   radius: 17.r,
+                //                   child: Icon(Icons.notifications,
+                //                       size: 25.sp, color: kWhite)),
+                //             ),
+                //           )
+                //         : Badge(
+                //             backgroundColor: kSecondary,
+                //             label: Text(unreadCount.toString(),
+                //                 style: appStyle(12, kWhite, FontWeight.normal)),
+                //             child: GestureDetector(
+                //               onTap: () => Get.to(() =>
+                //                   CloudNotificationMessageCenter(
+                //                       currentUId: currentUId)),
+                //               child: CircleAvatar(
+                //                   backgroundColor: kPrimary,
+                //                   radius: 17.r,
+                //                   child: Icon(Icons.notifications,
+                //                       size: 25.sp, color: kWhite)),
+                //             ),
+                //           );
+                //   },
+                // ),
+                // SizedBox(width: 10.w),
                 GestureDetector(
                   onTap: () => Get.to(() => const ProfileScreen(),
                       transition: Transition.cupertino,
@@ -241,10 +242,18 @@ class _MyJobsScreenState extends State<MyJobsScreen> {
                           return const CircularProgressIndicator();
                         }
 
+                        if (!snapshot.hasData ||
+                            snapshot.data == null ||
+                            !snapshot.data!.exists ||
+                            snapshot.data!.data() == null) {
+                          return const Icon(Icons.person, color: kWhite);
+                        }
+
                         final data =
                             snapshot.data!.data() as Map<String, dynamic>;
-                        final userPhoto = data['profilePicture'] ?? '';
-                        final userName = data['userName'] ?? '';
+                        final userPhoto =
+                            (data['profilePicture'] ?? '').toString();
+                        final userName = (data['userName'] ?? '').toString();
 
                         if (userPhoto.isEmpty) {
                           return Text(
@@ -403,11 +412,11 @@ class _MyJobsScreenState extends State<MyJobsScreen> {
                                 dateTime: orderDateTime,
                                 onButtonTap: () {
                                   Get.to(() => RequestsScreen(
-                                        serviceName: (liveJob[
-                                                    "selectedService"] ??
-                                                job["selectedService"] ??
-                                                "")
-                                            .toString(),
+                                        serviceName:
+                                            (liveJob["selectedService"] ??
+                                                    job["selectedService"] ??
+                                                    "")
+                                                .toString(),
                                         id: orderId,
                                         companyAndVehicleName:
                                             "${liveJob["companyName"] ?? job["companyName"]} (${vehicleNumber})",
@@ -504,9 +513,12 @@ class _MyJobsScreenState extends State<MyJobsScreen> {
         await historyDoc.set(data);
       }
 
-      final jobSnap = await FirebaseFirestore.instance.collection('jobs').doc(jobId).get();
+      final jobSnap =
+          await FirebaseFirestore.instance.collection('jobs').doc(jobId).get();
       final creatorId = jobSnap.data()?['userId']?.toString();
-      if (creatorId != null && creatorId.isNotEmpty && creatorId != _effectiveUserId) {
+      if (creatorId != null &&
+          creatorId.isNotEmpty &&
+          creatorId != _effectiveUserId) {
         DocumentReference creatorHistoryDoc = FirebaseFirestore.instance
             .collection("Users")
             .doc(creatorId)
@@ -522,7 +534,7 @@ class _MyJobsScreenState extends State<MyJobsScreen> {
         nearByDistance = newDistance;
       });
 
-      Get.snackbar("Success", "Nearby distance updated to $newDistance km.",
+      Get.snackbar("Success", "Nearby distance updated to $newDistance miles.",
           snackPosition: SnackPosition.BOTTOM,
           backgroundColor: Colors.green,
           colorText: Colors.white);
@@ -615,7 +627,9 @@ class _MyJobsScreenState extends State<MyJobsScreen> {
           .update(data);
 
       final creatorId = jobData?['userId']?.toString();
-      if (creatorId != null && creatorId.isNotEmpty && creatorId != _effectiveUserId) {
+      if (creatorId != null &&
+          creatorId.isNotEmpty &&
+          creatorId != _effectiveUserId) {
         final creatorHistoryRef = FirebaseFirestore.instance
             .collection('Users')
             .doc(creatorId)

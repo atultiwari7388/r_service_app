@@ -1,5 +1,4 @@
 import 'dart:developer';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -40,10 +39,15 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   String? _normalizeCountry(String country) {
     if (country.trim().isEmpty) return null;
     final lower = country.trim().toLowerCase();
-    if (lower == 'usa' || lower == 'us' || lower == 'united states') return 'USA';
+    if (lower == 'usa' || lower == 'us' || lower == 'united states')
+      return 'USA';
     if (lower == 'canada' || lower == 'ca') return 'Canada';
     if (lower == 'mexico' || lower == 'mx') return 'Mexico';
-    if (lower == 'uk' || lower == 'england' || lower == 'united kingdom' || lower == 'great britain' || lower == 'gb') return 'UK';
+    if (lower == 'uk' ||
+        lower == 'england' ||
+        lower == 'united kingdom' ||
+        lower == 'great britain' ||
+        lower == 'gb') return 'UK';
     if (lower == 'australia' || lower == 'au') return 'Australia';
     if (_countries.contains(country)) return country;
     return 'USA';
@@ -275,7 +279,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                       ),
                       child: DropdownButtonFormField<String>(
                         isExpanded: true,
-                        value: _normalizeCountry(controller.countryController.text),
+                        value: _normalizeCountry(
+                            controller.countryController.text),
                         hint: Text(
                           "Select your country*",
                           style: appStyle(14, kGrayLight, FontWeight.normal),
@@ -576,7 +581,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                             style: appStyle(14, kDark, FontWeight.w500)),
                         SizedBox(width: 5.w),
                         GestureDetector(
-                          onTap: () => Get.to(() => LoginScreen()),
+                          onTap: () => Get.off(() => const LoginScreen()),
                           child: ReusableText(
                               text: "Login",
                               style: appStyle(14, kPrimary, FontWeight.bold)),
@@ -795,9 +800,6 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   @override
   void dispose() {
-    if (Get.isRegistered<AuthController>()) {
-      Get.find<AuthController>().clearAllControllers();
-    }
     super.dispose();
   }
 }

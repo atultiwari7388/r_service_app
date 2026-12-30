@@ -1,8 +1,5 @@
 import 'dart:developer';
-import 'package:android_id/android_id.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_vector_icons/flutter_vector_icons.dart';
@@ -17,8 +14,6 @@ import 'package:regal_service_d_app/widgets/reusable_text.dart';
 import '../../../utils/show_toast_msg.dart';
 import '../../../widgets/text_field.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:device_info_plus/device_info_plus.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -32,99 +27,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _firestore = FirebaseFirestore.instance;
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passController = TextEditingController();
-  final DeviceInfoPlugin deviceInfoPlugin = DeviceInfoPlugin();
-  String? deviceId;
-  String? fcmToken;
-
-  @override
-  void initState() {
-    super.initState();
-    _getDeviceInfo();
-    _getFcmToken();
-  }
-
-  // Future<void> _getDeviceInfo() async {
-  //   if (defaultTargetPlatform == TargetPlatform.android) {
-  //     AndroidDeviceInfo androidInfo = await deviceInfoPlugin.androidInfo;
-  //     deviceId = androidInfo.id;
-  //     log("DeviceId: $deviceId");
-  //   } else if (defaultTargetPlatform == TargetPlatform.iOS) {
-  //     IosDeviceInfo iosInfo = await deviceInfoPlugin.iosInfo;
-  //     deviceId = iosInfo.identifierForVendor;
-  //   }
-  // }
-
-  Future<void> _getDeviceInfo() async {
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      final androidIdPlugin = AndroidId();
-      deviceId = await androidIdPlugin.getId(); // ✅ true ANDROID_ID
-      print("DeviceId: $deviceId");
-    } else if (defaultTargetPlatform == TargetPlatform.iOS) {
-      final iosInfo = await deviceInfoPlugin.iosInfo;
-      deviceId = iosInfo.identifierForVendor;
-      print("DeviceId: $deviceId");
-    }
-  }
-
-  Future<void> _getFcmToken() async {
-    fcmToken = await FirebaseMessaging.instance.getToken();
-  }
-
-  Future<bool> _checkDeviceAuthorization(String userId) async {
-    if (deviceId == null) return false;
-
-    try {
-      final userDoc = await FirebaseFirestore.instance
-          .collection('Users')
-          .doc(userId)
-          .get();
-
-      if (userDoc.exists) {
-        final data = userDoc.data();
-        final authorizedDeviceId = data?['currentDeviceId'];
-        final bool isMultiDeEnable = data?['isMultiDeEnable'] == true;
-
-        // If no device is registered yet, update with current device and allow login
-        if (authorizedDeviceId == null) {
-          // Update the user document with current device info
-          await FirebaseFirestore.instance
-              .collection('Users')
-              .doc(userId)
-              .update({
-            'currentDeviceId': deviceId,
-            'lastLogin': FieldValue.serverTimestamp(),
-          });
-          return true;
-        }
-
-        // If multi-device access is enabled, allow login
-        if (isMultiDeEnable) {
-          return true;
-        }
-
-        // Check if this device is the authorized one
-        return authorizedDeviceId == deviceId;
-      }
-      return false;
-    } catch (e) {
-      log("Error checking device authorization: $e");
-      return false;
-    }
-  }
-
-  // Add this method to update device info
-  Future<void> _updateDeviceInfo(String userId) async {
-    try {
-      await _firestore.collection('Users').doc(userId).update({
-        'fcmToken': fcmToken,
-        'currentDeviceId': deviceId,
-        'lastLogin': FieldValue.serverTimestamp(),
-      });
-      log('Device info updated in Users collection');
-    } catch (error) {
-      log('Error updating device info in Users collection: $error');
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -214,11 +116,15 @@ class _LoginScreenState extends State<LoginScreen> {
                 // Form Container
                 Align(
                   alignment: Alignment.bottomCenter,
-                  child: Container(
-                    height: MediaQuery.of(context).size.height / 1.9,
-                    padding:
-                        EdgeInsets.symmetric(horizontal: 30.w, vertical: 20.h),
-                    child: buildForm(controller),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: MediaQuery.of(context).size.height / 1.9,
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: 30.w, vertical: 20.h),
+                      child: buildForm(controller),
+                    ),
                   ),
                 ),
               ],
@@ -229,19 +135,135 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Widget _buildLoginStatusBanner(AuthController controller) {
+    final String? bannerMsg = controller.loginBannerMessage;
+    final String? pendingEmail = controller.pendingVerificationEmail;
+
+    if (bannerMsg != null && bannerMsg.trim().isNotEmpty) {
+      final bool isWarning = controller.isLoginBannerWarning;
+      final Color bgColor =
+          isWarning ? const Color(0xFFFFF7ED) : const Color(0xFFFEF2F2);
+      final Color borderColor =
+          isWarning ? const Color(0xFFFED7AA) : const Color(0xFFFECACA);
+      final Color textColor =
+          isWarning ? const Color(0xFF9A3412) : const Color(0xFFB91C1C);
+      final Color iconColor =
+          isWarning ? const Color(0xFFEA580C) : const Color(0xFFEF4444);
+
+      return Container(
+        width: double.infinity,
+        margin: EdgeInsets.only(bottom: 16.h),
+        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 11.h),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(10.r),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              isWarning
+                  ? Icons.mark_email_unread_outlined
+                  : Icons.error_outline_rounded,
+              color: iconColor,
+              size: 18.sp,
+            ),
+            SizedBox(width: 8.w),
+            Expanded(
+              child: Text(
+                bannerMsg,
+                style: appStyle(12, textColor, FontWeight.w500),
+              ),
+            ),
+            GestureDetector(
+              onTap: () => controller.clearLoginBanner(),
+              child: Icon(Icons.close, size: 16.sp, color: iconColor),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (pendingEmail != null && pendingEmail.trim().isNotEmpty) {
+      return Container(
+        width: double.infinity,
+        margin: EdgeInsets.only(bottom: 16.h),
+        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 11.h),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0FDF4),
+          borderRadius: BorderRadius.circular(10.r),
+          border: Border.all(color: const Color(0xFFBBF7D0)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.mark_email_read_outlined,
+              color: const Color(0xFF16A34A),
+              size: 18.sp,
+            ),
+            SizedBox(width: 8.w),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Verify Your Email",
+                    style: appStyle(
+                      12,
+                      const Color(0xFF166534),
+                      FontWeight.bold,
+                    ),
+                  ),
+                  SizedBox(height: 2.h),
+                  Text(
+                    "A verification link has been sent to $pendingEmail. Please verify your email (check Inbox or Spam) before logging in.",
+                    style: appStyle(
+                      11,
+                      const Color(0xFF166534),
+                      FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            GestureDetector(
+              onTap: () =>
+                  controller.clearLoginBanner(clearPendingVerification: true),
+              child: Icon(
+                Icons.close,
+                size: 16.sp,
+                color: const Color(0xFF16A34A),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+
   /// Builds the login form
   Widget buildForm(AuthController controller) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
+        _buildLoginStatusBanner(controller),
         // Email Field
         buildTextFieldInputWidget(
           "Email ID",
           TextInputType.emailAddress,
           _emailController,
           MaterialCommunityIcons.email,
+          onChanged: (_) {
+            if (controller.loginBannerMessage != null) {
+              controller.clearLoginBanner();
+            }
+          },
           validator: (value) {
-            if (value == null || !GetUtils.isEmail(value)) {
+            if (value == null || !GetUtils.isEmail(value.trim())) {
               return "Please enter a valid email";
             }
             return null;
@@ -255,6 +277,11 @@ class _LoginScreenState extends State<LoginScreen> {
           _passController,
           MaterialCommunityIcons.security,
           isPass: true,
+          onChanged: (_) {
+            if (controller.loginBannerMessage != null) {
+              controller.clearLoginBanner();
+            }
+          },
           validator: (value) {
             if (value == null || value.length < 6) {
               return "Password must be at least 6 characters";
@@ -312,20 +339,28 @@ class _LoginScreenState extends State<LoginScreen> {
               : () async {
                   if (_formKey.currentState != null &&
                       _formKey.currentState!.validate()) {
-                    // First, delete the anonymous user from firestore if exists
-                    final prefs = await SharedPreferences.getInstance();
-                    final userId = prefs.getString('an_user_id');
+                    // First, clean up any anonymous user doc safely
+                    try {
+                      final prefs = await SharedPreferences.getInstance();
+                      final userId = prefs.getString('an_user_id');
 
-                    if (userId != null) {
-                      await _firestore.collection('Users').doc(userId).delete();
-                      await prefs.remove('an_user_id');
-                      log("Anonymous user $userId deleted from Firestore");
+                      if (userId != null) {
+                        await _firestore
+                            .collection('Users')
+                            .doc(userId)
+                            .delete();
+                        await prefs.remove('an_user_id');
+                        log("Anonymous user $userId deleted from Firestore");
+                      }
+                    } catch (e) {
+                      log("Anonymous user cleanup skipped: $e");
                     }
 
-                    // Sign in with email and password
-                    final user = await controller.signInWithEmailAndPassword(
-                      _emailController.text.toString(),
-                      _passController.text.toString(),
+                    // Sign in with trimmed email and exact password
+                    await controller.signInWithEmailAndPassword(
+                      _emailController.text.trim(),
+                      _passController.text,
+                      context: context,
                     );
                   } else {
                     showToastMessage(
@@ -374,6 +409,7 @@ class _LoginScreenState extends State<LoginScreen> {
     TextEditingController controller,
     IconData icon, {
     bool isPass = false,
+    ValueChanged<String>? onChanged,
     String? Function(String?)? validator,
   }) {
     return TextFieldInputWidget(
@@ -382,16 +418,15 @@ class _LoginScreenState extends State<LoginScreen> {
       textEditingController: controller,
       icon: icon,
       isPass: isPass,
+      onChanged: onChanged,
       validator: validator,
     );
   }
 
   @override
   void dispose() {
-    // TODO: implement dispose
-    super.dispose();
     _emailController.dispose();
     _passController.dispose();
-    _formKey.currentState?.dispose();
+    super.dispose();
   }
 }

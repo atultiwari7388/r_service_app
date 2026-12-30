@@ -1,16 +1,13 @@
 import 'dart:convert';
 import 'dart:developer';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:location/location.dart';
 import 'package:http/http.dart' as http;
 import 'package:regal_service_d_app/utils/constants.dart';
-import 'package:regal_service_d_app/widgets/custom_button.dart';
-import '../../../utils/show_toast_msg.dart';
 import '../../../utils/app_styles.dart';
+import '../../../utils/show_toast_msg.dart';
 import '../../../widgets/reusable_text.dart';
 import 'select_location_from_map.dart';
 
@@ -19,213 +16,116 @@ class AddressManagementScreen extends StatefulWidget {
   final double userLng;
   final String currentUId;
 
-  const AddressManagementScreen(
-      {super.key,
-      required this.userLat,
-      required this.userLng,
-      required this.currentUId});
+  const AddressManagementScreen({
+    super.key,
+    required this.userLat,
+    required this.userLng,
+    required this.currentUId,
+  });
 
   @override
-  _AddressManagementScreenState createState() =>
+  State<AddressManagementScreen> createState() =>
       _AddressManagementScreenState();
 }
 
 class _AddressManagementScreenState extends State<AddressManagementScreen> {
-  // final String currentUId = FirebaseAuth.instance.currentUser!.uid;
+  bool _isSelecting = false;
 
-  final TextEditingController _addressController = TextEditingController();
-  LocationData? currentLocation;
-  String selectedAddressType = "Home";
-  double? selectedLat;
-  double? selectedLng;
-  Map<String, dynamic>? selectedAddress;
-  // late String googleMapApiKey;
-  bool isApiKeyLoading = false;
-  String selectedId = "";
-
-  @override
-  void initState() {
-    super.initState();
-    getCurrentLocation();
-  }
-
-  Future<void> getCurrentLocation() async {
-    Location location = Location();
-
-    bool _serviceEnabled;
-    PermissionStatus _permissionGranted;
-    LocationData _locationData;
-
-    _serviceEnabled = await location.serviceEnabled();
-    if (!_serviceEnabled) {
-      _serviceEnabled = await location.requestService();
-      if (!_serviceEnabled) {
-        return;
-      }
-    }
-
-    _permissionGranted = await location.hasPermission();
-    if (_permissionGranted == PermissionStatus.denied) {
-      _permissionGranted = await location.requestPermission();
-      if (_permissionGranted != PermissionStatus.granted) {
-        return;
-      }
-    }
-
-    _locationData = await location.getLocation();
-    setState(() {
-      currentLocation = _locationData;
-    });
-  }
-
-  Future<void> selectAddressFromMap() async {
-    LatLng? selectedLocation = await Navigator.of(context).push(
+  Future<void> _openMapLocationPicker() async {
+    final result = await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => SelectLocationScreen(
           userLat: widget.userLat,
           userLng: widget.userLng,
+          returnPlaceDetails: true,
+          currentUId: widget.currentUId,
         ),
       ),
     );
 
-    if (selectedLocation != null) {
-      setState(() {
-        selectedLat = selectedLocation.latitude;
-        selectedLng = selectedLocation.longitude;
-      });
-      String address = await getAddressFromLatLng(selectedLat!, selectedLng!);
-      setState(() {
-        _addressController.text = address;
-      });
+    if (!mounted || result == null) return;
+
+    if (result is Map) {
+      final LatLng? pickedLatLng = result['latLng'] as LatLng?;
+      final String addr = (result['address'] ?? '').toString().trim();
+      if (pickedLatLng != null && addr.isNotEmpty) {
+        Navigator.of(context).pop({
+          'address': addr,
+          'addressType': result['addressType'] ?? 'Yard-1',
+          'saved': result['saved'] == true,
+          'location': {
+            'latitude': pickedLatLng.latitude,
+            'longitude': pickedLatLng.longitude,
+          },
+        });
+      }
     }
   }
 
-  Future<void> saveAddress() async {
-    // String userId = FirebaseAuth.instance.currentUser!.uid;
-    String userId = widget.currentUId;
-    String address = _addressController.text.trim();
+  Future<void> _selectExistingAddress(DocumentSnapshot document) async {
+    if (_isSelecting) return;
+    setState(() => _isSelecting = true);
 
-    if (address.isNotEmpty) {
-      double finalLat =
-          selectedLat ?? currentLocation?.latitude ?? widget.userLat;
-      double finalLng =
-          selectedLng ?? currentLocation?.longitude ?? widget.userLng;
+    try {
+      final address = document.data() as Map<String, dynamic>? ?? {};
+      final userId = widget.currentUId;
+      final addressRef = document.reference;
 
-      DocumentReference addressRef = await FirebaseFirestore.instance
+      final WriteBatch batch = FirebaseFirestore.instance.batch();
+      batch.update(addressRef, {'isAddressSelected': true});
+
+      final QuerySnapshot otherAddresses = await FirebaseFirestore.instance
           .collection('Users')
           .doc(userId)
           .collection('Addresses')
-          .add({
-        'address': address,
-        'location': {
-          'latitude': finalLat,
-          'longitude': finalLng,
-        },
-        'addressType': selectedAddressType,
-        'date': DateTime.now(),
-      });
+          .where('isAddressSelected', isEqualTo: true)
+          .get();
 
-      // Retrieve the document ID
-      String docId = addressRef.id;
-      await addressRef.update({'id': docId});
-      _addressController.clear();
-      showToastMessage("Success", "Address added successfully", Colors.green);
-      // Navigator.pop(context);
-      // Return the selected address to the previous screen
-      // Navigator.pop(context, {
-      //   "address": _addressController.text.toString(),
-      //   "Lat": selectedLat,
-      //   "Lng": selectedLng,
-      // });
+      for (final other in otherAddresses.docs) {
+        if (other.id != document.id) {
+          batch.update(other.reference, {'isAddressSelected': false});
+        }
+      }
+
+      await batch.commit();
+      if (!mounted) return;
+      Navigator.of(context).pop({...address, 'saved': true});
+    } catch (e) {
+      log("Error selecting address: $e");
+      if (mounted) {
+        showToastMessage("Error", "Could not select address", kRed);
+      }
+    } finally {
+      if (mounted) setState(() => _isSelecting = false);
     }
   }
 
-  Widget buildAddressList(DocumentSnapshot document, int index) {
-    var address = document.data() as Map<String, dynamic>;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ListTile(
-          leading: CircleAvatar(
-            radius: 14.r,
-            child: Text((index + 1).toString()),
-          ),
-          title: Text(address['address'],
-              style: appStyle(11, kDark, FontWeight.normal)),
-          subtitle: Text(
-              '${address['addressType']} - (${address['location']['latitude']}, ${address['location']['longitude']})',
-              style: appStyle(8, kGray, FontWeight.normal)),
-          trailing: IconButton(
-            icon: const Icon(Icons.delete),
-            onPressed: () {
-              showDeleteConfirmationDialog(document);
-            },
-          ),
-          onTap: () async {
-            // String userId = FirebaseAuth.instance.currentUser!.uid;
-            String userId = widget.currentUId;
-
-            // Get a reference to the address document
-            DocumentReference addressRef = document.reference;
-
-            // Begin a batch write
-            WriteBatch batch = FirebaseFirestore.instance.batch();
-
-            // Set the selected address to true
-            batch.update(addressRef, {'isAddressSelected': true});
-
-            // Fetch all addresses that are currently selected (excluding the newly selected one)
-            QuerySnapshot otherAddresses = await FirebaseFirestore.instance
-                .collection('Users')
-                .doc(userId)
-                .collection('Addresses')
-                .where('isAddressSelected', isEqualTo: true)
-                .get();
-
-            // Set all other addresses to false
-            for (DocumentSnapshot otherAddress in otherAddresses.docs) {
-              if (otherAddress.id != document.id) {
-                batch.update(
-                    otherAddress.reference, {'isAddressSelected': false});
-              }
-            }
-
-            // Commit the batch write
-            await batch.commit();
-
-            // Optionally, update the UI if needed
-            // setState(() {});
-
-            // Return the selected address to the previous screen
-            Navigator.pop(context, address);
-            log(address.toString());
-          },
-        ),
-        // DashedDivider(),
-      ],
-    );
-  }
-
-  void showDeleteConfirmationDialog(DocumentSnapshot document) {
+  void _showDeleteConfirmationDialog(DocumentSnapshot document) {
     showDialog(
       context: context,
-      builder: (BuildContext context) {
+      builder: (BuildContext dialogCtx) {
         return AlertDialog(
-          title: const Text('Delete Address'),
-          content: const Text('Are you sure you want to delete this address?'),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r)),
+          title: Text(
+            'Delete Address',
+            style: appStyle(16, kDark, FontWeight.w700),
+          ),
+          content: Text(
+            'Are you sure you want to delete this saved address?',
+            style: appStyle(13, kDarkGray, FontWeight.w400),
+          ),
           actions: [
             TextButton(
-              child: const Text('Cancel'),
-              onPressed: () {
-                Navigator.of(context).pop();
-              },
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: Text('Cancel', style: appStyle(13, kGray, FontWeight.w600)),
             ),
             TextButton(
-              child: const Text('Delete'),
-              onPressed: () {
-                deleteAddress(document);
-                Navigator.of(context).pop();
+              onPressed: () async {
+                Navigator.of(dialogCtx).pop();
+                await _deleteAddress(document);
               },
+              child: Text('Delete', style: appStyle(13, kRed, FontWeight.w700)),
             ),
           ],
         );
@@ -233,118 +133,310 @@ class _AddressManagementScreenState extends State<AddressManagementScreen> {
     );
   }
 
-  Future<void> deleteAddress(DocumentSnapshot document) async {
+  Future<void> _deleteAddress(DocumentSnapshot document) async {
     try {
       await document.reference.delete();
-      log('Address deleted successfully');
+      if (mounted) {
+        showToastMessage("Deleted", "Address removed", kSecondary);
+      }
     } catch (e) {
       log('Error deleting address: $e');
+      if (mounted) {
+        showToastMessage("Error", "Failed to delete address", kRed);
+      }
     }
+  }
+
+  Color _badgeColorForType(String type) {
+    if (type == 'Yard-1') return kPrimary;
+    if (type == 'Yard-2') return kSecondary;
+    return kDarkGray;
+  }
+
+  Widget _buildAddressCard(DocumentSnapshot document, int index) {
+    final address = document.data() as Map<String, dynamic>? ?? {};
+    final String addrText = (address['address'] ?? '').toString().trim();
+    final String addressType =
+        (address['addressType'] ?? 'Saved').toString().trim();
+    final bool isSelected = address['isAddressSelected'] == true;
+    final loc = address['location'] as Map<String, dynamic>?;
+    final lat = (loc?['latitude'] as num?)?.toDouble();
+    final lng = (loc?['longitude'] as num?)?.toDouble();
+    final badgeColor = _badgeColorForType(addressType);
+
+    return Material(
+      color: kWhite,
+      borderRadius: BorderRadius.circular(14.r),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14.r),
+        onTap: () => _selectExistingAddress(document),
+        child: Container(
+          padding: EdgeInsets.all(14.r),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14.r),
+            border: Border.all(
+              color: isSelected ? kSecondary : kGrayLight.withValues(alpha: 0.7),
+              width: isSelected ? 1.5 : 1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40.r,
+                height: 40.r,
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(11.r),
+                ),
+                child: Icon(
+                  addressType == 'Yard-1'
+                      ? Icons.local_shipping_outlined
+                      : addressType == 'Yard-2'
+                          ? Icons.business_outlined
+                          : Icons.location_on_outlined,
+                  color: badgeColor,
+                  size: 20.r,
+                ),
+              ),
+              SizedBox(width: 12.w),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: EdgeInsets.symmetric(
+                              horizontal: 8.w, vertical: 3.h),
+                          decoration: BoxDecoration(
+                            color: badgeColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6.r),
+                          ),
+                          child: Text(
+                            addressType,
+                            style: appStyle(11, badgeColor, FontWeight.w700),
+                          ),
+                        ),
+                        if (isSelected) ...[
+                          SizedBox(width: 6.w),
+                          Container(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 7.w, vertical: 3.h),
+                            decoration: BoxDecoration(
+                              color: kSecondary,
+                              borderRadius: BorderRadius.circular(6.r),
+                            ),
+                            child: Text(
+                              "Selected",
+                              style: appStyle(10, kWhite, FontWeight.w700),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    SizedBox(height: 6.h),
+                    Text(
+                      addrText.isNotEmpty ? addrText : "Saved Location #${index + 1}",
+                      style: appStyle(13.5, kDark, FontWeight.w600),
+                    ),
+                    if (lat != null && lng != null) ...[
+                      SizedBox(height: 4.h),
+                      Text(
+                        "${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}",
+                        style: appStyle(10.5, kGray, FontWeight.w400),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: Icon(
+                  Icons.delete_outline_rounded,
+                  color: kRed.withValues(alpha: 0.8),
+                  size: 20.r,
+                ),
+                tooltip: "Delete Address",
+                onPressed: () => _showDeleteConfirmationDialog(document),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    // String userId = FirebaseAuth.instance.currentUser!.uid;
     return Scaffold(
+      backgroundColor: kLightWhite,
       appBar: AppBar(
         backgroundColor: kPrimary,
+        elevation: 0,
         leading: GestureDetector(
-            onTap: () => Navigator.pop(context),
-            child: const Icon(Icons.arrow_back_ios, color: kWhite)),
+          onTap: () => Navigator.pop(context),
+          child: const Icon(Icons.arrow_back_ios, color: kWhite),
+        ),
         title: ReusableText(
-            text: "Manage Addresses",
-            style: appStyle(18, kWhite, FontWeight.normal)),
+          text: "Manage Addresses",
+          style: appStyle(18, kWhite, FontWeight.w600),
+        ),
       ),
-      body: isApiKeyLoading
-          ? const Center(child: CircularProgressIndicator())
-          : Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: StreamBuilder<QuerySnapshot>(
-                      stream: FirebaseFirestore.instance
-                          .collection('Users')
-                          .doc(widget.currentUId)
-                          .collection('Addresses')
-                          .orderBy("date", descending: true)
-                          .snapshots(),
-                      builder: (context, snapshot) {
-                        if (!snapshot.hasData) {
-                          return const Center(
-                              child: CircularProgressIndicator());
-                        }
-                        return ListView.builder(
-                          itemCount: snapshot.data!.docs.length,
-                          itemBuilder: (context, index) {
-                            DocumentSnapshot document =
-                                snapshot.data!.docs[index];
-                            return buildAddressList(document, index);
-                          },
-                        );
-                      },
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            margin: EdgeInsets.fromLTRB(16.w, 14.h, 16.w, 6.h),
+            padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+            decoration: BoxDecoration(
+              color: kWhite,
+              borderRadius: BorderRadius.circular(14.r),
+              border: Border.all(color: kPrimary.withValues(alpha: 0.18)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: EdgeInsets.all(8.r),
+                  decoration: BoxDecoration(
+                    color: kPrimary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10.r),
+                  ),
+                  child: Icon(Icons.map_outlined, color: kPrimary, size: 20.r),
+                ),
+                SizedBox(width: 12.w),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Saved Yards & Service Locations",
+                        style: appStyle(13.5, kDark, FontWeight.w700),
+                      ),
+                      SizedBox(height: 2.h),
+                      Text(
+                        "Tap an address to select it, or pick a new location directly on the map.",
+                        style: appStyle(11.5, kGray, FontWeight.w400),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          Expanded(
+            child: StreamBuilder<QuerySnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('Users')
+                  .doc(widget.currentUId)
+                  .collection('Addresses')
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting &&
+                    !snapshot.hasData) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: kPrimary),
+                  );
+                }
+
+                final docs = List<QueryDocumentSnapshot>.from(
+                    snapshot.data?.docs ?? []);
+
+                docs.sort((a, b) {
+                  final aData = a.data() as Map<String, dynamic>? ?? {};
+                  final bData = b.data() as Map<String, dynamic>? ?? {};
+                  final aSelected = aData['isAddressSelected'] == true;
+                  final bSelected = bData['isAddressSelected'] == true;
+                  if (aSelected != bSelected) return aSelected ? -1 : 1;
+                  final aDate = aData['date'];
+                  final bDate = bData['date'];
+                  DateTime aDt = DateTime(1970);
+                  DateTime bDt = DateTime(1970);
+                  if (aDate is Timestamp) aDt = aDate.toDate();
+                  if (bDate is Timestamp) bDt = bDate.toDate();
+                  return bDt.compareTo(aDt);
+                });
+
+                if (docs.isEmpty) {
+                  return Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24.r),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.location_off_outlined,
+                              size: 46.r, color: kGray),
+                          SizedBox(height: 10.h),
+                          Text(
+                            "No Saved Addresses",
+                            style: appStyle(15, kDark, FontWeight.w700),
+                          ),
+                          SizedBox(height: 4.h),
+                          Text(
+                            "Use the map button below to pick and save your Yard-1 or Yard-2 address.",
+                            textAlign: TextAlign.center,
+                            style: appStyle(12.5, kGray, FontWeight.w400),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Divider(),
-                  Center(
-                    child: Text("Add Address",
-                        style: appStyle(16, kDark, FontWeight.bold)),
-                  ),
-                  SizedBox(height: 10.h),
-                  Text("Address Type",
-                      style: appStyle(16, kDark, FontWeight.w500)),
-                  DropdownButton<String>(
-                    value: selectedAddressType,
-                    items: ['Home', 'Office', 'Other']
-                        .map((type) => DropdownMenuItem(
-                              value: type,
-                              child: Text(type),
-                            ))
-                        .toList(),
-                    onChanged: (value) {
-                      setState(() {
-                        selectedAddressType = value!;
-                      });
-                    },
-                  ),
-                  SizedBox(height: 5.h),
-                  Text("Address", style: appStyle(16, kDark, FontWeight.w500)),
-                  TextField(
-                    controller: _addressController,
-                    decoration: const InputDecoration(
-                      hintText: "Enter your address manually",
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  SizedBox(height: 16.h),
+                  );
+                }
 
-                  // Commented out: Map place picker disabled (active only on Registration and Find Mechanic)
-                  CustomButton(
-                      color: kPrimary.withOpacity(0.8),
-                      text: "Select Address From Map",
-                      onPress: selectAddressFromMap),
+                return ListView.separated(
+                  padding: EdgeInsets.fromLTRB(16.w, 8.h, 16.w, 16.h),
+                  itemCount: docs.length,
+                  separatorBuilder: (_, __) => SizedBox(height: 10.h),
+                  itemBuilder: (context, index) =>
+                      _buildAddressCard(docs[index], index),
+                );
+              },
+            ),
+          ),
 
-                  const Spacer(),
-                  CustomButton(
-                    color: kSecondary.withOpacity(0.8),
-                    text: "Save Address",
-                    onPress: () async {
-                      // Assuming you have already selected an address and stored it in a variable called `selectedAddress`
-
-                      if (_addressController.text.isNotEmpty) {
-                        saveAddress();
-                      } else {
-                        log("something went wrong");
-                        // Handle case where no address is selected, if needed
-                      }
-                    },
+          SafeArea(
+            top: false,
+            child: Container(
+              width: double.infinity,
+              padding: EdgeInsets.fromLTRB(16.w, 10.h, 16.w, 14.h),
+              decoration: BoxDecoration(
+                color: kWhite,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.06),
+                    blurRadius: 10,
+                    offset: const Offset(0, -2),
                   ),
-                  const Spacer(),
                 ],
               ),
+              child: ElevatedButton.icon(
+                onPressed: _openMapLocationPicker,
+                icon: Icon(Icons.add_location_alt_outlined, size: 20.r),
+                label: Text(
+                  "Select Address From Map",
+                  style: appStyle(14.5, kWhite, FontWeight.w700),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: kPrimary,
+                  foregroundColor: kWhite,
+                  elevation: 0,
+                  padding: EdgeInsets.symmetric(vertical: 14.h),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12.r),
+                  ),
+                ),
+              ),
             ),
+          ),
+        ],
+      ),
     );
   }
 }

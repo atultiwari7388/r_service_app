@@ -35,6 +35,7 @@ class DatabaseServices {
     required String country,
     required String selectedVehicleRange,
     String? deviceId,
+    Map<String, dynamic>? deviceInfo,
   }) async {
     // 1. Save main User doc
     await fireStoreDatabase.doc(uid!).set({
@@ -107,7 +108,11 @@ class DatabaseServices {
       "created_at": DateTime.now(),
       "updated_at": DateTime.now(),
       'currentDeviceId': deviceId,
+      if (deviceInfo != null) 'currentDeviceInfo': deviceInfo,
       'lastLogin': FieldValue.serverTimestamp(),
+      'accountSource': 'self',
+      'createdByMechanicId': null,
+      'createdByWorkshopName': '',
       'createdFrom': Platform.isAndroid ? 'android' : 'ios',
     });
 

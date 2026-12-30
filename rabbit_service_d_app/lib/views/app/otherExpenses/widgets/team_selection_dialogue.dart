@@ -27,11 +27,16 @@ class TeamMemberOption {
 
   factory TeamMemberOption.fromMap(Map<String, dynamic> map, String docId) {
     String phone = map['phoneNumber']?.toString() ?? '';
-    phone = phone.replaceAll(RegExp(r'^\+1\s*'), '').replaceAll(RegExp(r'^\+'), '').trim();
+    phone = phone
+        .replaceAll(RegExp(r'^\+1\s*'), '')
+        .replaceAll(RegExp(r'^\+'), '')
+        .trim();
 
     return TeamMemberOption(
       uid: docId,
-      userName: (map['userName'] ?? map['name'] ?? 'Unnamed Member').toString().trim(),
+      userName: (map['userName'] ?? map['name'] ?? 'Unnamed Member')
+          .toString()
+          .trim(),
       email: map['email']?.toString().trim() ?? '',
       phoneNumber: phone,
       role: map['role']?.toString().trim() ?? 'Driver',
@@ -62,7 +67,13 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
   List<TeamMemberOption> _allMembers = [];
   List<TeamMemberOption> _filteredMembers = [];
 
-  final List<String> _roleTabs = ["All", "Driver", "Accountant", "Manager", "Co-Owner"];
+  final List<String> _roleTabs = [
+    "All",
+    "Driver",
+    "Accountant",
+    "Manager",
+    "Co-Owner"
+  ];
 
   @override
   void initState() {
@@ -93,7 +104,8 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
       }
 
       // Sort alphabetically A-Z by name
-      members.sort((a, b) => a.userName.toLowerCase().compareTo(b.userName.toLowerCase()));
+      members.sort((a, b) =>
+          a.userName.toLowerCase().compareTo(b.userName.toLowerCase()));
 
       setState(() {
         _allMembers = members;
@@ -180,7 +192,8 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
                   topLeft: Radius.circular(16.r),
                   topRight: Radius.circular(16.r),
                 ),
-                border: const Border(bottom: BorderSide(color: kGrayLight, width: 0.5)),
+                border: const Border(
+                    bottom: BorderSide(color: kGrayLight, width: 0.5)),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -193,7 +206,8 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
                           color: kPrimary.withOpacity(0.1),
                           shape: BoxShape.circle,
                         ),
-                        child: Icon(Icons.people_alt_rounded, color: kPrimary, size: 18.sp),
+                        child: Icon(Icons.people_alt_rounded,
+                            color: kPrimary, size: 18.sp),
                       ),
                       SizedBox(width: 8.w),
                       Text(
@@ -279,7 +293,8 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20.r),
                       side: BorderSide(
-                        color: isSelected ? kPrimary : kGrayLight.withOpacity(0.5),
+                        color:
+                            isSelected ? kPrimary : kGrayLight.withOpacity(0.5),
                         width: 0.8,
                       ),
                     ),
@@ -293,13 +308,15 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
             // Members List
             Expanded(
               child: _isLoading
-                  ? const Center(child: CircularProgressIndicator(color: kPrimary))
+                  ? const Center(
+                      child: CircularProgressIndicator(color: kPrimary))
                   : _filteredMembers.isEmpty
                       ? Center(
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.person_off_rounded, size: 40.sp, color: kGrayLight),
+                              Icon(Icons.person_off_rounded,
+                                  size: 40.sp, color: kGrayLight),
                               SizedBox(height: 8.h),
                               Text(
                                 "No team members found",
@@ -308,30 +325,38 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
                               SizedBox(height: 4.h),
                               Text(
                                 "Try adjusting search or role filter",
-                                style: appStyle(11, kGrayLight, FontWeight.normal),
+                                style:
+                                    appStyle(11, kGrayLight, FontWeight.normal),
                               ),
                             ],
                           ),
                         )
                       : ListView.separated(
-                          padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 8.h),
+                          padding: EdgeInsets.symmetric(
+                              horizontal: 14.w, vertical: 8.h),
                           itemCount: _filteredMembers.length,
                           separatorBuilder: (_, __) => SizedBox(height: 8.h),
                           itemBuilder: (context, index) {
                             final member = _filteredMembers[index];
-                            final isSelected = widget.initialSelected?.uid == member.uid;
+                            final isSelected =
+                                widget.initialSelected?.uid == member.uid;
                             final roleColor = _getRoleColor(member.role);
 
                             return InkWell(
                               onTap: () => Get.back(result: member),
                               borderRadius: BorderRadius.circular(12.r),
                               child: Container(
-                                padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: 12.w, vertical: 10.h),
                                 decoration: BoxDecoration(
-                                  color: isSelected ? kPrimary.withOpacity(0.06) : Colors.white,
+                                  color: isSelected
+                                      ? kPrimary.withOpacity(0.06)
+                                      : Colors.white,
                                   borderRadius: BorderRadius.circular(12.r),
                                   border: Border.all(
-                                    color: isSelected ? kPrimary : kGrayLight.withOpacity(0.4),
+                                    color: isSelected
+                                        ? kPrimary
+                                        : kGrayLight.withOpacity(0.4),
                                     width: isSelected ? 1.2 : 0.8,
                                   ),
                                 ),
@@ -340,16 +365,20 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
                                     // Avatar
                                     CircleAvatar(
                                       radius: 20.r,
-                                      backgroundColor: roleColor.withOpacity(0.12),
-                                      backgroundImage: member.profilePicture.isNotEmpty
+                                      backgroundColor:
+                                          roleColor.withOpacity(0.12),
+                                      backgroundImage: member
+                                              .profilePicture.isNotEmpty
                                           ? NetworkImage(member.profilePicture)
                                           : null,
                                       child: member.profilePicture.isEmpty
                                           ? Text(
                                               member.userName.isNotEmpty
-                                                  ? member.userName[0].toUpperCase()
+                                                  ? member.userName[0]
+                                                      .toUpperCase()
                                                   : 'M',
-                                              style: appStyle(14, roleColor, FontWeight.bold),
+                                              style: appStyle(14, roleColor,
+                                                  FontWeight.bold),
                                             )
                                           : null,
                                     ),
@@ -358,32 +387,42 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
                                     // Info
                                     Expanded(
                                       child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
                                           Row(
                                             children: [
                                               Flexible(
                                                 child: Text(
                                                   member.userName,
-                                                  style: appStyle(13, kDark, FontWeight.bold),
-                                                  overflow: TextOverflow.ellipsis,
+                                                  style: appStyle(13, kDark,
+                                                      FontWeight.bold),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                 ),
                                               ),
                                               SizedBox(width: 6.w),
                                               Container(
                                                 padding: EdgeInsets.symmetric(
-                                                    horizontal: 6.w, vertical: 2.h),
+                                                    horizontal: 6.w,
+                                                    vertical: 2.h),
                                                 decoration: BoxDecoration(
-                                                  color: roleColor.withOpacity(0.1),
-                                                  borderRadius: BorderRadius.circular(6.r),
+                                                  color: roleColor
+                                                      .withOpacity(0.1),
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          6.r),
                                                   border: Border.all(
-                                                    color: roleColor.withOpacity(0.3),
+                                                    color: roleColor
+                                                        .withOpacity(0.3),
                                                     width: 0.6,
                                                   ),
                                                 ),
                                                 child: Text(
-                                                  _formatRoleDisplay(member.role),
-                                                  style: appStyle(9, roleColor, FontWeight.bold),
+                                                  _formatRoleDisplay(
+                                                      member.role),
+                                                  style: appStyle(9, roleColor,
+                                                      FontWeight.bold),
                                                 ),
                                               ),
                                             ],
@@ -395,7 +434,8 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
                                                 : (member.phoneNumber.isNotEmpty
                                                     ? member.phoneNumber
                                                     : 'No contact info'),
-                                            style: appStyle(11, kGray, FontWeight.normal),
+                                            style: appStyle(
+                                                11, kGray, FontWeight.normal),
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         ],
@@ -427,7 +467,8 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
                   bottomLeft: Radius.circular(16.r),
                   bottomRight: Radius.circular(16.r),
                 ),
-                border: const Border(top: BorderSide(color: kGrayLight, width: 0.5)),
+                border: const Border(
+                    top: BorderSide(color: kGrayLight, width: 0.5)),
               ),
               child: Row(
                 children: [
@@ -436,10 +477,12 @@ class _TeamSelectionDialogState extends State<TeamSelectionDialog> {
                       onPressed: () => Get.back(),
                       style: OutlinedButton.styleFrom(
                         side: const BorderSide(color: kGrayLight),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.r)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8.r)),
                         padding: EdgeInsets.symmetric(vertical: 10.h),
                       ),
-                      child: Text("Cancel", style: appStyle(12, kDark, FontWeight.w500)),
+                      child: Text("Cancel",
+                          style: appStyle(12, kDark, FontWeight.w500)),
                     ),
                   ),
                 ],

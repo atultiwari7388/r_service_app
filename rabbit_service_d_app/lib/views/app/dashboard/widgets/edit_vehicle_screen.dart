@@ -139,7 +139,8 @@ class _EditVehicleScreenState extends State<EditVehicleScreen> {
           // If we have an existing ID and it matches
           if (_selectedMyCompanyId != null &&
               loadedCompanies.any((c) => c['id'] == _selectedMyCompanyId)) {
-            final match = loadedCompanies.firstWhere((c) => c['id'] == _selectedMyCompanyId);
+            final match = loadedCompanies
+                .firstWhere((c) => c['id'] == _selectedMyCompanyId);
             _selectedMyCompanyName = match['companyName'];
           } else if (_selectedMyCompanyName != null &&
               loadedCompanies.any((c) =>
@@ -753,7 +754,7 @@ class _EditVehicleScreenState extends State<EditVehicleScreen> {
                             ),
                             SizedBox(height: 16.h),
 
-                            // Company Name Dropdown
+                            // Vehicle Make Dropdown (UI label only; persists to companyName)
                             Container(
                               margin: kIsWeb
                                   ? EdgeInsets.symmetric(vertical: 4.0.h)
@@ -766,9 +767,9 @@ class _EditVehicleScreenState extends State<EditVehicleScreen> {
                               ),
                               child: DropdownButtonFormField<String>(
                                 value: _selectedCompany,
-                                hint: Text('Select Company Name'),
+                                hint: Text('Select Vehicle Make'),
                                 decoration: InputDecoration(
-                                  labelText: 'Company Name *',
+                                  labelText: 'Vehicle Make *',
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(12.0),
                                     borderSide: BorderSide(

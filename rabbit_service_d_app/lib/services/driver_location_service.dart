@@ -192,7 +192,8 @@ class DriverLocationService {
               .get();
           if (vehSnap.docs.isNotEmpty) {
             final vd = vehSnap.docs.first.data();
-            resolvedVehicle = (vd['vehicleNumber'] ?? vd['companyName'] ?? '').toString();
+            resolvedVehicle =
+                (vd['vehicleNumber'] ?? vd['companyName'] ?? '').toString();
           }
         } catch (_) {}
       }

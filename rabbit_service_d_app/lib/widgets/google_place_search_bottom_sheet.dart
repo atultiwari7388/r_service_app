@@ -8,15 +8,18 @@ import 'package:regal_service_d_app/utils/constants.dart';
 
 class GooglePlaceSearchBottomSheet extends StatefulWidget {
   final String? initialQuery;
+  final String subtitle;
 
   const GooglePlaceSearchBottomSheet({
     Key? key,
     this.initialQuery,
+    this.subtitle = "Search to auto-fill street, city, state & country",
   }) : super(key: key);
 
   static Future<PlaceDetails?> show(
     BuildContext context, {
     String? initialQuery,
+    String subtitle = "Search to auto-fill street, city, state & country",
   }) {
     return showModalBottomSheet<PlaceDetails>(
       context: context,
@@ -24,6 +27,7 @@ class GooglePlaceSearchBottomSheet extends StatefulWidget {
       backgroundColor: Colors.transparent,
       builder: (context) => GooglePlaceSearchBottomSheet(
         initialQuery: initialQuery,
+        subtitle: subtitle,
       ),
     );
   }
@@ -111,7 +115,8 @@ class _GooglePlaceSearchBottomSheetState
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text("Failed to retrieve place details. Please try again."),
+            content:
+                Text("Failed to retrieve place details. Please try again."),
             backgroundColor: Colors.red,
           ),
         );
@@ -181,7 +186,7 @@ class _GooglePlaceSearchBottomSheetState
                         style: appStyle(18, kDark, FontWeight.bold),
                       ),
                       Text(
-                        "Search to auto-fill street, city, state & country",
+                        widget.subtitle,
                         style: appStyle(12, kGray, FontWeight.normal),
                       ),
                     ],
@@ -386,8 +391,7 @@ class _GooglePlaceSearchBottomSheetState
                           height: 16.sp,
                           child: const CircularProgressIndicator(
                             strokeWidth: 2,
-                            valueColor:
-                                AlwaysStoppedAnimation<Color>(kPrimary),
+                            valueColor: AlwaysStoppedAnimation<Color>(kPrimary),
                           ),
                         )
                       : Icon(

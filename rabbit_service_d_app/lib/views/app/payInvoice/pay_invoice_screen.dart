@@ -359,7 +359,8 @@ class _PayInvoiceScreenState extends State<PayInvoiceScreen>
     final ws = record['workshop']?.toString().trim();
     if (ws != null && ws.isNotEmpty && ws.toLowerCase() != 'n/a') return ws;
     final wName = record['workshopName']?.toString().trim();
-    if (wName != null && wName.isNotEmpty && wName.toLowerCase() != 'n/a') return wName;
+    if (wName != null && wName.isNotEmpty && wName.toLowerCase() != 'n/a')
+      return wName;
     final vn = record['vendorName']?.toString().trim();
     if (vn != null && vn.isNotEmpty && vn.toLowerCase() != 'n/a') return vn;
     return '';
@@ -627,14 +628,14 @@ class _PayInvoiceScreenState extends State<PayInvoiceScreen>
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text("Check Payment Flow",
-                                        style: appStyle(13,
+                                        style: appStyle(
+                                            13,
                                             Colors.green.shade900,
                                             FontWeight.bold)),
                                     SizedBox(height: 2.h),
                                     Text(
                                       "Write a check for \$${_totalSelectedAmount.toStringAsFixed(2)} across ${_selectedInvoices.length} invoice(s).",
-                                      style: appStyle(11,
-                                          Colors.green.shade800,
+                                      style: appStyle(11, Colors.green.shade800,
                                           FontWeight.normal),
                                     ),
                                   ],
@@ -690,7 +691,8 @@ class _PayInvoiceScreenState extends State<PayInvoiceScreen>
                           controller: notesController,
                           maxLines: 2,
                           decoration: InputDecoration(
-                            hintText: "Add payment notes, memo, or description...",
+                            hintText:
+                                "Add payment notes, memo, or description...",
                             contentPadding: EdgeInsets.symmetric(
                                 horizontal: 12.w, vertical: 12.h),
                             border: OutlineInputBorder(
@@ -1013,7 +1015,8 @@ class _PayInvoiceScreenState extends State<PayInvoiceScreen>
                   ...invoices.map((inv) {
                     final invNum = inv['invoiceNumber'] ?? 'N/A';
                     final vNum = inv['vehicleNumber'] ?? 'N/A';
-                    final amt = _parseAmount(inv['amountPaid'] ?? inv['amount']);
+                    final amt =
+                        _parseAmount(inv['amountPaid'] ?? inv['amount']);
                     final rem = _parseAmount(inv['remainingBalance']);
                     return pw.TableRow(
                       children: [
@@ -1250,10 +1253,10 @@ class _PayInvoiceScreenState extends State<PayInvoiceScreen>
         appBar: AppBar(
           backgroundColor: kLightWhite,
           elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios, color: kDark),
-            onPressed: () => Get.back(),
-          ),
+          // leading: IconButton(
+          //   icon: const Icon(Icons.arrow_back_ios, color: kDark),
+          //   onPressed: () => Get.back(),
+          // ),
           title:
               Text("Pay Invoice", style: appStyle(18, kDark, FontWeight.bold)),
         ),
@@ -1311,10 +1314,10 @@ class _PayInvoiceScreenState extends State<PayInvoiceScreen>
       appBar: AppBar(
         backgroundColor: kLightWhite,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, color: kDark),
-          onPressed: () => Get.back(),
-        ),
+        // leading: IconButton(
+        //   icon: const Icon(Icons.arrow_back_ios, color: kDark),
+        //   onPressed: () => Get.back(),
+        // ),
         title: Text("Pay Invoice", style: appStyle(20, kDark, FontWeight.bold)),
         bottom: PreferredSize(
           preferredSize: Size.fromHeight(56.h),
@@ -2268,7 +2271,8 @@ class _PayInvoiceScreenState extends State<PayInvoiceScreen>
                       ...invoices.map((inv) {
                         final invNum = inv['invoiceNumber'] ?? 'N/A';
                         final vNum = inv['vehicleNumber'] ?? 'N/A';
-                        final amt = _parseAmount(inv['amountPaid'] ?? inv['amount']);
+                        final amt =
+                            _parseAmount(inv['amountPaid'] ?? inv['amount']);
                         final rem = _parseAmount(inv['remainingBalance']);
                         return Container(
                           padding: EdgeInsets.symmetric(vertical: 4.h),

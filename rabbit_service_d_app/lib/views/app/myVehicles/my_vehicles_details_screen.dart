@@ -17,6 +17,7 @@ import 'package:regal_service_d_app/utils/app_styles.dart';
 import 'package:regal_service_d_app/utils/constants.dart';
 import 'package:regal_service_d_app/utils/show_toast_msg.dart';
 import 'package:regal_service_d_app/views/app/dashboard/widgets/edit_vehicle_screen.dart';
+import 'package:regal_service_d_app/views/app/myVehicles/widgets/vehicle_mileage_history_section.dart';
 import 'package:regal_service_d_app/widgets/custom_button.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:intl/intl.dart';
@@ -61,7 +62,7 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                   Navigator.of(context).pop();
                   final picked = await _imagePicker.pickImage(
                       source: ImageSource.camera, imageQuality: 85);
-                  if (picked != null) {
+                  if (picked != null && mounted) {
                     setState(() {
                       uploadedFiles.add({
                         'file': File(picked.path),
@@ -80,7 +81,7 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                   Navigator.of(context).pop();
                   final picked = await _imagePicker.pickImage(
                       source: ImageSource.gallery, imageQuality: 85);
-                  if (picked != null) {
+                  if (picked != null && mounted) {
                     setState(() {
                       uploadedFiles.add({
                         'file': File(picked.path),
@@ -101,7 +102,9 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                     type: FileType.custom,
                     allowedExtensions: ['pdf'],
                   );
-                  if (result != null && result.files.single.path != null) {
+                  if (mounted &&
+                      result != null &&
+                      result.files.single.path != null) {
                     final platformFile = result.files.single;
                     setState(() {
                       uploadedFiles.add({
@@ -152,6 +155,7 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
         'uploadedDocuments': FieldValue.arrayUnion(uploads),
       });
 
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Documents uploaded successfully!'),
@@ -163,9 +167,7 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
         uploadedFiles.clear();
       });
     } catch (e) {
-      setState(() {
-        isLoading = false;
-      });
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Error uploading documents: $e'),
@@ -173,9 +175,11 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
         ),
       );
     } finally {
-      setState(() {
-        isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          isLoading = false;
+        });
+      }
     }
   }
 
@@ -344,7 +348,7 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
   @override
   void initState() {
     super.initState();
-    isActive = widget.vehicleData['active'];
+    isActive = widget.vehicleData['active'] == true;
   }
 
   @override
@@ -364,16 +368,6 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                   value: isActive,
                   activeColor: kSecondary,
                   onChanged: (value) async {
-                    if (widget.vehicleData['isAssignedToOther'] == true) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          backgroundColor: kRed,
-                          content: Text(
-                              "Cannot change active status while vehicle is lent out to another fleet."),
-                        ),
-                      );
-                      return;
-                    }
                     setState(() {
                       isActive = value;
                     });
@@ -463,9 +457,11 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                     } catch (e) {
                       showToastMessage("Error",
                           "Failed to update vehicle status", Colors.red);
-                      setState(() {
-                        isActive = !value;
-                      });
+                      if (mounted) {
+                        setState(() {
+                          isActive = !value;
+                        });
+                      }
                       log("Error updating vehicle status: $e");
                     }
                   },
@@ -506,7 +502,7 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                if (!snapshot.hasData || snapshot.data == null) {
+                if (!snapshot.hasData || !snapshot.data!.exists) {
                   return const Center(child: Text("No data found."));
                 }
 
@@ -515,8 +511,6 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                 final uploadedDocuments =
                     vehicleData['uploadedDocuments'] ?? [];
                 final services = vehicleData['services'] ?? [];
-                final currentMilesArray =
-                    vehicleData['currentMilesArray'] ?? [];
 
                 final rawDate = vehicleData['year'] ?? '';
                 String formattedDate = '';
@@ -542,8 +536,6 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                 final companyName =
                     vehicleData['companyName']?.toString() ?? '';
                 final engineName = vehicleData['engineName']?.toString() ?? '';
-                final currentMiles =
-                    vehicleData['currentMiles']?.toString() ?? '';
                 final vin = vehicleData['vin']?.toString() ?? '';
                 final dot = vehicleData['dot']?.toString() ?? '';
                 final iccms = vehicleData['iccms']?.toString() ?? '';
@@ -579,7 +571,7 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Icon(Icons.lock_clock_outlined,
+                                Icon(Icons.swap_horiz_rounded,
                                     color: Colors.amber.shade900, size: 22.sp),
                                 SizedBox(width: 10.w),
                                 Expanded(
@@ -589,14 +581,16 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                                     children: [
                                       Text(
                                         "Lent Out / Assigned to Partner",
-                                        style: appStyle(13,
+                                        style: appStyle(
+                                            13,
                                             Colors.amber.shade900,
                                             FontWeight.bold),
                                       ),
                                       SizedBox(height: 4.h),
                                       Text(
-                                        "This vehicle is currently assigned to ${borrower.isNotEmpty ? borrower : 'another fleet'}${shareCode.isNotEmpty ? ' ($shareCode)' : ''} under Fleet Sharing. Operational modifications (logging miles, service records, and expenses) are locked until recalled/returned.",
-                                        style: appStyle(11,
+                                        "This vehicle is currently shared with ${borrower.isNotEmpty ? borrower : 'another fleet'}${shareCode.isNotEmpty ? ' ($shareCode)' : ''} under Fleet Sharing.",
+                                        style: appStyle(
+                                            11,
                                             Colors.amber.shade900,
                                             FontWeight.normal),
                                       ),
@@ -621,10 +615,6 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                                 formattedDate.isEmpty
                                     ? SizedBox()
                                     : _buildInfoRow('Year:', formattedDate),
-                                vehicleType == "Trailer" || currentMiles.isEmpty
-                                    ? SizedBox()
-                                    : _buildInfoRow(
-                                        'Current Miles:', currentMiles),
                                 licensePlate.isEmpty
                                     ? SizedBox()
                                     : _buildInfoRow(
@@ -1024,29 +1014,13 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                             : SizedBox(),
                         const SizedBox(height: 20),
 
-                        // Current Miles History
-                        vehicleData['vehicleType'] == "Truck"
-                            ? _buildSection(
-                                title: 'Current Miles History',
-                                content:
-                                    currentMilesArray.map<Widget>((milesEntry) {
-                                  final rawDate = milesEntry['date'] ?? '';
-                                  final formattedDate = DateFormat('MM-dd-yyyy')
-                                      .format(DateTime.parse(rawDate));
-                                  return ListTile(
-                                    leading: const Icon(Icons.timeline,
-                                        color: kPrimary),
-                                    title: Text('$formattedDate',
-                                        style: appStyle(
-                                            13, kDark, FontWeight.normal)),
-                                    trailing: Text(
-                                        'Miles: ${milesEntry['miles']}',
-                                        style: appStyle(
-                                            13, kDark, FontWeight.normal)),
-                                  );
-                                }).toList(),
-                              )
-                            : SizedBox(),
+                        // Mileage / Hours History adjoined with Service Records
+                        VehicleMileageHistorySection(
+                          ownerUserId: widget.currentUId,
+                          vehicleId: vehicleId,
+                          vehicleData: vehicleData,
+                          wrapInCard: true,
+                        ),
 
                         const SizedBox(height: 20),
                       ],
@@ -1938,9 +1912,11 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
       showToastMessage(
           "Error", "Failed to update service value: $e", Colors.red);
     } finally {
-      setState(() {
-        isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          isLoading = false;
+        });
+      }
     }
   }
 
@@ -2081,9 +2057,11 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
       showToastMessage(
           "Error", "Failed to update notification: $e", Colors.red);
     } finally {
-      setState(() {
-        isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          isLoading = false;
+        });
+      }
     }
   }
 
@@ -2191,7 +2169,6 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
     final engineName = vehicleData['engineName']?.toString() ?? 'N/A';
     final dot = vehicleData['dot']?.toString() ?? '';
     final iccms = vehicleData['iccms']?.toString() ?? '';
-    final currentMiles = vehicleData['currentMiles']?.toString() ?? '';
     final oilChangeDate = vehicleData['oilChangeDate']?.toString() ?? '';
 
     final rawDate = vehicleData['year'] ?? '';
@@ -2414,8 +2391,6 @@ class _MyVehiclesDetailsScreenState extends State<MyVehiclesDetailsScreen> {
                             buildInfoRow('Company Name:', companyName),
                             buildInfoRow('License Plate:', licensePlate),
                             buildInfoRow('Year / Model:', formattedYear),
-                            if (currentMiles.isNotEmpty)
-                              buildInfoRow('Current Miles:', currentMiles),
                           ],
                         ),
                       ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -431,7 +432,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         "uploadedDocuments": [],
         'createdAt': FieldValue.serverTimestamp(),
         'hoursReadingArray': [
-          {"hours": "0", "date": DateTime.now().toIso8601String()}
+          {"hours": "1000", "date": DateTime.now().toIso8601String()}
         ],
         'currentMilesArray': [
           {
@@ -471,8 +472,8 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         vehicleData['prevMilesValue'] = '';
         vehicleData['firstTimeMiles'] = '';
         vehicleData['oilChangeDate'] = '2025-04-12';
-        vehicleData['hoursReading'] = '0';
-        vehicleData['prevHoursReadingValue'] = "0";
+        vehicleData['hoursReading'] = '1000';
+        vehicleData['prevHoursReadingValue'] = "1000";
       }
 
       DocumentReference vehicleDocRef = await vehiclesRef.add(vehicleData);
@@ -628,17 +629,9 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
                               ),
                               child: DropdownButtonFormField<String>(
                                 value: _selectedCompany,
-                                hint: Text(_selectedVehicleType == 'Truck'
-                                    ? 'Select Truck Company Name'
-                                    : _selectedVehicleType == 'Trailer'
-                                        ? 'Select Trailer Company Name'
-                                        : 'Select Company Name'),
+                                hint: Text('Select Vehicle Make'),
                                 decoration: InputDecoration(
-                                  labelText: _selectedVehicleType == 'Truck'
-                                      ? 'Truck Company Name *'
-                                      : _selectedVehicleType == 'Trailer'
-                                          ? 'Trailer Company Name *'
-                                          : 'Company Name *',
+                                  labelText: 'Vehicle Make *',
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(12.0),
                                     borderSide: BorderSide(

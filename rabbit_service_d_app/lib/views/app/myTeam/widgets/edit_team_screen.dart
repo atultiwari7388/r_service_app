@@ -12,6 +12,7 @@ import 'package:regal_service_d_app/widgets/custom_button.dart';
 import 'package:regal_service_d_app/widgets/reusable_text.dart';
 import '../../../../utils/show_toast_msg.dart';
 import '../../../../widgets/text_field.dart';
+import 'office_role_selector.dart';
 
 class EditTeamMember extends StatefulWidget {
   final String memberId;
@@ -63,27 +64,11 @@ class _EditTeamMemberState extends State<EditTeamMember> {
 
   List<String> payTypeModes = [];
 
-  // UI display names
-  List<String> roleDisplayNames = [
-    "Co-Owner",
-    "Manager",
-    "Driver",
-    "Vendor",
-    "Accountant",
-    "Other Staff"
-  ];
-
-  // Database storage values
-  List<String> roleDatabaseValues = [
-    "SubOwner",
-    "Manager",
-    "Driver",
-    "Vendor",
-    "Accountant",
-    "Other Staff"
-  ];
+  // Role lists are shared via office_role_selector.dart
 
   String? selectedRole;
+  String? selectedRoleCategory;
+  final TextEditingController officeRoleController = TextEditingController();
   List<String> selectedRecordAccess = [];
   List<String> selectedChequeAccess = [];
   List<String> selectedExpensesPermission = [];
@@ -112,32 +97,33 @@ class _EditTeamMemberState extends State<EditTeamMember> {
           await _firestore.collection('Users').doc(widget.memberId).get();
 
       if (memberDoc.exists) {
-        // Basic info
-        nameController.text = memberDoc['userName'];
-        emailController.text = memberDoc['email'];
-        email2Controller.text = memberDoc['email2'] ?? '';
-        companyController.text = memberDoc['companyName'] ?? '';
-        originalEmail = memberDoc['email'];
-        phoneController.text = memberDoc['phoneNumber'];
-        telephoneController.text = memberDoc['telephone'] ?? '';
-        addressController.text = memberDoc['address'] ?? '';
-        cityController.text = memberDoc['city'] ?? '';
-        stateController.text = memberDoc['state'] ?? '';
-        countryController.text = memberDoc['country'] ?? '';
-        postalController.text = memberDoc['postalCode'] ?? '';
-        licenseNumController.text = memberDoc['licenseNumber'] ?? '';
-        socialSecurityController.text = memberDoc['socialSecurityNumber'] ?? '';
-        perMileChargeController.text = memberDoc['perMileCharge'] ?? '';
-
-        // Dates
-        licExpiryDate = memberDoc['licenseExpiryDate']?.toDate();
-        dob = memberDoc['dateOfBirth']?.toDate();
-        lastDrugTest = memberDoc['lastDrugTestDate']?.toDate();
-        dateOfHire = memberDoc['dateOfHire']?.toDate();
-        dateOfTermination = memberDoc['dateOfTermination']?.toDate();
-
         final Map<String, dynamic> memberData =
             memberDoc.data() as Map<String, dynamic>? ?? {};
+        // Basic info
+        nameController.text = (memberData['userName'] ?? '').toString();
+        emailController.text = (memberData['email'] ?? '').toString();
+        email2Controller.text = (memberData['email2'] ?? '').toString();
+        companyController.text = (memberData['companyName'] ?? '').toString();
+        originalEmail = (memberData['email'] ?? '').toString();
+        phoneController.text = (memberData['phoneNumber'] ?? '').toString();
+        telephoneController.text = (memberData['telephone'] ?? '').toString();
+        addressController.text = (memberData['address'] ?? '').toString();
+        cityController.text = (memberData['city'] ?? '').toString();
+        stateController.text = (memberData['state'] ?? '').toString();
+        countryController.text = (memberData['country'] ?? '').toString();
+        postalController.text = (memberData['postalCode'] ?? '').toString();
+        licenseNumController.text = (memberData['licenseNumber'] ?? '').toString();
+        socialSecurityController.text =
+            (memberData['socialSecurityNumber'] ?? '').toString();
+        perMileChargeController.text =
+            (memberData['perMileCharge'] ?? '').toString();
+
+        // Dates
+        licExpiryDate = memberData['licenseExpiryDate']?.toDate();
+        dob = memberData['dateOfBirth']?.toDate();
+        lastDrugTest = memberData['lastDrugTestDate']?.toDate();
+        dateOfHire = memberData['dateOfHire']?.toDate();
+        dateOfTermination = memberData['dateOfTermination']?.toDate();
         final resolvedPayType = (memberData['payMode'] ??
                 memberData['payType'] ??
                 memberData['selectedPayType'] ??
@@ -148,6 +134,13 @@ class _EditTeamMemberState extends State<EditTeamMember> {
 
         // Role and permissions
         selectedRole = memberDoc['role'];
+        if (isOfficeRole(selectedRole)) {
+          selectedRoleCategory = kTeamMemberCategory;
+          officeRoleController.text = officeRoleToLabel(selectedRole);
+        } else {
+          selectedRoleCategory = selectedRole;
+          officeRoleController.clear();
+        }
         if (selectedRole == "Driver") {
           payTypeModes = [
             "Per Mile",
@@ -168,8 +161,6 @@ class _EditTeamMemberState extends State<EditTeamMember> {
           if (expPerm['view'] == true) selectedExpensesPermission.add('View');
           if (expPerm['edit'] == true) selectedExpensesPermission.add('Edit');
           if (expPerm['add'] == true) selectedExpensesPermission.add('Add');
-        } else if (memberData['role'] == 'SubOwner') {
-          selectedExpensesPermission.addAll(['View', 'Edit', 'Add']);
         }
 
         // Fetch member's vehicles
@@ -232,18 +223,6 @@ class _EditTeamMemberState extends State<EditTeamMember> {
     }
   }
 
-  // Helper method to get display name for a database role value
-  String _getRoleDisplayName(String databaseValue) {
-    int index = roleDatabaseValues.indexOf(databaseValue);
-    return index != -1 ? roleDisplayNames[index] : databaseValue;
-  }
-
-  // Helper method to get database value for a display name
-  String _getRoleDatabaseValue(String displayName) {
-    int index = roleDisplayNames.indexOf(displayName);
-    return index != -1 ? roleDatabaseValues[index] : displayName;
-  }
-
   Future<void> _selectDate(BuildContext context, DateTime? selectedDate,
       Function(DateTime?) onDateSelected) async {
     final DateTime? picked = await showDatePicker(
@@ -281,41 +260,60 @@ class _EditTeamMemberState extends State<EditTeamMember> {
                     Divider(),
                     Padding(
                       padding: const EdgeInsets.only(left: 10, right: 10),
-                      child: DropdownButtonFormField<String>(
-                        value: selectedRole,
-                        onChanged: (String? newValue) {
-                          setState(() {
-                            selectedRole = newValue;
-                            if (selectedRole == "Driver") {
-                              payTypeModes = [
-                                "Per Mile",
-                                "Per Trip",
-                                // "Per Hour",
-                                // "Per Month"
-                              ];
-                            } else {
-                              payTypeModes = [];
-                              selectedPayType = null;
-                            }
-                          });
-                        },
-                        items: roleDisplayNames.asMap().entries.map((entry) {
-                          int index = entry.key;
-                          String displayName = entry.value;
-                          String databaseValue = roleDatabaseValues[index];
-
-                          return DropdownMenuItem<String>(
-                            value: databaseValue, // Store the database value
-                            child: Text(displayName), // Show display name in UI
-                          );
-                        }).toList(),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          DropdownButtonFormField<String>(
+                            initialValue: kTeamDropdownRoles
+                                    .contains(selectedRoleCategory)
+                                ? selectedRoleCategory
+                                : null,
+                            onChanged: (String? newValue) {
+                              setState(() {
+                                selectedRoleCategory = newValue;
+                                if (newValue == kTeamMemberCategory) {
+                                  officeRoleController.clear();
+                                  selectedRole = null;
+                                } else {
+                                  officeRoleController.clear();
+                                  selectedRole = newValue;
+                                }
+                                if (selectedRole == "Driver") {
+                                  payTypeModes = [
+                                    "Per Mile",
+                                    "Per Trip",
+                                  ];
+                                } else {
+                                  payTypeModes = [];
+                                  selectedPayType = null;
+                                }
+                              });
+                            },
+                            items: kTeamDropdownRoles.map((String roleName) {
+                              return DropdownMenuItem<String>(
+                                value: roleName,
+                                child: Text(roleName),
+                              );
+                            }).toList(),
+                          ),
+                          if (selectedRoleCategory == kTeamMemberCategory)
+                            OfficeRoleSelector(
+                              controller: officeRoleController,
+                              onChanged: (val) {
+                                setState(() {
+                                  selectedRole = resolveOfficeRole(val);
+                                });
+                              },
+                            ),
+                        ],
                       ),
                     ),
 
-                    if (selectedRole == "Vendor" ||
-                        selectedRole == "Other Staff")
-                      _buildVendorForm()
-                    else if (selectedRole != null)
+                    if (selectedRole == "Other Staff" ||
+                        selectedRole == "Vendor")
+                      _buildDirectoryContactForm()
+                    else if (selectedRole != null ||
+                        selectedRoleCategory == kTeamMemberCategory)
                       Column(
                         children: [
                           SizedBox(height: 24.h),
@@ -461,10 +459,9 @@ class _EditTeamMemberState extends State<EditTeamMember> {
                             ),
                     ],
 
-                    // Permissions sections (Hidden for SubOwner, since SubOwner gets full access by default)
+                    // Permissions sections
                     if (selectedRole != null &&
                         selectedRole != "Vendor" &&
-                        selectedRole != "SubOwner" &&
                         selectedRole != "Other Staff") ...[
                       // Record access section
                       SizedBox(height: 24.h),
@@ -504,7 +501,8 @@ class _EditTeamMemberState extends State<EditTeamMember> {
                         children: expensesPermissionCheckBox.map((permission) {
                           return CheckboxListTile(
                             title: Text(permission),
-                            value: selectedExpensesPermission.contains(permission),
+                            value:
+                                selectedExpensesPermission.contains(permission),
                             onChanged: (bool? selected) {
                               setState(() {
                                 if (selected == true) {
@@ -520,8 +518,7 @@ class _EditTeamMemberState extends State<EditTeamMember> {
                     ],
 
                     SizedBox(height: 15.h),
-                    if (selectedRole == "Manager" ||
-                        selectedRole == "Accountant") ...[
+                    if (isOfficeRole(selectedRole)) ...[
                       Column(
                         children: [
                           //cheque access
@@ -625,88 +622,41 @@ class _EditTeamMemberState extends State<EditTeamMember> {
     );
   }
 
-  Widget _buildVendorForm() {
+  Widget _buildDirectoryContactForm() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(height: 15.h),
         _buildEditableField(
-          selectedRole == "Other Staff" ? "Name*" : "Name* / company name*",
-          TextInputType.text,
-          companyController,
-          MaterialCommunityIcons.office_building,
-        ),
-        SizedBox(height: 15.h),
-        _buildEditableField(
-          "Name*",
+          selectedRole == "Vendor" ? "Vendor Name*" : "Name*",
           TextInputType.text,
           nameController,
           MaterialCommunityIcons.account,
         ),
         SizedBox(height: 15.h),
         _buildEditableField(
-          "Cell Phone*",
-          TextInputType.phone,
-          phoneController,
-          MaterialCommunityIcons.phone,
-        ),
-        SizedBox(height: 15.h),
-        _buildEditableField(
-          "Telephone",
-          TextInputType.phone,
-          telephoneController,
-          MaterialCommunityIcons.phone,
-        ),
-        SizedBox(height: 15.h),
-        _buildEditableField(
-          "Email*",
+          "Email (Optional)",
           TextInputType.emailAddress,
           emailController,
           MaterialCommunityIcons.email,
         ),
         SizedBox(height: 15.h),
         _buildEditableField(
-          "Email 2",
-          TextInputType.emailAddress,
-          email2Controller,
-          MaterialCommunityIcons.email,
+          "Phone Number (Optional)",
+          TextInputType.phone,
+          phoneController,
+          MaterialCommunityIcons.phone,
         ),
         SizedBox(height: 15.h),
         _buildEditableField(
-          "Address*",
+          "Address (Optional)",
           TextInputType.streetAddress,
           addressController,
           MaterialCommunityIcons.home,
         ),
         SizedBox(height: 15.h),
-        _buildEditableField(
-          "City*",
-          TextInputType.text,
-          cityController,
-          MaterialCommunityIcons.city,
-        ),
-        SizedBox(height: 15.h),
-        _buildEditableField(
-          "State*",
-          TextInputType.text,
-          stateController,
-          MaterialCommunityIcons.city,
-        ),
-        SizedBox(height: 15.h),
-        _buildEditableField(
-          "Country*",
-          TextInputType.text,
-          countryController,
-          MaterialCommunityIcons.earth,
-        ),
-        SizedBox(height: 15.h),
-        _buildEditableField(
-          "Postal/Zip",
-          TextInputType.number,
-          postalController,
-          MaterialCommunityIcons.numeric,
-        ),
-        SizedBox(height: 15.h),
+        // Other fields intentionally commented out for Other Staff & Vendor:
+        // Company Name, Telephone, Email 2, City, State, Country, Postal/Zip
       ],
     );
   }
@@ -781,17 +731,37 @@ class _EditTeamMemberState extends State<EditTeamMember> {
   }
 
   Future<void> _updateMember() async {
-    if (nameController.text.isEmpty ||
-        phoneController.text.isEmpty ||
-        emailController.text.isEmpty ||
+    if (selectedRoleCategory == null) {
+      showToastMessage("Error", "Please select a role", Colors.red);
+      return;
+    }
+    if (selectedRoleCategory == kTeamMemberCategory) {
+      final resolved = resolveOfficeRole(officeRoleController.text);
+      if (resolved == null) {
+        showToastMessage(
+          "Role Required",
+          "Please enter or select a role name",
+          Colors.red,
+        );
+        return;
+      }
+      selectedRole = resolved;
+    }
+
+    final bool isDirectoryRole =
+        selectedRole == "Other Staff" || selectedRole == "Vendor";
+    if (nameController.text.trim().isEmpty ||
+        (!isDirectoryRole &&
+            (emailController.text.trim().isEmpty ||
+                phoneController.text.trim().isEmpty)) ||
         selectedRole == null) {
       showToastMessage("Error", "Required fields are missing", Colors.red);
       return;
     }
 
     try {
-      // Update email in Firebase Auth if changed
-      if (emailController.text != originalEmail) {
+      // Update email via Cloud Function (handles both Auth-backed and directory-only docs)
+      if (emailController.text.trim() != originalEmail.trim()) {
         await _callUpdateEmailFunction(
           userId: widget.memberId,
           newEmail: emailController.text.trim(),
@@ -800,8 +770,8 @@ class _EditTeamMemberState extends State<EditTeamMember> {
 
       // Prepare update data
       Map<String, dynamic> updateData = {
-        "userName": nameController.text,
-        "email": emailController.text,
+        "userName": nameController.text.trim(),
+        "email": emailController.text.trim(),
         "email2": email2Controller.text,
         "companyName": companyController.text,
         "phoneNumber": phoneController.text,
@@ -823,6 +793,7 @@ class _EditTeamMemberState extends State<EditTeamMember> {
         "isDriver": selectedRole == "Driver",
         "isVendor": selectedRole == "Vendor",
         "isAccountant": selectedRole == "Accountant",
+        "isOtherStaff": selectedRole == "Other Staff",
         "payMode": selectedPayType ?? "",
         "payType": selectedPayType ?? "",
         "selectedPayType": selectedPayType ?? "",
@@ -834,9 +805,9 @@ class _EditTeamMemberState extends State<EditTeamMember> {
         "isAdd": selectedRecordAccess.contains("Add"),
         "isCheque": selectedChequeAccess.contains("Cheque"),
         "expensesPermission": {
-          "view": selectedRole == "SubOwner" ? true : selectedExpensesPermission.contains("View"),
-          "edit": selectedRole == "SubOwner" ? true : selectedExpensesPermission.contains("Edit"),
-          "add": selectedRole == "SubOwner" ? true : selectedExpensesPermission.contains("Add"),
+          "view": selectedExpensesPermission.contains("View"),
+          "edit": selectedExpensesPermission.contains("Edit"),
+          "add": selectedExpensesPermission.contains("Add"),
         },
         "updated_at": FieldValue.serverTimestamp(),
       };
@@ -850,8 +821,8 @@ class _EditTeamMemberState extends State<EditTeamMember> {
           .doc(widget.memberId)
           .update(updateData);
 
-      // Update vehicle assignments (only for non-Vendor roles)
-      if (selectedRole != "Vendor") {
+      // Update vehicle assignments (only for non-Vendor and non-Other Staff roles)
+      if (selectedRole != "Vendor" && selectedRole != "Other Staff") {
         await _updateVehicleAssignments();
       }
 
@@ -1003,6 +974,7 @@ class _EditTeamMemberState extends State<EditTeamMember> {
     postalController.dispose();
     licenseNumController.dispose();
     socialSecurityController.dispose();
+    officeRoleController.dispose();
     perMileChargeController.dispose();
     super.dispose();
   }

@@ -3,6 +3,7 @@ import 'dart:developer';
 import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
@@ -282,7 +283,7 @@ class DashboardController extends GetxController {
       }
 
       if (vehiclesSnapshot.docs.isNotEmpty) {
-        // Find first matching vehicle that is NOT assigned to other
+        // Prefer a non-lent vehicle by default, fallback to first vehicle
         QueryDocumentSnapshot? activeDoc;
         for (final doc in vehiclesSnapshot.docs) {
           final d = doc.data() as Map<String, dynamic>;
@@ -291,37 +292,29 @@ class DashboardController extends GetxController {
             break;
           }
         }
+        activeDoc ??= vehiclesSnapshot.docs.first;
 
-        if (activeDoc != null) {
-          final vehicleData = activeDoc.data() as Map<String, dynamic>;
+        final vehicleData = activeDoc.data() as Map<String, dynamic>;
 
-          String vehicleNumber =
-              vehicleData['vehicleNumber'] ?? 'Select your Vehicle';
-          String companyName = vehicleData['companyName'] ?? 'Company Name';
-          String formattedVehicle = "$vehicleNumber ($companyName)";
+        String vehicleNumber =
+            vehicleData['vehicleNumber'] ?? 'Select your Vehicle';
+        String companyName = vehicleData['companyName'] ?? 'Company Name';
+        String formattedVehicle = "$vehicleNumber ($companyName)";
 
-          // Assign formatted data
-          selectedVehicleId = activeDoc.id;
-          selectedCompanyAndVehcileName = formattedVehicle;
-          selectedCompanyAndVehcileNameController.text = formattedVehicle;
-          companyNameController.text = companyName;
-          selectedVehicleMyCompany =
-              (vehicleData['myCompany'] ?? '').toString().trim();
-          selectedVehicleMyComId =
-              (vehicleData['mycomId'] ?? '').toString().trim();
+        // Assign formatted data
+        selectedVehicleId = activeDoc.id;
+        selectedCompanyAndVehcileName = formattedVehicle;
+        selectedCompanyAndVehcileNameController.text = formattedVehicle;
+        companyNameController.text = companyName;
+        selectedVehicleMyCompany =
+            (vehicleData['myCompany'] ?? '').toString().trim();
+        selectedVehicleMyComId =
+            (vehicleData['mycomId'] ?? '').toString().trim();
 
-          isVehicleSelected = true; // Vehicle selected
-          checkIfAllSelected();
-
-          print("new function called $selectedCompanyAndVehcileNameController");
-          update();
-        } else {
-          selectedCompanyAndVehcileName = 'Select your Vehicle';
-          selectedCompanyAndVehcileNameController.text = 'Select your Vehicle';
-          selectedVehicleId = null;
-          isVehicleSelected = false;
-          update();
-        }
+        isVehicleSelected = true; // Vehicle selected
+        checkIfAllSelected();
+        log("Default vehicle selected: ${selectedCompanyAndVehcileNameController.text}");
+        update();
       } else {
         // No vehicles found, set default label
         selectedCompanyAndVehcileName = 'Select your Vehicle';
@@ -478,19 +471,20 @@ class DashboardController extends GetxController {
                                   vehicle['displayName'] ?? '';
                               final bool isAssigned =
                                   vehicle['isAssignedToOther'] == true;
-                              final sharedWith =
-                                  vehicle['sharedWith'] as Map<String, dynamic>?;
-                              final borrower = (sharedWith?['borrowerCompanyName'] ??
-                                      sharedWith?['borrowerName'] ??
-                                      '')
-                                  .toString()
-                                  .trim();
+                              final sharedWith = vehicle['sharedWith']
+                                  as Map<String, dynamic>?;
+                              final borrower =
+                                  (sharedWith?['borrowerCompanyName'] ??
+                                          sharedWith?['borrowerName'] ??
+                                          '')
+                                      .toString()
+                                      .trim();
                               final assignedTag = borrower.isNotEmpty
                                   ? ' [Lent to $borrower]'
                                   : ' [Lent Out]';
 
                               return ListTile(
-                                enabled: !isAssigned,
+                                enabled: true,
                                 title: Row(
                                   children: [
                                     Expanded(
@@ -502,10 +496,8 @@ class DashboardController extends GetxController {
                                         overflow: TextOverflow.ellipsis,
                                         style: appStyle(
                                           14,
-                                          isAssigned ? kGray : kDark,
-                                          isAssigned
-                                              ? FontWeight.w300
-                                              : FontWeight.w500,
+                                          kDark,
+                                          FontWeight.w500,
                                         ),
                                       ),
                                     ),
@@ -533,18 +525,7 @@ class DashboardController extends GetxController {
                                     ],
                                   ],
                                 ),
-                                onTap: isAssigned
-                                    ? () {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            backgroundColor: kRed,
-                                            content: Text(
-                                                "Cannot dispatch or find mechanic for lent out vehicle ($displayName)."),
-                                          ),
-                                        );
-                                      }
-                                    : () async {
+                                onTap: () async {
                                   // 1. Show immediate small loading indicator
                                   showDialog(
                                     context: context,
@@ -980,9 +961,10 @@ class DashboardController extends GetxController {
         'userLong': userLongitude,
         'orderDate': DateTime.now(),
         "role": role.toString(),
-        "ownerId": effectiveOwnerId, // Use effectiveOwnerId for tracking ownership across all team members
+        "ownerId":
+            effectiveOwnerId, // Use effectiveOwnerId for tracking ownership across all team members
         "createdBy": effectiveOwnerId, // Common fleet anchor ID
-        "creatorId": actualUserId,     // Who actually placed the order
+        "creatorId": actualUserId, // Who actually placed the order
         "payMode": "",
         "status": 0,
         "rating": "4.3",
@@ -1078,7 +1060,9 @@ class DashboardController extends GetxController {
             addressSnapshot.docs.first.data() as Map<String, dynamic>;
 
         appbarTitle = addressData['address'];
-        locationController.text = addressData['address'];
+        if (locationController.text.trim().isEmpty) {
+          locationController.text = addressData['address'];
+        }
         isAddressSelected = true; // Address selected
         checkIfAllSelected();
         update();

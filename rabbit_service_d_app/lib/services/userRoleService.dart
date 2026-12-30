@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
 import 'package:regal_service_d_app/controllers/authentication_controller.dart';
+import 'package:regal_service_d_app/controllers/dashboard_controller.dart';
 import 'package:regal_service_d_app/controllers/reports_controller.dart';
 import 'package:regal_service_d_app/views/app/auth/login_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -69,6 +70,10 @@ class UserService extends GetxService {
           Get.find<ReportsController>().cancelStreams();
         } catch (_) {}
         Get.delete<ReportsController>(force: true);
+      }
+
+      if (Get.isRegistered<DashboardController>()) {
+        Get.delete<DashboardController>(force: true);
       }
 
       if (Get.isRegistered<AuthController>()) {

@@ -8,7 +8,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:regal_service_d_app/controllers/dashboard_controller.dart';
 import 'package:regal_service_d_app/views/app/auth/login_screen.dart';
-import 'package:regal_service_d_app/views/app/cloudNotiMsg/cloud_noti_msg.dart';
+// import 'package:regal_service_d_app/views/app/cloudNotiMsg/cloud_noti_msg.dart';
 import 'package:regal_service_d_app/views/app/myJobs/widgets/my_jobs_card.dart';
 import '../../../utils/app_styles.dart';
 import '../../../utils/constants.dart';
@@ -321,50 +321,51 @@ class _HistoryScreenState extends State<HistoryScreen> {
     if (currentUser == null) return [];
 
     return [
-      StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('Users')
-            .doc(currentUId)
-            .collection('UserNotifications')
-            .where('isRead', isEqualTo: false)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return Container();
-          }
-          int unreadCount = snapshot.data!.docs.length;
-          return unreadCount > 0
-              ? Badge(
-                  backgroundColor: kSecondary,
-                  label: Text(unreadCount.toString(),
-                      style: appStyle(12, kWhite, FontWeight.normal)),
-                  child: GestureDetector(
-                    onTap: () => Get.to(() => CloudNotificationMessageCenter(
-                        currentUId: currentUId)),
-                    child: CircleAvatar(
-                        backgroundColor: kPrimary,
-                        radius: 17.r,
-                        child: Icon(Icons.notifications,
-                            size: 25.sp, color: kWhite)),
-                  ),
-                )
-              : Badge(
-                  backgroundColor: kSecondary,
-                  label: Text(unreadCount.toString(),
-                      style: appStyle(12, kWhite, FontWeight.normal)),
-                  child: GestureDetector(
-                    onTap: () => Get.to(() => CloudNotificationMessageCenter(
-                        currentUId: currentUId)),
-                    child: CircleAvatar(
-                        backgroundColor: kPrimary,
-                        radius: 17.r,
-                        child: Icon(Icons.notifications,
-                            size: 25.sp, color: kWhite)),
-                  ),
-                );
-        },
-      ),
-      SizedBox(width: 10.w),
+      // Top notification icon moved to floating bottom navigation bar
+      // StreamBuilder<QuerySnapshot>(
+      //   stream: FirebaseFirestore.instance
+      //       .collection('Users')
+      //       .doc(currentUId)
+      //       .collection('UserNotifications')
+      //       .where('isRead', isEqualTo: false)
+      //       .snapshots(),
+      //   builder: (context, snapshot) {
+      //     if (!snapshot.hasData) {
+      //       return Container();
+      //     }
+      //     int unreadCount = snapshot.data!.docs.length;
+      //     return unreadCount > 0
+      //         ? Badge(
+      //             backgroundColor: kSecondary,
+      //             label: Text(unreadCount.toString(),
+      //                 style: appStyle(12, kWhite, FontWeight.normal)),
+      //             child: GestureDetector(
+      //               onTap: () => Get.to(() =>
+      //                   CloudNotificationMessageCenter(currentUId: currentUId)),
+      //               child: CircleAvatar(
+      //                   backgroundColor: kPrimary,
+      //                   radius: 17.r,
+      //                   child: Icon(Icons.notifications,
+      //                       size: 25.sp, color: kWhite)),
+      //             ),
+      //           )
+      //         : Badge(
+      //             backgroundColor: kSecondary,
+      //             label: Text(unreadCount.toString(),
+      //                 style: appStyle(12, kWhite, FontWeight.normal)),
+      //             child: GestureDetector(
+      //               onTap: () => Get.to(() =>
+      //                   CloudNotificationMessageCenter(currentUId: currentUId)),
+      //               child: CircleAvatar(
+      //                   backgroundColor: kPrimary,
+      //                   radius: 17.r,
+      //                   child: Icon(Icons.notifications,
+      //                       size: 25.sp, color: kWhite)),
+      //             ),
+      //           );
+      //   },
+      // ),
+      // SizedBox(width: 10.w),
       GestureDetector(
         onTap: () => Get.to(() => const ProfileScreen(),
             transition: Transition.cupertino,
@@ -388,9 +389,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 return const CircularProgressIndicator();
               }
 
+              if (!snapshot.hasData ||
+                  snapshot.data == null ||
+                  !snapshot.data!.exists ||
+                  snapshot.data!.data() == null) {
+                return const Icon(Icons.person, color: kWhite);
+              }
+
               final data = snapshot.data!.data() as Map<String, dynamic>;
-              final userPhoto = data['profilePicture'] ?? '';
-              final userName = data['userName'] ?? '';
+              final userPhoto = (data['profilePicture'] ?? '').toString();
+              final userName = (data['userName'] ?? '').toString();
 
               if (userPhoto.isEmpty) {
                 return Text(

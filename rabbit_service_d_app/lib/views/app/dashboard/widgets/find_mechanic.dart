@@ -3,7 +3,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:location/location.dart' as loc;
 import 'package:regal_service_d_app/controllers/dashboard_controller.dart';
+import 'package:regal_service_d_app/services/latlng_converter.dart';
+import 'package:regal_service_d_app/utils/app_styles.dart';
 import 'package:regal_service_d_app/utils/constants.dart';
 import 'package:regal_service_d_app/utils/show_toast_msg.dart';
 import 'package:regal_service_d_app/views/app/dashboard/widgets/add_vehicle_screen.dart';
@@ -11,6 +15,7 @@ import 'package:regal_service_d_app/widgets/custom_button.dart';
 import 'dart:developer';
 import '../../../../widgets/dashboard_search_text_field.dart';
 import '../../address/address_management_screen.dart';
+import '../../address/select_location_from_map.dart';
 
 class FindMechanic extends StatefulWidget {
   const FindMechanic(
@@ -30,6 +35,522 @@ class FindMechanic extends StatefulWidget {
 class _FindMechanicState extends State<FindMechanic> {
   // final String currentUId = FirebaseAuth.instance.currentUser!.uid;
   bool isAddressSelected = false;
+  bool _hasCustomLocation = false;
+  bool _isDetectingGps = false;
+  bool _canPromptSaveLocation = false;
+  bool _saveLocationChecked = false;
+  String _selectedSaveAddressType = "Yard-1";
+  bool _isSavingLocation = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _detectCurrentLocationOnLoad();
+  }
+
+  Future<void> _detectCurrentLocationOnLoad() async {
+    if (_isDetectingGps) return;
+    setState(() => _isDetectingGps = true);
+
+    try {
+      final loc.Location location = loc.Location();
+      bool serviceEnabled = await location.serviceEnabled();
+      if (!serviceEnabled) {
+        serviceEnabled = await location.requestService();
+        if (!serviceEnabled) return;
+      }
+
+      loc.PermissionStatus permission = await location.hasPermission();
+      if (permission == loc.PermissionStatus.denied) {
+        permission = await location.requestPermission();
+        if (permission != loc.PermissionStatus.granted &&
+            permission != loc.PermissionStatus.grantedLimited) {
+          return;
+        }
+      } else if (permission == loc.PermissionStatus.deniedForever) {
+        return;
+      }
+
+      final locData = await location.getLocation();
+      final double? lat = locData.latitude;
+      final double? lng = locData.longitude;
+      if (lat == null || lng == null) return;
+
+      final resolvedAddress = await _resolveAddressFromCoords(lat, lng);
+      if (!mounted) return;
+      _applySelectedLocation(
+        address: resolvedAddress,
+        lat: lat,
+        lng: lng,
+        allowOptionalSave: false,
+      );
+    } catch (e) {
+      log("Error auto-detecting current GPS location: $e");
+    } finally {
+      if (mounted) {
+        setState(() => _isDetectingGps = false);
+      }
+    }
+  }
+
+  Future<String> _resolveAddressFromCoords(double lat, double lng) async {
+    try {
+      final apiAddr = await getAddressFromLatLng(lat, lng);
+      if (apiAddr.trim().isNotEmpty && apiAddr != 'Address not found') {
+        return apiAddr.trim();
+      }
+    } catch (e) {
+      log("Google reverse geocode failed: $e");
+    }
+
+    try {
+      final placemarkAddr = await getAddressFromLtLng("LatLng($lat, $lng)");
+      if (placemarkAddr.trim().isNotEmpty) {
+        return placemarkAddr.trim();
+      }
+    } catch (e) {
+      log("Placemark reverse geocode failed: $e");
+    }
+
+    return "GPS: ${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}";
+  }
+
+  void _applySelectedLocation({
+    required String address,
+    required double lat,
+    required double lng,
+    required bool allowOptionalSave,
+  }) {
+    if (!mounted) return;
+    setState(() {
+      widget.controller.appbarTitle = address;
+      widget.controller.userLat = lat;
+      widget.controller.userLong = lng;
+      widget.controller.locationController.text = address;
+      isAddressSelected = true;
+      _hasCustomLocation = true;
+      _canPromptSaveLocation = allowOptionalSave;
+      _saveLocationChecked = false;
+    });
+    widget.controller.isAddressSelected = true;
+    widget.controller.checkIfAllSelected();
+    widget.controller.update();
+  }
+
+  Future<void> _handleGpsTap() async {
+    if (_isDetectingGps) return;
+    setState(() => _isDetectingGps = true);
+
+    try {
+      final loc.Location location = loc.Location();
+      bool serviceEnabled = await location.serviceEnabled();
+      if (!serviceEnabled) {
+        serviceEnabled = await location.requestService();
+        if (!serviceEnabled) {
+          showToastMessage(
+              "Location Required", "Please enable GPS/Location services", kRed);
+          return;
+        }
+      }
+
+      loc.PermissionStatus permission = await location.hasPermission();
+      if (permission == loc.PermissionStatus.denied) {
+        permission = await location.requestPermission();
+        if (permission != loc.PermissionStatus.granted &&
+            permission != loc.PermissionStatus.grantedLimited) {
+          showToastMessage("Permission Required",
+              "Please allow location access to detect GPS", kRed);
+          return;
+        }
+      }
+
+      final locData = await location.getLocation();
+      final double? lat = locData.latitude;
+      final double? lng = locData.longitude;
+      if (lat == null || lng == null) {
+        showToastMessage(
+            "GPS Error", "Could not detect current coordinates", kRed);
+        return;
+      }
+
+      final resolvedAddress = await _resolveAddressFromCoords(lat, lng);
+      _applySelectedLocation(
+        address: resolvedAddress,
+        lat: lat,
+        lng: lng,
+        allowOptionalSave: true,
+      );
+      showToastMessage(
+          "GPS Detected", "Current GPS location selected!", kSuccess);
+    } catch (e) {
+      log("Error detecting GPS location: $e");
+      showToastMessage("GPS Error", "Unable to fetch current location", kRed);
+    } finally {
+      if (mounted) {
+        setState(() => _isDetectingGps = false);
+      }
+    }
+  }
+
+  Future<void> _handleMapPickerTap() async {
+    final result = await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => SelectLocationScreen(
+          userLat: widget.controller.userLat,
+          userLng: widget.controller.userLong,
+          returnPlaceDetails: true,
+          currentUId: widget.currentUId,
+        ),
+      ),
+    );
+
+    if (!mounted || result == null) return;
+
+    LatLng? pickedLatLng;
+    String pickedAddress = "";
+    bool alreadySaved = false;
+
+    if (result is Map) {
+      pickedLatLng = result['latLng'] as LatLng?;
+      pickedAddress = (result['address'] ?? "").toString().trim();
+      alreadySaved = result['saved'] == true;
+    } else if (result is LatLng) {
+      pickedLatLng = result;
+    }
+
+    if (pickedLatLng == null) return;
+
+    if (pickedAddress.isEmpty) {
+      pickedAddress = await _resolveAddressFromCoords(
+        pickedLatLng.latitude,
+        pickedLatLng.longitude,
+      );
+      if (!mounted) return;
+    }
+
+    _applySelectedLocation(
+      address: pickedAddress,
+      lat: pickedLatLng.latitude,
+      lng: pickedLatLng.longitude,
+      allowOptionalSave: !alreadySaved,
+    );
+  }
+
+  Future<bool> _saveSelectedAddressToProfile({bool showToast = true}) async {
+    final targetAddress = widget.controller.locationController.text.trim();
+    if (targetAddress.isEmpty || widget.currentUId.isEmpty) return false;
+
+    setState(() => _isSavingLocation = true);
+    try {
+      final addressesRef = FirebaseFirestore.instance
+          .collection('Users')
+          .doc(widget.currentUId)
+          .collection('Addresses');
+
+      final batch = FirebaseFirestore.instance.batch();
+      final existingSelected =
+          await addressesRef.where('isAddressSelected', isEqualTo: true).get();
+      for (final existingDoc in existingSelected.docs) {
+        batch.update(existingDoc.reference, {'isAddressSelected': false});
+      }
+
+      final newRef = addressesRef.doc();
+      batch.set(newRef, {
+        'id': newRef.id,
+        'address': targetAddress,
+        'addressType': _selectedSaveAddressType,
+        'location': {
+          'latitude': widget.controller.userLat,
+          'longitude': widget.controller.userLong,
+        },
+        'isAddressSelected': true,
+        'date': DateTime.now(),
+      });
+
+      await batch.commit();
+
+      if (mounted) {
+        setState(() {
+          _canPromptSaveLocation = false;
+          _saveLocationChecked = false;
+        });
+      }
+      if (showToast) {
+        showToastMessage(
+          "Saved",
+          "Location saved under $_selectedSaveAddressType",
+          kSuccess,
+        );
+      }
+      return true;
+    } catch (e) {
+      log("Error saving optional location: $e");
+      if (showToast) {
+        showToastMessage("Error", "Failed to save address", kRed);
+      }
+      return false;
+    } finally {
+      if (mounted) {
+        setState(() => _isSavingLocation = false);
+      }
+    }
+  }
+
+  Widget _buildAddressTypeCheckbox(String type) {
+    final bool isSelected = _selectedSaveAddressType == type;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8.r),
+      onTap: () => setState(() => _selectedSaveAddressType = type),
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+        decoration: BoxDecoration(
+          color: isSelected ? kPrimary.withValues(alpha: 0.1) : kWhite,
+          borderRadius: BorderRadius.circular(8.r),
+          border: Border.all(
+            color: isSelected ? kPrimary : kGrayLight,
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 18.r,
+              height: 18.r,
+              child: Checkbox(
+                value: isSelected,
+                activeColor: kPrimary,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                onChanged: (_) =>
+                    setState(() => _selectedSaveAddressType = type),
+              ),
+            ),
+            SizedBox(width: 4.w),
+            Icon(
+              type == "Yard-1"
+                  ? Icons.local_shipping_outlined
+                  : Icons.business_outlined,
+              size: 14.r,
+              color: isSelected ? kPrimary : kDarkGray,
+            ),
+            SizedBox(width: 3.w),
+            Text(
+              type,
+              style: appStyle(
+                11.5,
+                isSelected ? kPrimary : kDarkGray,
+                isSelected ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocationRow() {
+    final String fullAddress = widget.controller.locationController.text.trim();
+    final bool hasDisplayAddress =
+        fullAddress.isNotEmpty && fullAddress != "Select your Location";
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                onTap: _handleMapPickerTap,
+                child: AbsorbPointer(
+                  child: DashBoardSearchTextField(
+                    label: "Select your Location",
+                    controller: widget.controller.locationController,
+                    enable: false,
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(width: 6.w),
+            Tooltip(
+              message: "Use Current GPS Location",
+              child: GestureDetector(
+                onTap: _handleGpsTap,
+                child: Container(
+                  height: 44.h,
+                  constraints: BoxConstraints(minWidth: 64.w),
+                  alignment: Alignment.center,
+                  padding: EdgeInsets.symmetric(horizontal: 10.w),
+                  decoration: BoxDecoration(
+                    color: kSecondary,
+                    borderRadius: BorderRadius.circular(10.r),
+                  ),
+                  child: _isDetectingGps
+                      ? Center(
+                          child: SizedBox(
+                            width: 18.r,
+                            height: 18.r,
+                            child: const CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: kWhite,
+                            ),
+                          ),
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.my_location, color: kWhite, size: 17.r),
+                            SizedBox(width: 4.w),
+                            Text(
+                              "GPS",
+                              style: appStyle(11.5, kWhite, FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+            ),
+            SizedBox(width: 6.w),
+            Tooltip(
+              message: "Select Location on Map",
+              child: GestureDetector(
+                onTap: _handleMapPickerTap,
+                child: Container(
+                  height: 44.h,
+                  width: 44.h,
+                  decoration: BoxDecoration(
+                    color: kPrimary,
+                    borderRadius: BorderRadius.circular(10.r),
+                  ),
+                  child: Icon(
+                    Icons.add,
+                    color: kWhite,
+                    size: 24.r,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (hasDisplayAddress)
+          Padding(
+            padding: EdgeInsets.only(top: 6.h, left: 4.w, right: 4.w),
+            child: GestureDetector(
+              onTap: _handleMapPickerTap,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(top: 1.h),
+                    child: Icon(
+                      Icons.location_on,
+                      color: kSecondary,
+                      size: 16.r,
+                    ),
+                  ),
+                  SizedBox(width: 5.w),
+                  Expanded(
+                    child: Text(
+                      fullAddress,
+                      style: appStyle(12, kDarkGray, FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (_canPromptSaveLocation &&
+            widget.controller.locationController.text.trim().isNotEmpty) ...[
+          SizedBox(height: 8.h),
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+            decoration: BoxDecoration(
+              color: kWhite,
+              borderRadius: BorderRadius.circular(10.r),
+              border: Border.all(color: kSecondary.withValues(alpha: 0.35)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 22.r,
+                      height: 22.r,
+                      child: Checkbox(
+                        value: _saveLocationChecked,
+                        activeColor: kSecondary,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onChanged: (val) {
+                          setState(() => _saveLocationChecked = val ?? false);
+                        },
+                      ),
+                    ),
+                    SizedBox(width: 6.w),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(
+                            () => _saveLocationChecked = !_saveLocationChecked),
+                        child: Text(
+                          "Save this location (Optional)",
+                          style: appStyle(12, kDarkGray, FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                    if (_saveLocationChecked)
+                      TextButton(
+                        onPressed: _isSavingLocation
+                            ? null
+                            : () =>
+                                _saveSelectedAddressToProfile(showToast: true),
+                        style: TextButton.styleFrom(
+                          backgroundColor: kSecondary,
+                          foregroundColor: kWhite,
+                          padding: EdgeInsets.symmetric(
+                              horizontal: 10.w, vertical: 4.h),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8.r),
+                          ),
+                        ),
+                        child: _isSavingLocation
+                            ? SizedBox(
+                                width: 12.r,
+                                height: 12.r,
+                                child: const CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: kWhite,
+                                ),
+                              )
+                            : Text(
+                                "Save",
+                                style: appStyle(11, kWhite, FontWeight.w600),
+                              ),
+                      ),
+                  ],
+                ),
+                if (_saveLocationChecked) ...[
+                  SizedBox(height: 8.h),
+                  Row(
+                    children: [
+                      Text(
+                        "Save as:",
+                        style: appStyle(11.5, kGray, FontWeight.w500),
+                      ),
+                      SizedBox(width: 8.w),
+                      _buildAddressTypeCheckbox("Yard-1"),
+                      SizedBox(width: 8.w),
+                      _buildAddressTypeCheckbox("Yard-2"),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -180,120 +701,50 @@ class _FindMechanicState extends State<FindMechanic> {
                 return Text('Error: ${snapshot.error}');
               }
 
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return Center(child: CircularProgressIndicator());
+              if (snapshot.connectionState == ConnectionState.waiting &&
+                  !_hasCustomLocation) {
+                return const Center(child: CircularProgressIndicator());
               }
 
-              if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                // No address selected case
-                isAddressSelected = false;
-                return GestureDetector(
-                  onTap: () async {
-                    var selectedAddress = await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => AddressManagementScreen(
-                          userLat: widget.controller.userLat,
-                          userLng: widget.controller.userLong,
-                          currentUId: widget.currentUId,
-                        ),
-                      ),
-                    );
-                    if (selectedAddress != null) {
-                      setState(() {
-                        widget.controller.appbarTitle =
-                            selectedAddress["address"];
-                        widget.controller.userLat = selectedAddress["Lat"];
-                        widget.controller.userLong = selectedAddress["Lng"];
-                        widget.controller.locationController.text =
-                            selectedAddress["address"];
-                        isAddressSelected = true;
-                        log("Selected location: " +
-                            selectedAddress["address"] +
-                            " Lat: " +
-                            selectedAddress["Lat"].toString() +
-                            " Lng: " +
-                            selectedAddress["Lng"].toString());
-                      });
-                    }
-                  },
-                  child: AbsorbPointer(
-                    child: DashBoardSearchTextField(
-                      label: "Select your Location",
-                      controller: widget.controller.locationController,
-                      enable: false,
-                    ),
-                  ),
-                );
-              }
+              // If user picked via GPS or Map (+), do not overwrite with saved Firestore address
+              if (!_hasCustomLocation) {
+                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                  isAddressSelected = false;
+                } else {
+                  var addressData =
+                      snapshot.data!.docs.first.data() as Map<String, dynamic>;
+                  var locationData =
+                      addressData["location"] as Map<String, dynamic>?;
 
-              // Address exists case
-              var addressData =
-                  snapshot.data!.docs.first.data() as Map<String, dynamic>;
-              var locationData =
-                  addressData["location"] as Map<String, dynamic>?;
+                  double latitude =
+                      (locationData?["latitude"] as num?)?.toDouble() ?? 0.0;
+                  double longitude =
+                      (locationData?["longitude"] as num?)?.toDouble() ?? 0.0;
 
-              double latitude = locationData?["latitude"] ?? 0.0;
-              double longitude = locationData?["longitude"] ?? 0.0;
+                  widget.controller.locationController.text =
+                      addressData["address"] ?? "Select your Location";
+                  widget.controller.userLat = latitude;
+                  widget.controller.userLong = longitude;
 
-              widget.controller.locationController.text =
-                  addressData["address"] ?? "Select your Location";
-              widget.controller.userLat = latitude;
-              widget.controller.userLong = longitude;
-
-              // Set address selected to true when we have an address
-              if (!isAddressSelected) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  setState(() {
-                    isAddressSelected = true;
-                  });
-                });
-              }
-
-              return GestureDetector(
-                onTap: () async {
-                  var selectedAddress = await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => AddressManagementScreen(
-                        userLat: widget.controller.userLat,
-                        userLng: widget.controller.userLong,
-                        currentUId: widget.currentUId,
-                      ),
-                    ),
-                  );
-                  if (selectedAddress != null) {
-                    setState(() {
-                      widget.controller.appbarTitle =
-                          selectedAddress["address"];
-                      widget.controller.userLat = selectedAddress["Lat"];
-                      widget.controller.userLong = selectedAddress["Lng"];
-                      widget.controller.locationController.text =
-                          selectedAddress["address"];
-                      isAddressSelected = true;
-                      log("Selected location: " +
-                          selectedAddress["address"] +
-                          " Lat: " +
-                          selectedAddress["Lat"].toString() +
-                          " Lng: " +
-                          selectedAddress["Lng"].toString());
+                  if (!isAddressSelected) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) {
+                        setState(() {
+                          isAddressSelected = true;
+                        });
+                      }
                     });
                   }
-                },
-                child: AbsorbPointer(
-                  child: DashBoardSearchTextField(
-                    label: "Select your Location",
-                    controller: widget.controller.locationController,
-                    enable: false,
-                  ),
-                ),
-              );
+                }
+              }
+
+              return _buildLocationRow();
             },
           ),
 
-          SizedBox(height: 10.h),
+          SizedBox(height: 4.h),
           DashBoardSearchTextField(
-              label: "Enter Description",
+              label: "Enter Description (Optional)",
               controller: widget.controller.descriptionController,
               enable: true),
           SizedBox(height: 5.h),
@@ -348,7 +799,10 @@ class _FindMechanicState extends State<FindMechanic> {
               ? CustomButton(
                   text: "Find Mechanic",
                   onPress: () async {
-                    if (!isAddressSelected) {
+                    if (!isAddressSelected ||
+                        widget.controller.locationController.text
+                            .trim()
+                            .isEmpty) {
                       showToastMessage("Location Required",
                           "Please select your address first", kRed);
                       return;
@@ -359,6 +813,9 @@ class _FindMechanicState extends State<FindMechanic> {
                       showToastMessage(
                           "Image Upload", "Upload at least one Image", kRed);
                     } else {
+                      if (_canPromptSaveLocation && _saveLocationChecked) {
+                        await _saveSelectedAddressToProfile(showToast: false);
+                      }
                       widget.controller
                           .findMechanic(
                         FirebaseAuth.instance.currentUser?.uid ??
@@ -379,7 +836,7 @@ class _FindMechanicState extends State<FindMechanic> {
                         widget.controller.images,
                       )
                           .then((value) {
-                        widget.setTab?.call(1);
+                        widget.setTab?.call(2);
                       });
                       log("Job Created");
                     }
@@ -416,6 +873,10 @@ class _FindMechanicState extends State<FindMechanic> {
           maxChildSize: 1.0,
           builder: (BuildContext context, ScrollController scrollController) {
             return GetBuilder<DashboardController>(
+              init: Get.isRegistered<DashboardController>()
+                  ? Get.find<DashboardController>()
+                  : DashboardController(),
+              autoRemove: false,
               builder: (controller) {
                 return Container(
                   decoration: BoxDecoration(

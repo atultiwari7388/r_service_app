@@ -84,7 +84,8 @@ class PlaceDetails {
         city = longName;
       } else if (city.isEmpty && types.contains('postal_town')) {
         city = longName;
-      } else if (city.isEmpty && types.contains('administrative_area_level_2')) {
+      } else if (city.isEmpty &&
+          types.contains('administrative_area_level_2')) {
         city = longName;
       } else if (types.contains('administrative_area_level_1')) {
         state = shortName.isNotEmpty ? shortName : longName;

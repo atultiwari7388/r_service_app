@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:regal_service_d_app/views/app/otherExpenses/models/other_expenses_model.dart';
+import 'package:regal_service_d_app/views/app/otherExpenses/widgets/team_selection_dialogue.dart';
 import '../../../../utils/app_styles.dart';
 import '../../../../utils/constants.dart';
 import '../../../../utils/show_toast_msg.dart';
-import '../models/other_expense_model.dart';
-import 'team_selection_dialog.dart';
 
 const List<String> kDefaultServices = [
   "Cash Advance",
@@ -46,7 +46,8 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
   DateTime _selectedDate = DateTime.now();
   final TextEditingController _amountController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
-  final TextEditingController _customServiceController = TextEditingController();
+  final TextEditingController _customServiceController =
+      TextEditingController();
 
   // Dropdown lists
   List<String> _servicesList = [];
@@ -85,12 +86,15 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
       final exp = widget.editingExpense!;
       _transactionType = exp.type == "Credit" ? "Credit" : "Debit";
       _selectedDate = exp.parsedDate ?? DateTime.now();
-      _amountController.text = exp.amount > 0 ? exp.amount.toStringAsFixed(2) : '';
+      _amountController.text =
+          exp.amount > 0 ? exp.amount.toStringAsFixed(2) : '';
       _descriptionController.text = exp.description;
       _selectedCompanyId = exp.companyId.isNotEmpty ? exp.companyId : null;
-      _selectedCompanyName = exp.companyName.isNotEmpty ? exp.companyName : null;
+      _selectedCompanyName =
+          exp.companyName.isNotEmpty ? exp.companyName : null;
       _selectedVehicleId = exp.vehicleId.isNotEmpty ? exp.vehicleId : null;
-      _selectedVehicleNumber = exp.vehicleNumber.isNotEmpty ? exp.vehicleNumber : null;
+      _selectedVehicleNumber =
+          exp.vehicleNumber.isNotEmpty ? exp.vehicleNumber : null;
 
       if (exp.teamMemberId.isNotEmpty || exp.teamMemberName.isNotEmpty) {
         _selectedTeamMember = TeamMemberOption(
@@ -122,7 +126,10 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
       final List<String> fetchedServices = [];
       for (var doc in servicesSnapshot.docs) {
         final data = doc.data();
-        final sName = (data['sName'] ?? data['serviceName'] ?? data['name'] ?? doc.id).toString().trim();
+        final sName =
+            (data['sName'] ?? data['serviceName'] ?? data['name'] ?? doc.id)
+                .toString()
+                .trim();
         if (sName.isNotEmpty) {
           fetchedServices.add(sName);
         }
@@ -137,12 +144,15 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
       }
 
       // Sort Alphabetically A-Z, keeping 'Other' at the end
-      final nonOther = fetchedServices.where((s) => s.toLowerCase() != "other").toList();
+      final nonOther =
+          fetchedServices.where((s) => s.toLowerCase() != "other").toList();
       nonOther.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
       _servicesList = [...nonOther, "Other"];
 
       // Default select first service if create mode
-      if (widget.editingExpense == null && _selectedService == null && _servicesList.isNotEmpty) {
+      if (widget.editingExpense == null &&
+          _selectedService == null &&
+          _servicesList.isNotEmpty) {
         _selectedService = _servicesList.first;
       }
 
@@ -159,12 +169,16 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
         if (data['isActive'] != false) {
           companies.add({
             'id': doc.id,
-            'name': (data['companyName'] ?? data['name'] ?? 'Unnamed Company').toString().trim(),
+            'name': (data['companyName'] ?? data['name'] ?? 'Unnamed Company')
+                .toString()
+                .trim(),
             'isDefault': data['isDefault'] == true,
           });
         }
       }
-      companies.sort((a, b) => (a['name'] as String).toLowerCase().compareTo((b['name'] as String).toLowerCase()));
+      companies.sort((a, b) => (a['name'] as String)
+          .toLowerCase()
+          .compareTo((b['name'] as String).toLowerCase()));
       _companiesList = companies;
 
       // 3. Fetch Vehicles: if member/SubOwner has assigned vehicles, use their own vehicle subcollection
@@ -197,16 +211,22 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
         if (data['active'] != false) {
           vehicles.add({
             'id': doc.id,
-            'number': (data['vehicleNumber'] ?? data['name'] ?? doc.id).toString().trim(),
+            'number': (data['vehicleNumber'] ?? data['name'] ?? doc.id)
+                .toString()
+                .trim(),
             'type': (data['vehicleType'] ?? '').toString().trim(),
             'mycomId': (data['mycomId'] ?? '').toString().trim(),
-            'myCompany': (data['myCompany'] ?? data['companyName'] ?? '').toString().trim(),
+            'myCompany': (data['myCompany'] ?? data['companyName'] ?? '')
+                .toString()
+                .trim(),
             'isAssignedToOther': data['isAssignedToOther'] == true,
             'sharedWith': data['sharedWith'],
           });
         }
       }
-      vehicles.sort((a, b) => (a['number'] as String).toLowerCase().compareTo((b['number'] as String).toLowerCase()));
+      vehicles.sort((a, b) => (a['number'] as String)
+          .toLowerCase()
+          .compareTo((b['number'] as String).toLowerCase()));
       _allVehiclesList = vehicles;
 
       _updateFilteredVehicles();
@@ -222,12 +242,15 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
     if (_selectedCompanyId == null || _selectedCompanyId!.isEmpty) {
       _filteredVehiclesList = _allVehiclesList;
     } else {
-      final selectedComp = _companiesList.firstWhereOrNull((c) => c['id'] == _selectedCompanyId);
-      final compNameLower = (selectedComp?['name'] ?? '').toString().toLowerCase();
+      final selectedComp =
+          _companiesList.firstWhereOrNull((c) => c['id'] == _selectedCompanyId);
+      final compNameLower =
+          (selectedComp?['name'] ?? '').toString().toLowerCase();
 
       _filteredVehiclesList = _allVehiclesList.where((v) {
         if (v['mycomId'] == _selectedCompanyId) return true;
-        if (compNameLower.isNotEmpty && (v['myCompany'] as String).toLowerCase() == compNameLower) {
+        if (compNameLower.isNotEmpty &&
+            (v['myCompany'] as String).toLowerCase() == compNameLower) {
           return true;
         }
         return false;
@@ -235,7 +258,8 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
     }
 
     // Reset vehicle selection if not in filtered list
-    if (_selectedVehicleId != null && !_filteredVehiclesList.any((v) => v['id'] == _selectedVehicleId)) {
+    if (_selectedVehicleId != null &&
+        !_filteredVehiclesList.any((v) => v['id'] == _selectedVehicleId)) {
       _selectedVehicleId = null;
       _selectedVehicleNumber = null;
     }
@@ -284,16 +308,9 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
 
     final parsedAmount = double.tryParse(_amountController.text.trim());
     if (parsedAmount == null || parsedAmount <= 0) {
-      showToastMessage("Error", "Please enter a valid amount greater than 0", Colors.red);
+      showToastMessage(
+          "Error", "Please enter a valid amount greater than 0", Colors.red);
       return;
-    }
-
-    if (_selectedVehicleId != null) {
-      final vMatch = _allVehiclesList.firstWhereOrNull((v) => v['id'] == _selectedVehicleId);
-      if (vMatch != null && vMatch['isAssignedToOther'] == true) {
-        showToastMessage("Vehicle Lent Out", "This vehicle is currently assigned to another fleet and expenses cannot be logged.", Colors.red);
-        return;
-      }
     }
 
     final isCustom = _selectedService?.toLowerCase() == "other";
@@ -301,7 +318,8 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
     if (isCustom) {
       final customName = _customServiceController.text.trim();
       if (customName.isEmpty) {
-        showToastMessage("Error", "Please specify custom expense name", Colors.red);
+        showToastMessage(
+            "Error", "Please specify custom expense name", Colors.red);
         return;
       }
       finalServiceName = customName;
@@ -316,6 +334,13 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
 
       final dateFormatted = DateFormat('MM-dd-yyyy').format(_selectedDate);
 
+      final selectedVehicleObj = _selectedVehicleId != null
+          ? _allVehiclesList
+              .firstWhereOrNull((v) => v['id'] == _selectedVehicleId)
+          : null;
+      final selectedVehicleType =
+          (selectedVehicleObj?['type'] ?? '').toString().trim();
+
       final payload = {
         'userId': widget.effectiveUserId,
         'serviceId': isCustom ? 'custom_other' : (_selectedService ?? ''),
@@ -325,6 +350,7 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
         'companyName': _selectedCompanyName ?? '',
         'vehicleId': _selectedVehicleId ?? '',
         'vehicleNumber': _selectedVehicleNumber ?? '',
+        'vehicleType': selectedVehicleType,
         'teamMemberId': _selectedTeamMember?.uid ?? '',
         'teamMemberName': _selectedTeamMember?.userName ?? '',
         'teamMemberRole': _selectedTeamMember?.role ?? '',
@@ -340,12 +366,16 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
       };
 
       if (widget.editingExpense != null) {
-        await collectionRef.doc(widget.editingExpense!.id).set(payload, SetOptions(merge: true));
-        showToastMessage("Success", "Expense updated successfully", Colors.green);
+        await collectionRef
+            .doc(widget.editingExpense!.id)
+            .set(payload, SetOptions(merge: true));
+        showToastMessage(
+            "Success", "Expense updated successfully", Colors.green);
       } else {
         payload['createdAt'] = DateTime.now().toIso8601String();
         await collectionRef.add(payload);
-        showToastMessage("Success", "Expense recorded successfully", Colors.green);
+        showToastMessage(
+            "Success", "Expense recorded successfully", Colors.green);
       }
 
       if (mounted) {
@@ -357,7 +387,8 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
       }
     } catch (e) {
       log("Error saving expense: $e");
-      showToastMessage("Error", "Failed to save expense. Please try again.", Colors.red);
+      showToastMessage(
+          "Error", "Failed to save expense. Please try again.", Colors.red);
       if (mounted) {
         setState(() => _isSaving = false);
       }
@@ -392,7 +423,8 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                 topLeft: Radius.circular(20.r),
                 topRight: Radius.circular(20.r),
               ),
-              border: const Border(bottom: BorderSide(color: kGrayLight, width: 0.5)),
+              border: const Border(
+                  bottom: BorderSide(color: kGrayLight, width: 0.5)),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -401,12 +433,16 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isEditing ? "Edit Expense Record" : "Add Expense / Income",
+                      isEditing
+                          ? "Edit Expense Record"
+                          : "Add Expense / Income",
                       style: appStyle(16, kDark, FontWeight.bold),
                     ),
                     SizedBox(height: 2.h),
                     Text(
-                      isEditing ? "Update transaction details" : "Record cash in or cash out entry",
+                      isEditing
+                          ? "Update transaction details"
+                          : "Record cash in or cash out entry",
                       style: appStyle(11, kGray, FontWeight.normal),
                     ),
                   ],
@@ -429,24 +465,28 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                     ),
                   )
                 : SingleChildScrollView(
-                    padding: EdgeInsets.symmetric(horizontal: 18.w, vertical: 14.h),
+                    padding:
+                        EdgeInsets.symmetric(horizontal: 18.w, vertical: 14.h),
                     child: Form(
                       key: _formKey,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           // 1. Transaction Type Toggle (Credit vs Debit)
-                          Text("TRANSACTION TYPE", style: appStyle(11, kGray, FontWeight.bold)),
+                          Text("TRANSACTION TYPE",
+                              style: appStyle(11, kGray, FontWeight.bold)),
                           SizedBox(height: 6.h),
                           Row(
                             children: [
                               // Credit Button
                               Expanded(
                                 child: InkWell(
-                                  onTap: () => setState(() => _transactionType = "Credit"),
+                                  onTap: () => setState(
+                                      () => _transactionType = "Credit"),
                                   borderRadius: BorderRadius.circular(10.r),
                                   child: Container(
-                                    padding: EdgeInsets.symmetric(vertical: 12.h),
+                                    padding:
+                                        EdgeInsets.symmetric(vertical: 12.h),
                                     decoration: BoxDecoration(
                                       color: _transactionType == "Credit"
                                           ? Colors.green
@@ -460,7 +500,8 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                       ),
                                     ),
                                     child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
                                       children: [
                                         Icon(
                                           Icons.arrow_downward_rounded,
@@ -474,7 +515,9 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                           "Credit (Cash In)",
                                           style: appStyle(
                                             12,
-                                            _transactionType == "Credit" ? Colors.white : Colors.green,
+                                            _transactionType == "Credit"
+                                                ? Colors.white
+                                                : Colors.green,
                                             FontWeight.bold,
                                           ),
                                         ),
@@ -488,10 +531,12 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                               // Debit Button
                               Expanded(
                                 child: InkWell(
-                                  onTap: () => setState(() => _transactionType = "Debit"),
+                                  onTap: () => setState(
+                                      () => _transactionType = "Debit"),
                                   borderRadius: BorderRadius.circular(10.r),
                                   child: Container(
-                                    padding: EdgeInsets.symmetric(vertical: 12.h),
+                                    padding:
+                                        EdgeInsets.symmetric(vertical: 12.h),
                                     decoration: BoxDecoration(
                                       color: _transactionType == "Debit"
                                           ? kPrimary
@@ -505,7 +550,8 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                       ),
                                     ),
                                     child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
                                       children: [
                                         Icon(
                                           Icons.arrow_upward_rounded,
@@ -519,7 +565,9 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                           "Debit (Cash Out)",
                                           style: appStyle(
                                             12,
-                                            _transactionType == "Debit" ? Colors.white : kPrimary,
+                                            _transactionType == "Debit"
+                                                ? Colors.white
+                                                : kPrimary,
                                             FontWeight.bold,
                                           ),
                                         ),
@@ -534,32 +582,41 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                           SizedBox(height: 14.h),
 
                           // 2. Date Selection
-                          Text("DATE", style: appStyle(11, kGray, FontWeight.bold)),
+                          Text("DATE",
+                              style: appStyle(11, kGray, FontWeight.bold)),
                           SizedBox(height: 6.h),
                           InkWell(
                             onTap: _pickDate,
                             borderRadius: BorderRadius.circular(10.r),
                             child: Container(
-                              padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+                              padding: EdgeInsets.symmetric(
+                                  horizontal: 14.w, vertical: 12.h),
                               decoration: BoxDecoration(
                                 color: kOffWhite,
                                 borderRadius: BorderRadius.circular(10.r),
-                                border: Border.all(color: kGrayLight.withOpacity(0.5)),
+                                border: Border.all(
+                                    color: kGrayLight.withOpacity(0.5)),
                               ),
                               child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
                                   Row(
                                     children: [
-                                      Icon(Icons.calendar_today_rounded, size: 16.sp, color: kPrimary),
+                                      Icon(Icons.calendar_today_rounded,
+                                          size: 16.sp, color: kPrimary),
                                       SizedBox(width: 8.w),
                                       Text(
-                                        DateFormat('MM-dd-yyyy').format(_selectedDate),
-                                        style: appStyle(13, kDark, FontWeight.w500),
+                                        DateFormat('MM-dd-yyyy')
+                                            .format(_selectedDate),
+                                        style: appStyle(
+                                            13, kDark, FontWeight.w500),
                                       ),
                                     ],
                                   ),
-                                  Text("Change", style: appStyle(11, kPrimary, FontWeight.bold)),
+                                  Text("Change",
+                                      style: appStyle(
+                                          11, kPrimary, FontWeight.bold)),
                                 ],
                               ),
                             ),
@@ -570,8 +627,10 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                           // 3. Service / Expense Dropdown
                           Row(
                             children: [
-                              Text("SERVICE / EXPENSE NAME", style: appStyle(11, kGray, FontWeight.bold)),
-                              Text(" *", style: appStyle(11, kRed, FontWeight.bold)),
+                              Text("SERVICE / EXPENSE NAME",
+                                  style: appStyle(11, kGray, FontWeight.bold)),
+                              Text(" *",
+                                  style: appStyle(11, kRed, FontWeight.bold)),
                             ],
                           ),
                           SizedBox(height: 6.h),
@@ -580,18 +639,27 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                             decoration: BoxDecoration(
                               color: kOffWhite,
                               borderRadius: BorderRadius.circular(10.r),
-                              border: Border.all(color: kGrayLight.withOpacity(0.5)),
+                              border: Border.all(
+                                  color: kGrayLight.withOpacity(0.5)),
                             ),
                             child: DropdownButtonHideUnderline(
                               child: DropdownButton<String>(
-                                value: _servicesList.contains(_selectedService) ? _selectedService : null,
+                                value: _servicesList.contains(_selectedService)
+                                    ? _selectedService
+                                    : null,
                                 isExpanded: true,
-                                icon: const Icon(Icons.keyboard_arrow_down_rounded, color: kGray),
-                                hint: Text("Select Service / Expense", style: appStyle(12, kGray, FontWeight.normal)),
+                                icon: const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    color: kGray),
+                                hint: Text("Select Service / Expense",
+                                    style:
+                                        appStyle(12, kGray, FontWeight.normal)),
                                 items: _servicesList.map((service) {
                                   return DropdownMenuItem<String>(
                                     value: service,
-                                    child: Text(service, style: appStyle(13, kDark, FontWeight.w500)),
+                                    child: Text(service,
+                                        style: appStyle(
+                                            13, kDark, FontWeight.w500)),
                                   );
                                 }).toList(),
                                 onChanged: (val) {
@@ -611,39 +679,53 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                               decoration: BoxDecoration(
                                 color: Colors.amber.withOpacity(0.08),
                                 borderRadius: BorderRadius.circular(10.r),
-                                border: Border.all(color: Colors.amber.shade300),
+                                border:
+                                    Border.all(color: Colors.amber.shade300),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text("SPECIFY CUSTOM EXPENSE NAME *",
-                                      style: appStyle(10, Colors.amber.shade900, FontWeight.bold)),
+                                      style: appStyle(10, Colors.amber.shade900,
+                                          FontWeight.bold)),
                                   SizedBox(height: 4.h),
                                   TextFormField(
                                     controller: _customServiceController,
-                                    style: appStyle(13, kDark, FontWeight.normal),
+                                    style:
+                                        appStyle(13, kDark, FontWeight.normal),
                                     decoration: InputDecoration(
-                                      hintText: "e.g. Warehouse cleaning, Parking fee...",
-                                      hintStyle: appStyle(12, kGray, FontWeight.normal),
+                                      hintText:
+                                          "e.g. Warehouse cleaning, Parking fee...",
+                                      hintStyle: appStyle(
+                                          12, kGray, FontWeight.normal),
                                       isDense: true,
                                       filled: true,
                                       fillColor: Colors.white,
-                                      contentPadding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+                                      contentPadding: EdgeInsets.symmetric(
+                                          horizontal: 12.w, vertical: 10.h),
                                       border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8.r),
-                                        borderSide: BorderSide(color: Colors.amber.shade300),
+                                        borderRadius:
+                                            BorderRadius.circular(8.r),
+                                        borderSide: BorderSide(
+                                            color: Colors.amber.shade300),
                                       ),
                                       enabledBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8.r),
-                                        borderSide: BorderSide(color: Colors.amber.shade300),
+                                        borderRadius:
+                                            BorderRadius.circular(8.r),
+                                        borderSide: BorderSide(
+                                            color: Colors.amber.shade300),
                                       ),
                                       focusedBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8.r),
-                                        borderSide: const BorderSide(color: kPrimary),
+                                        borderRadius:
+                                            BorderRadius.circular(8.r),
+                                        borderSide:
+                                            const BorderSide(color: kPrimary),
                                       ),
                                     ),
                                     validator: (val) {
-                                      if (_selectedService?.toLowerCase() == "other" && (val == null || val.trim().isEmpty)) {
+                                      if (_selectedService?.toLowerCase() ==
+                                              "other" &&
+                                          (val == null || val.trim().isEmpty)) {
                                         return "Please specify custom expense name";
                                       }
                                       return null;
@@ -660,22 +742,28 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text("TEAM ASSIGNMENT (OPTIONAL)", style: appStyle(11, kGray, FontWeight.bold)),
+                              Text("TEAM ASSIGNMENT (OPTIONAL)",
+                                  style: appStyle(11, kGray, FontWeight.bold)),
                               if (_selectedTeamMember != null)
                                 GestureDetector(
-                                  onTap: () => setState(() => _selectedTeamMember = null),
-                                  child: Text("Clear", style: appStyle(11, kRed, FontWeight.bold)),
+                                  onTap: () => setState(
+                                      () => _selectedTeamMember = null),
+                                  child: Text("Clear",
+                                      style:
+                                          appStyle(11, kRed, FontWeight.bold)),
                                 ),
                             ],
                           ),
                           SizedBox(height: 6.h),
                           if (_selectedTeamMember != null)
                             Container(
-                              padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+                              padding: EdgeInsets.symmetric(
+                                  horizontal: 12.w, vertical: 10.h),
                               decoration: BoxDecoration(
                                 color: kPrimary.withOpacity(0.05),
                                 borderRadius: BorderRadius.circular(10.r),
-                                border: Border.all(color: kPrimary.withOpacity(0.3)),
+                                border: Border.all(
+                                    color: kPrimary.withOpacity(0.3)),
                               ),
                               child: Row(
                                 children: [
@@ -684,35 +772,46 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                     backgroundColor: kPrimary,
                                     child: Text(
                                       _selectedTeamMember!.userName.isNotEmpty
-                                          ? _selectedTeamMember!.userName[0].toUpperCase()
+                                          ? _selectedTeamMember!.userName[0]
+                                              .toUpperCase()
                                           : 'M',
-                                      style: appStyle(13, Colors.white, FontWeight.bold),
+                                      style: appStyle(
+                                          13, Colors.white, FontWeight.bold),
                                     ),
                                   ),
                                   SizedBox(width: 10.w),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Row(
                                           children: [
                                             Flexible(
                                               child: Text(
                                                 _selectedTeamMember!.userName,
-                                                style: appStyle(13, kDark, FontWeight.bold),
+                                                style: appStyle(
+                                                    13, kDark, FontWeight.bold),
                                                 overflow: TextOverflow.ellipsis,
                                               ),
                                             ),
                                             SizedBox(width: 6.w),
                                             Container(
-                                              padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 1.5.h),
+                                              padding: EdgeInsets.symmetric(
+                                                  horizontal: 6.w,
+                                                  vertical: 1.5.h),
                                               decoration: BoxDecoration(
-                                                color: Colors.blue.withOpacity(0.1),
-                                                borderRadius: BorderRadius.circular(4.r),
+                                                color: Colors.blue
+                                                    .withOpacity(0.1),
+                                                borderRadius:
+                                                    BorderRadius.circular(4.r),
                                               ),
                                               child: Text(
                                                 _selectedTeamMember!.role,
-                                                style: appStyle(9, Colors.blue.shade700, FontWeight.bold),
+                                                style: appStyle(
+                                                    9,
+                                                    Colors.blue.shade700,
+                                                    FontWeight.bold),
                                               ),
                                             ),
                                           ],
@@ -721,10 +820,13 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                         Text(
                                           _selectedTeamMember!.email.isNotEmpty
                                               ? _selectedTeamMember!.email
-                                              : (_selectedTeamMember!.phoneNumber.isNotEmpty
-                                                  ? _selectedTeamMember!.phoneNumber
+                                              : (_selectedTeamMember!
+                                                      .phoneNumber.isNotEmpty
+                                                  ? _selectedTeamMember!
+                                                      .phoneNumber
                                                   : 'Assigned member'),
-                                          style: appStyle(11, kGray, FontWeight.normal),
+                                          style: appStyle(
+                                              11, kGray, FontWeight.normal),
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                       ],
@@ -733,10 +835,13 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                   TextButton(
                                     onPressed: _openTeamSelectionModal,
                                     style: TextButton.styleFrom(
-                                      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: 8.w, vertical: 4.h),
                                       minimumSize: Size.zero,
                                     ),
-                                    child: Text("Change", style: appStyle(11, kPrimary, FontWeight.bold)),
+                                    child: Text("Change",
+                                        style: appStyle(
+                                            11, kPrimary, FontWeight.bold)),
                                   ),
                                 ],
                               ),
@@ -746,18 +851,24 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                               onTap: _openTeamSelectionModal,
                               borderRadius: BorderRadius.circular(10.r),
                               child: Container(
-                                padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: 14.w, vertical: 12.h),
                                 decoration: BoxDecoration(
                                   color: kOffWhite,
                                   borderRadius: BorderRadius.circular(10.r),
-                                  border: Border.all(color: kGrayLight.withOpacity(0.5), style: BorderStyle.solid),
+                                  border: Border.all(
+                                      color: kGrayLight.withOpacity(0.5),
+                                      style: BorderStyle.solid),
                                 ),
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Icon(Icons.person_add_alt_1_rounded, size: 16.sp, color: kPrimary),
+                                    Icon(Icons.person_add_alt_1_rounded,
+                                        size: 16.sp, color: kPrimary),
                                     SizedBox(width: 6.w),
-                                    Text("+ Assign Team Member", style: appStyle(12, kPrimary, FontWeight.bold)),
+                                    Text("+ Assign Team Member",
+                                        style: appStyle(
+                                            12, kPrimary, FontWeight.bold)),
                                   ],
                                 ),
                               ),
@@ -773,33 +884,46 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text("COMPANY", style: appStyle(11, kGray, FontWeight.bold)),
+                                    Text("COMPANY",
+                                        style: appStyle(
+                                            11, kGray, FontWeight.bold)),
                                     SizedBox(height: 6.h),
                                     Container(
-                                      padding: EdgeInsets.symmetric(horizontal: 10.w),
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: 10.w),
                                       decoration: BoxDecoration(
                                         color: kOffWhite,
-                                        borderRadius: BorderRadius.circular(10.r),
-                                        border: Border.all(color: kGrayLight.withOpacity(0.5)),
+                                        borderRadius:
+                                            BorderRadius.circular(10.r),
+                                        border: Border.all(
+                                            color: kGrayLight.withOpacity(0.5)),
                                       ),
                                       child: DropdownButtonHideUnderline(
                                         child: DropdownButton<String>(
                                           value: _selectedCompanyId,
                                           isExpanded: true,
-                                          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: kGray),
-                                          hint: Text("Optional", style: appStyle(11, kGray, FontWeight.normal)),
+                                          icon: const Icon(
+                                              Icons.keyboard_arrow_down_rounded,
+                                              color: kGray),
+                                          hint: Text("Optional",
+                                              style: appStyle(11, kGray,
+                                                  FontWeight.normal)),
                                           items: [
                                             DropdownMenuItem<String>(
                                               value: null,
-                                              child: Text("-- None --", style: appStyle(12, kGray, FontWeight.normal)),
+                                              child: Text("-- None --",
+                                                  style: appStyle(12, kGray,
+                                                      FontWeight.normal)),
                                             ),
                                             ..._companiesList.map((c) {
                                               return DropdownMenuItem<String>(
                                                 value: c['id'] as String,
                                                 child: Text(
                                                   c['name'] as String,
-                                                  style: appStyle(12, kDark, FontWeight.w500),
-                                                  overflow: TextOverflow.ellipsis,
+                                                  style: appStyle(12, kDark,
+                                                      FontWeight.w500),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                 ),
                                               );
                                             }),
@@ -808,8 +932,11 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                             setState(() {
                                               _selectedCompanyId = val;
                                               if (val != null) {
-                                                final match = _companiesList.firstWhereOrNull((c) => c['id'] == val);
-                                                _selectedCompanyName = match?['name'];
+                                                final match = _companiesList
+                                                    .firstWhereOrNull(
+                                                        (c) => c['id'] == val);
+                                                _selectedCompanyName =
+                                                    match?['name'];
                                               } else {
                                                 _selectedCompanyName = null;
                                               }
@@ -829,46 +956,67 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text("VEHICLE", style: appStyle(11, kGray, FontWeight.bold)),
+                                    Text("VEHICLE",
+                                        style: appStyle(
+                                            11, kGray, FontWeight.bold)),
                                     SizedBox(height: 6.h),
                                     Container(
-                                      padding: EdgeInsets.symmetric(horizontal: 10.w),
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: 10.w),
                                       decoration: BoxDecoration(
                                         color: kOffWhite,
-                                        borderRadius: BorderRadius.circular(10.r),
-                                        border: Border.all(color: kGrayLight.withOpacity(0.5)),
+                                        borderRadius:
+                                            BorderRadius.circular(10.r),
+                                        border: Border.all(
+                                            color: kGrayLight.withOpacity(0.5)),
                                       ),
                                       child: DropdownButtonHideUnderline(
                                         child: DropdownButton<String>(
                                           value: _selectedVehicleId,
                                           isExpanded: true,
-                                          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: kGray),
-                                          hint: Text("Optional", style: appStyle(11, kGray, FontWeight.normal)),
+                                          icon: const Icon(
+                                              Icons.keyboard_arrow_down_rounded,
+                                              color: kGray),
+                                          hint: Text("Optional",
+                                              style: appStyle(11, kGray,
+                                                  FontWeight.normal)),
                                           items: [
                                             DropdownMenuItem<String>(
                                               value: null,
-                                              child: Text("-- None --", style: appStyle(12, kGray, FontWeight.normal)),
+                                              child: Text("-- None --",
+                                                  style: appStyle(12, kGray,
+                                                      FontWeight.normal)),
                                             ),
                                             ..._filteredVehiclesList.map((v) {
-                                              final bool isAssigned = v['isAssignedToOther'] == true;
-                                              final sharedWith = v['sharedWith'] as Map<String, dynamic>?;
-                                              final borrower = (sharedWith?['borrowerCompanyName'] ??
-                                                      sharedWith?['borrowerName'] ??
+                                              final bool isAssigned =
+                                                  v['isAssignedToOther'] ==
+                                                      true;
+                                              final sharedWith = v['sharedWith']
+                                                  as Map<String, dynamic>?;
+                                              final borrower = (sharedWith?[
+                                                          'borrowerCompanyName'] ??
+                                                      sharedWith?[
+                                                          'borrowerName'] ??
                                                       '')
                                                   .toString()
                                                   .trim();
-                                              final tag = borrower.isNotEmpty ? ' [Lent to $borrower]' : ' [Lent Out]';
+                                              final tag = borrower.isNotEmpty
+                                                  ? ' [Lent to $borrower]'
+                                                  : ' [Lent Out]';
                                               return DropdownMenuItem<String>(
                                                 value: v['id'] as String,
-                                                enabled: !isAssigned,
+                                                enabled: true,
                                                 child: Text(
-                                                  isAssigned ? "${v['number']}$tag" : (v['number'] as String),
+                                                  isAssigned
+                                                      ? "${v['number']}$tag"
+                                                      : (v['number'] as String),
                                                   style: appStyle(
                                                     12,
-                                                    isAssigned ? kGray : kDark,
-                                                    isAssigned ? FontWeight.w300 : FontWeight.w500,
+                                                    kDark,
+                                                    FontWeight.w500,
                                                   ),
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                 ),
                                               );
                                             }),
@@ -877,8 +1025,12 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                                             setState(() {
                                               _selectedVehicleId = val;
                                               if (val != null) {
-                                                final match = _filteredVehiclesList.firstWhereOrNull((v) => v['id'] == val);
-                                                _selectedVehicleNumber = match?['number'];
+                                                final match =
+                                                    _filteredVehiclesList
+                                                        .firstWhereOrNull((v) =>
+                                                            v['id'] == val);
+                                                _selectedVehicleNumber =
+                                                    match?['number'];
                                               } else {
                                                 _selectedVehicleNumber = null;
                                               }
@@ -898,33 +1050,42 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                           // 6. Amount Field
                           Row(
                             children: [
-                              Text("AMOUNT (\$)", style: appStyle(11, kGray, FontWeight.bold)),
-                              Text(" *", style: appStyle(11, kRed, FontWeight.bold)),
+                              Text("AMOUNT (\$)",
+                                  style: appStyle(11, kGray, FontWeight.bold)),
+                              Text(" *",
+                                  style: appStyle(11, kRed, FontWeight.bold)),
                             ],
                           ),
                           SizedBox(height: 6.h),
                           TextFormField(
                             controller: _amountController,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
                             style: appStyle(15, kDark, FontWeight.bold),
                             decoration: InputDecoration(
                               hintText: "0.00",
-                              hintStyle: appStyle(14, kGrayLight, FontWeight.normal),
-                              prefixIcon: Icon(Icons.attach_money_rounded, color: kPrimary, size: 20.sp),
+                              hintStyle:
+                                  appStyle(14, kGrayLight, FontWeight.normal),
+                              prefixIcon: Icon(Icons.attach_money_rounded,
+                                  color: kPrimary, size: 20.sp),
                               filled: true,
                               fillColor: kOffWhite,
-                              contentPadding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+                              contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 14.w, vertical: 12.h),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10.r),
-                                borderSide: BorderSide(color: kGrayLight.withOpacity(0.5)),
+                                borderSide: BorderSide(
+                                    color: kGrayLight.withOpacity(0.5)),
                               ),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10.r),
-                                borderSide: BorderSide(color: kGrayLight.withOpacity(0.5)),
+                                borderSide: BorderSide(
+                                    color: kGrayLight.withOpacity(0.5)),
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10.r),
-                                borderSide: const BorderSide(color: kPrimary, width: 1.2),
+                                borderSide: const BorderSide(
+                                    color: kPrimary, width: 1.2),
                               ),
                             ),
                             validator: (val) {
@@ -942,7 +1103,8 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                           SizedBox(height: 14.h),
 
                           // 7. Description / Notes Field
-                          Text("DESCRIPTION / NOTES", style: appStyle(11, kGray, FontWeight.bold)),
+                          Text("DESCRIPTION / NOTES",
+                              style: appStyle(11, kGray, FontWeight.bold)),
                           SizedBox(height: 6.h),
                           TextFormField(
                             controller: _descriptionController,
@@ -953,18 +1115,22 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                               hintStyle: appStyle(12, kGray, FontWeight.normal),
                               filled: true,
                               fillColor: kOffWhite,
-                              contentPadding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
+                              contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 14.w, vertical: 10.h),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10.r),
-                                borderSide: BorderSide(color: kGrayLight.withOpacity(0.5)),
+                                borderSide: BorderSide(
+                                    color: kGrayLight.withOpacity(0.5)),
                               ),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10.r),
-                                borderSide: BorderSide(color: kGrayLight.withOpacity(0.5)),
+                                borderSide: BorderSide(
+                                    color: kGrayLight.withOpacity(0.5)),
                               ),
                               focusedBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(10.r),
-                                borderSide: const BorderSide(color: kPrimary, width: 1.2),
+                                borderSide: const BorderSide(
+                                    color: kPrimary, width: 1.2),
                               ),
                             ),
                           ),
@@ -979,32 +1145,42 @@ class _AddOtherExpenseSheetState extends State<AddOtherExpenseSheet> {
                               onPressed: _isSaving ? null : _saveExpense,
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: kPrimary,
-                                disabledBackgroundColor: kPrimary.withOpacity(0.55),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.r)),
+                                disabledBackgroundColor:
+                                    kPrimary.withOpacity(0.55),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12.r)),
                                 elevation: 0,
                               ),
                               child: _isSaving
                                   ? Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
                                       children: [
                                         SizedBox(
                                           width: 18.w,
                                           height: 18.w,
-                                          child: const CircularProgressIndicator(
+                                          child:
+                                              const CircularProgressIndicator(
                                             color: Colors.white,
                                             strokeWidth: 2.2,
                                           ),
                                         ),
                                         SizedBox(width: 10.w),
                                         Text(
-                                          isEditing ? "Updating Record..." : "Saving Record...",
-                                          style: appStyle(14, Colors.white, FontWeight.bold),
+                                          isEditing
+                                              ? "Updating Record..."
+                                              : "Saving Record...",
+                                          style: appStyle(14, Colors.white,
+                                              FontWeight.bold),
                                         ),
                                       ],
                                     )
                                   : Text(
-                                      isEditing ? "Update Expense" : "Save Expense Record",
-                                      style: appStyle(14, Colors.white, FontWeight.bold),
+                                      isEditing
+                                          ? "Update Expense"
+                                          : "Save Expense Record",
+                                      style: appStyle(
+                                          14, Colors.white, FontWeight.bold),
                                     ),
                             ),
                           ),

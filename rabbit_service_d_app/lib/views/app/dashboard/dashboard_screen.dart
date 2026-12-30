@@ -7,7 +7,7 @@ import 'package:get/get.dart';
 import 'package:regal_service_d_app/controllers/dashboard_controller.dart';
 import 'package:regal_service_d_app/utils/app_styles.dart';
 import 'package:regal_service_d_app/utils/constants.dart';
-import 'package:regal_service_d_app/views/app/cloudNotiMsg/cloud_noti_msg.dart';
+// import 'package:regal_service_d_app/views/app/cloudNotiMsg/cloud_noti_msg.dart';
 import 'package:regal_service_d_app/views/app/dashboard/widgets/our_services.dart';
 import '../profile/profile_screen.dart';
 import 'widgets/find_mechanic.dart';
@@ -27,12 +27,16 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
   @override
   Widget build(BuildContext context) {
     return GetBuilder<DashboardController>(
+      init: Get.isRegistered<DashboardController>()
+          ? Get.find<DashboardController>()
+          : DashboardController(),
+      autoRemove: false,
       builder: (controller) {
         if (controller.isLoading) {
           return Center(child: CircularProgressIndicator());
         } else {
           // Use the effectiveOwnerId from the controller
-          String effectiveUserId = controller.effectiveOwnerId;
+          // String effectiveUserId = controller.effectiveOwnerId;
           return Scaffold(
             appBar: AppBar(
               backgroundColor: kWhite,
@@ -45,53 +49,54 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                 width: 120.w,
               ),
               actions: [
-                StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('Users')
-                      .doc(effectiveUserId)
-                      .collection('UserNotifications')
-                      .where('isRead', isEqualTo: false)
-                      .snapshots(),
-                  builder: (context, snapshot) {
-                    if (!snapshot.hasData) {
-                      return Container();
-                    }
-                    int unreadCount = snapshot.data!.docs.length;
-                    return unreadCount > 0
-                        ? Badge(
-                            backgroundColor: kSecondary,
-                            label: Text(unreadCount.toString(),
-                                style: appStyle(12, kWhite, FontWeight.normal)),
-                            child: GestureDetector(
-                              onTap: () => Get.to(() =>
-                                  CloudNotificationMessageCenter(
-                                      currentUId: effectiveUserId)),
-                              child: CircleAvatar(
-                                  backgroundColor: kPrimary,
-                                  radius: 17.r,
-                                  child: Icon(Icons.notifications,
-                                      size: 25.sp, color: kWhite)),
-                            ),
-                          )
-                        : Badge(
-                            backgroundColor: kSecondary,
-                            label: Text(unreadCount.toString(),
-                                style: appStyle(12, kWhite, FontWeight.normal)),
-                            child: GestureDetector(
-                              onTap: () =>
-                                  Get.to(() => CloudNotificationMessageCenter(
-                                        currentUId: effectiveUserId,
-                                      )),
-                              child: CircleAvatar(
-                                  backgroundColor: kPrimary,
-                                  radius: 17.r,
-                                  child: Icon(Icons.notifications,
-                                      size: 25.sp, color: kWhite)),
-                            ),
-                          );
-                  },
-                ),
-                SizedBox(width: 10.w),
+                // Top notification icon moved to floating bottom navigation bar
+                // StreamBuilder<QuerySnapshot>(
+                //   stream: FirebaseFirestore.instance
+                //       .collection('Users')
+                //       .doc(effectiveUserId)
+                //       .collection('UserNotifications')
+                //       .where('isRead', isEqualTo: false)
+                //       .snapshots(),
+                //   builder: (context, snapshot) {
+                //     if (!snapshot.hasData) {
+                //       return Container();
+                //     }
+                //     int unreadCount = snapshot.data!.docs.length;
+                //     return unreadCount > 0
+                //         ? Badge(
+                //             backgroundColor: kSecondary,
+                //             label: Text(unreadCount.toString(),
+                //                 style: appStyle(12, kWhite, FontWeight.normal)),
+                //             child: GestureDetector(
+                //               onTap: () => Get.to(() =>
+                //                   CloudNotificationMessageCenter(
+                //                       currentUId: effectiveUserId)),
+                //               child: CircleAvatar(
+                //                   backgroundColor: kPrimary,
+                //                   radius: 17.r,
+                //                   child: Icon(Icons.notifications,
+                //                       size: 25.sp, color: kWhite)),
+                //             ),
+                //           )
+                //         : Badge(
+                //             backgroundColor: kSecondary,
+                //             label: Text(unreadCount.toString(),
+                //                 style: appStyle(12, kWhite, FontWeight.normal)),
+                //             child: GestureDetector(
+                //               onTap: () =>
+                //                   Get.to(() => CloudNotificationMessageCenter(
+                //                         currentUId: effectiveUserId,
+                //                       )),
+                //               child: CircleAvatar(
+                //                   backgroundColor: kPrimary,
+                //                   radius: 17.r,
+                //                   child: Icon(Icons.notifications,
+                //                       size: 25.sp, color: kWhite)),
+                //             ),
+                //           );
+                //   },
+                // ),
+                // SizedBox(width: 10.w),
                 GestureDetector(
                   onTap: () => Get.to(() => const ProfileScreen(),
                       transition: Transition.cupertino,
@@ -116,11 +121,21 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                           return const CircularProgressIndicator();
                         }
 
+                        if (!snapshot.hasData ||
+                            snapshot.data == null ||
+                            !snapshot.data!.exists ||
+                            snapshot.data!.data() == null) {
+                          return const Icon(Icons.person, color: kWhite);
+                        }
+
                         final data =
                             snapshot.data!.data() as Map<String, dynamic>;
-                        controller.userPhoto = data['profilePicture'] ?? '';
-                        controller.userName = data['userName'] ?? '';
-                        controller.phoneNumber = data['phoneNumber'] ?? '';
+                        controller.userPhoto =
+                            (data['profilePicture'] ?? '').toString();
+                        controller.userName =
+                            (data['userName'] ?? '').toString();
+                        controller.phoneNumber =
+                            (data['phoneNumber'] ?? '').toString();
 
                         if (controller.userPhoto.isEmpty) {
                           return Text(
@@ -161,7 +176,7 @@ class _DashBoardScreenState extends State<DashBoardScreen> {
                     // Quick Search Section
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: Text('Our Services',
+                      child: Text('Quick Picks',
                           style: kIsWeb
                               ? TextStyle(color: kDark)
                               : appStyle(22, kDark, FontWeight.w500)),

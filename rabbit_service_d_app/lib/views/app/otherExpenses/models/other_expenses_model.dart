@@ -10,6 +10,7 @@ class OtherExpenseModel {
   final String companyName;
   final String vehicleId;
   final String vehicleNumber;
+  final String vehicleType;
   final String teamMemberId;
   final String teamMemberName;
   final String teamMemberRole;
@@ -34,6 +35,7 @@ class OtherExpenseModel {
     this.companyName = '',
     this.vehicleId = '',
     this.vehicleNumber = '',
+    this.vehicleType = '',
     this.teamMemberId = '',
     this.teamMemberName = '',
     this.teamMemberRole = '',
@@ -71,6 +73,7 @@ class OtherExpenseModel {
       companyName: map['companyName']?.toString() ?? '',
       vehicleId: map['vehicleId']?.toString() ?? '',
       vehicleNumber: map['vehicleNumber']?.toString() ?? '',
+      vehicleType: map['vehicleType']?.toString() ?? '',
       teamMemberId: map['teamMemberId']?.toString() ?? '',
       teamMemberName: map['teamMemberName']?.toString() ?? '',
       teamMemberRole: map['teamMemberRole']?.toString() ?? '',
@@ -78,7 +81,9 @@ class OtherExpenseModel {
       teamMemberPhone: map['teamMemberPhone']?.toString() ?? '',
       date: map['date']?.toString() ?? '',
       amount: parsedAmount,
-      type: map['type']?.toString().toLowerCase() == 'credit' ? 'Credit' : 'Debit',
+      type: map['type']?.toString().toLowerCase() == 'credit'
+          ? 'Credit'
+          : 'Debit',
       description: map['description']?.toString() ?? '',
       createdAt: map['createdAt']?.toString() ?? '',
       updatedAt: map['updatedAt']?.toString() ?? '',
@@ -97,6 +102,7 @@ class OtherExpenseModel {
       'companyName': companyName,
       'vehicleId': vehicleId,
       'vehicleNumber': vehicleNumber,
+      'vehicleType': vehicleType,
       'teamMemberId': teamMemberId,
       'teamMemberName': teamMemberName,
       'teamMemberRole': teamMemberRole,
@@ -106,7 +112,8 @@ class OtherExpenseModel {
       'amount': amount,
       'type': type,
       'description': description,
-      'createdAt': createdAt.isNotEmpty ? createdAt : DateTime.now().toIso8601String(),
+      'createdAt':
+          createdAt.isNotEmpty ? createdAt : DateTime.now().toIso8601String(),
       'updatedAt': DateTime.now().toIso8601String(),
       'active': active,
       'addedFrom': addedFrom,

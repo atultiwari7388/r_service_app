@@ -143,10 +143,48 @@ class _HistoryCompletedScreenState extends State<HistoryCompletedScreen> {
                               mStatus: mStatus,
                               languages: languages ?? [],
                               isImage: job["isImageSelected"],
-                              isPriceEnabled: job["fixPriceEnabled"],
-                              reviewSubmitted: job["reviewSubmitted"],
+                              isPriceEnabled: job["fixPriceEnabled"] ?? false,
+                              reviewSubmitted: job["reviewSubmitted"] ?? false,
+                              repairCompletedByTechnician:
+                                  job["repairCompletedByTechnician"] == true,
+                              customerSignOff: job["customerSignOff"] == true,
+                              customerSignOffRejected:
+                                  job["customerSignOffRejected"] == true,
+                              customerSignOffNote:
+                                  (job["customerSignOffNote"] ?? "").toString(),
+                              jobStartedAt: job["jobStartedAt"],
+                              mechanicCompletedAt: job["mechanicCompletedAt"],
+                              jobDurationMinutes:
+                                  (job["jobDurationMinutes"] as num?)?.toInt(),
+                              chargeBreakdown: job["chargeBreakdown"] is Map
+                                  ? Map<String, dynamic>.from(
+                                      job["chargeBreakdown"] as Map)
+                                  : null,
+                              upfrontPaidAmount:
+                                  (job["upfrontPaidAmount"] as num?)
+                                          ?.toDouble() ??
+                                      (job["paidAmount"] as num?)?.toDouble(),
+                              upfrontPayMode:
+                                  (job["upfrontPayMode"] ??
+                                          job["payMode"] ??
+                                          "")
+                                      .toString(),
+                              finalPaymentPaid:
+                                  job["finalPaymentPaid"] == true,
+                              assignedMemberName:
+                                  (job["assignedMemberName"] ?? "").toString(),
+                              assignedMemberPhone:
+                                  (job["assignedMemberPhone"] ?? "").toString(),
+                              assignmentStatus:
+                                  (job["assignmentStatus"] ?? "").toString(),
                               onCallTap: () {
-                                makePhoneCall(job["mNumber"].toString());
+                                final techPhone =
+                                    (job["assignedMemberPhone"] ?? "")
+                                        .toString()
+                                        .trim();
+                                makePhoneCall(techPhone.isNotEmpty
+                                    ? techPhone
+                                    : job["mNumber"].toString());
                               },
                               description: job["description"].isEmpty
                                   ? ""

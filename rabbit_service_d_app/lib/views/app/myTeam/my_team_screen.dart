@@ -450,7 +450,10 @@ class _MyTeamScreenState extends State<MyTeamScreen>
         if (isSubOwner || isStaff) {
           bool sharesVehicle = vehicles.any((vehicle) {
             final vId = (vehicle['id'] ?? '').toString().trim().toLowerCase();
-            final vNum = (vehicle['vehicleNumber'] ?? '').toString().trim().toLowerCase();
+            final vNum = (vehicle['vehicleNumber'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
             return (vId.isNotEmpty &&
                     (_currentUserVehicleIds.contains(vId) ||
                         _currentUserVehicleNumbers.contains(vId))) ||
@@ -904,7 +907,9 @@ class _MyTeamScreenState extends State<MyTeamScreen>
                                     memberName: name,
                                     memberId: memberId,
                                     ownerId: ownerId,
-                                    perMileCharge: num.tryParse(perMileCharge?.toString() ?? '0') ?? 0,
+                                    perMileCharge: num.tryParse(
+                                            perMileCharge?.toString() ?? '0') ??
+                                        0,
                                     role: role,
                                     teamRole: memberRole,
                                     effectiveUserId: role == 'SubOwner'

@@ -1,7 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:regal_service_d_app/utils/constants.dart';
+import 'package:regal_service_d_app/utils/show_toast_msg.dart';
 import 'package:regal_service_d_app/views/app/manageCheck/widgets/check_series_details_screen.dart';
 import 'package:regal_service_d_app/widgets/custom_button.dart';
 
@@ -155,9 +157,7 @@ class _ManageCheckNumbersScreenState extends State<ManageCheckNumbersScreen> {
 
       // Verify prefixes match
       if (prefix != endPrefix) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Number prefixes must match')),
-        );
+        showAppSnackBar('Number prefixes must match');
         return [];
       }
 
@@ -169,10 +169,7 @@ class _ManageCheckNumbersScreenState extends State<ManageCheckNumbersScreen> {
       int endNum = int.parse(endNumStr);
 
       if (startNum >= endNum) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('End number must be greater than start number')),
-        );
+        showAppSnackBar('End number must be greater than start number');
         return [];
       }
 
@@ -190,9 +187,7 @@ class _ManageCheckNumbersScreenState extends State<ManageCheckNumbersScreen> {
         });
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error generating check numbers: $e')),
-      );
+      showAppSnackBar('Error generating check numbers: $e');
       return [];
     }
 
@@ -202,10 +197,7 @@ class _ManageCheckNumbersScreenState extends State<ManageCheckNumbersScreen> {
   Future<void> _saveCheckSeries() async {
     if (_startNumberController.text.isEmpty ||
         _endNumberController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Please enter both start and end numbers')),
-      );
+      showAppSnackBar('Please enter both start and end numbers');
       return;
     }
 
@@ -265,17 +257,13 @@ class _ManageCheckNumbersScreenState extends State<ManageCheckNumbersScreen> {
         });
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Check series saved successfully')),
-      );
+      showAppSnackBar('Check series saved successfully');
 
       _startNumberController.clear();
       _endNumberController.clear();
       await _fetchCheckSeries();
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error saving check series: $e')),
-      );
+      showAppSnackBar('Error saving check series: $e');
     }
   }
 

@@ -34,6 +34,7 @@ class TermsAndConditions extends StatelessWidget {
           } else {
             // Show the description from Firestore
             return SingleChildScrollView(
+              physics: BouncingScrollPhysics(),
               child: Padding(
                 padding: const EdgeInsets.all(16.0),
                 child: Text(

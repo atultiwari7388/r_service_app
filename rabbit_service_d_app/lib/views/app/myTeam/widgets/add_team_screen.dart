@@ -14,6 +14,7 @@ import 'package:regal_service_d_app/widgets/custom_button.dart';
 import 'package:regal_service_d_app/widgets/reusable_text.dart';
 import '../../../../utils/show_toast_msg.dart';
 import '../../../../widgets/text_field.dart';
+import 'office_role_selector.dart';
 
 class AddTeamMember extends StatefulWidget {
   const AddTeamMember({super.key, required this.currentUId});
@@ -56,6 +57,8 @@ class _AddTeamMemberState extends State<AddTeamMember> {
   List<Map<String, dynamic>> vehicles = [];
   List<String> selectedVehicles = [];
   String? selectedRole;
+  String? selectedRoleCategory;
+  final TextEditingController officeRoleController = TextEditingController();
   String? selectedPayType;
   List<String> selectedRecordAccess = [];
   List<String> selectedChequeAccess = [];
@@ -74,25 +77,7 @@ class _AddTeamMemberState extends State<AddTeamMember> {
     "Add",
   ];
 
-  // UI display names
-  List<String> roleDisplayNames = [
-    "Co-Owner",
-    "Manager",
-    "Driver",
-    "Vendor",
-    "Accountant",
-    "Other Staff"
-  ];
-
-  // Database storage values
-  List<String> roleDatabaseValues = [
-    "SubOwner",
-    "Manager",
-    "Driver",
-    "Vendor",
-    "Accountant",
-    "Other Staff"
-  ];
+  // Role lists are shared via office_role_selector.dart
 
   List<String> payTypeModes = [];
 
@@ -165,43 +150,57 @@ class _AddTeamMemberState extends State<AddTeamMember> {
               Divider(),
               Padding(
                 padding: const EdgeInsets.only(left: 10, right: 10),
-                child: DropdownButtonFormField<String>(
-                  hint: Text("Select Role"),
-                  value: selectedRole,
-                  onChanged: (String? newValue) {
-                    setState(() {
-                      selectedRole = newValue;
-                      // Update payTypeModes based on selected role
-                      if (newValue == "Driver") {
-                        payTypeModes = [
-                          "Per Mile",
-                          "Per Trip",
-                          // "Per Hour",
-                          // "Per Month",
-                        ];
-                      } else {
-                        payTypeModes = [];
-                      }
-                      // Reset selected pay type when role changes
-                      selectedPayType = null;
-                    });
-                  },
-                  items: roleDisplayNames.asMap().entries.map((entry) {
-                    int index = entry.key;
-                    String displayName = entry.value;
-                    String databaseValue = roleDatabaseValues[index];
-
-                    return DropdownMenuItem<String>(
-                      value: databaseValue,
-                      child: Text(displayName),
-                    );
-                  }).toList(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      hint: Text("Select Role"),
+                      initialValue: selectedRoleCategory,
+                      onChanged: (String? newValue) {
+                        setState(() {
+                          selectedRoleCategory = newValue;
+                          if (newValue == kTeamMemberCategory) {
+                            officeRoleController.clear();
+                            selectedRole = null;
+                          } else {
+                            officeRoleController.clear();
+                            selectedRole = newValue;
+                          }
+                          if (newValue == "Driver") {
+                            payTypeModes = [
+                              "Per Mile",
+                              "Per Trip",
+                            ];
+                          } else {
+                            payTypeModes = [];
+                          }
+                          selectedPayType = null;
+                        });
+                      },
+                      items: kTeamDropdownRoles.map((String roleName) {
+                        return DropdownMenuItem<String>(
+                          value: roleName,
+                          child: Text(roleName),
+                        );
+                      }).toList(),
+                    ),
+                    if (selectedRoleCategory == kTeamMemberCategory)
+                      OfficeRoleSelector(
+                        controller: officeRoleController,
+                        onChanged: (val) {
+                          setState(() {
+                            selectedRole = resolveOfficeRole(val);
+                          });
+                        },
+                      ),
+                  ],
                 ),
               ),
               SizedBox(height: 24.h),
-              if (selectedRole == "Vendor" || selectedRole == "Other Staff")
-                _buildVendorForm()
-              else if (selectedRole != null)
+              if (selectedRole == "Other Staff" || selectedRole == "Vendor")
+                _buildDirectoryContactForm()
+              else if (selectedRole != null ||
+                  selectedRoleCategory == kTeamMemberCategory)
                 Column(
                   children: [
                     buildTextFieldInputWidget(
@@ -393,7 +392,6 @@ class _AddTeamMemberState extends State<AddTeamMember> {
                 ),
                 SizedBox(height: 15.h),
                 Divider(),
-
                 vehicles.isEmpty
                     ? Text("No Vehicles")
                     : Column(
@@ -418,15 +416,13 @@ class _AddTeamMemberState extends State<AddTeamMember> {
                           );
                         }).toList(),
                       ),
-
                 SizedBox(height: 10.h),
               ],
 
-              // Access and permissions sections - hidden for SubOwner (defaulted on backend)
+              // Access and permissions sections
               if (selectedRole != null &&
                   selectedRole != "Vendor" &&
-                  selectedRole != "Other Staff" &&
-                  selectedRole != "SubOwner") ...[
+                  selectedRole != "Other Staff") ...[
                 //record access
                 Text(
                   "Assign Record Access",
@@ -486,8 +482,7 @@ class _AddTeamMemberState extends State<AddTeamMember> {
                 ),
               ],
               SizedBox(height: 15.h),
-              if (selectedRole == "Manager" ||
-                  selectedRole == "Accountant") ...[
+              if (isOfficeRole(selectedRole)) ...[
                 Column(
                   children: [
                     //cheque access
@@ -577,19 +572,49 @@ class _AddTeamMemberState extends State<AddTeamMember> {
                   : CustomButton(
                       text: "Add Member",
                       onPress: () async {
-                        // Common required fields for all roles
-                        if (nameController.text.isEmpty ||
-                            emailController.text.isEmpty ||
-                            phoneController.text.isEmpty ||
-                            passController.text.isEmpty ||
-                            selectedRole == null) {
+                        // Validation by role
+                        if (selectedRoleCategory == null) {
+                          showToastMessage(
+                              "Error", "Please select a role", Colors.red);
+                          return;
+                        } else if (selectedRoleCategory == kTeamMemberCategory) {
+                          final resolved =
+                              resolveOfficeRole(officeRoleController.text);
+                          if (resolved == null) {
+                            showToastMessage(
+                              "Role Required",
+                              "Please enter or select a role name",
+                              Colors.red,
+                            );
+                            return;
+                          }
+                          selectedRole = resolved;
+                        }
+
+                        if (selectedRole == null) {
                           showToastMessage("Error",
                               "Please fill all required fields", Colors.red);
                           return;
+                        } else if (selectedRole == "Other Staff" ||
+                            selectedRole == "Vendor") {
+                          if (nameController.text.trim().isEmpty) {
+                            showToastMessage(
+                              "Error",
+                              selectedRole == "Vendor"
+                                  ? "Please enter vendor name"
+                                  : "Please enter name",
+                              Colors.red,
+                            );
+                            return;
+                          }
                         } else {
-                          if (countryController.text.isEmpty ||
-                              stateController.text.isEmpty ||
-                              cityController.text.isEmpty) {
+                          if (nameController.text.trim().isEmpty ||
+                              emailController.text.trim().isEmpty ||
+                              phoneController.text.trim().isEmpty ||
+                              passController.text.trim().isEmpty ||
+                              countryController.text.trim().isEmpty ||
+                              stateController.text.trim().isEmpty ||
+                              cityController.text.trim().isEmpty) {
                             showToastMessage("Error",
                                 "Please fill all required fields", Colors.red);
                             return;
@@ -660,52 +685,71 @@ class _AddTeamMemberState extends State<AddTeamMember> {
                           }
                         }
 
-                        // Show email confirmation dialog
-                        bool confirmEmail = await showDialog(
-                          context: context,
-                          builder: (context) => AlertDialog(
-                            title: const Text(
-                              "Confirm Email Address",
-                              style: TextStyle(
-                                  fontSize: 18, fontWeight: FontWeight.bold),
-                            ),
-                            content: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  "Please verify that ${emailController.text} is correct.",
-                                  style: const TextStyle(fontSize: 14),
-                                ),
-                                const SizedBox(height: 8),
-                                const Text(
-                                  "After creating this team member, you won't be able to change their email address. An invitation will be sent to this email for account activation.",
-                                  style: TextStyle(fontSize: 14),
-                                ),
-                              ],
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(context, false),
-                                child: const Text("Cancel",
-                                    style: TextStyle(color: Colors.grey)),
-                              ),
-                              TextButton(
-                                onPressed: () => Navigator.pop(context, true),
-                                child: const Text("Confirm",
-                                    style: TextStyle(color: kPrimary)),
-                              ),
-                            ],
-                          ),
-                        );
+                        final bool isDirectoryRole =
+                            selectedRole == "Other Staff" ||
+                                selectedRole == "Vendor";
+                        final bool hasEmail =
+                            emailController.text.trim().isNotEmpty;
 
-                        if (confirmEmail == true) {
+                        // Show email confirmation dialog only when email is provided
+                        bool confirmCreate = true;
+                        if (hasEmail) {
+                          confirmCreate = await showDialog(
+                                context: context,
+                                builder: (context) => AlertDialog(
+                                  title: const Text(
+                                    "Confirm Email Address",
+                                    style: TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  content: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        "Please verify that ${emailController.text.trim()} is correct.",
+                                        style: const TextStyle(fontSize: 14),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        isDirectoryRole
+                                            ? "This optional email will be saved with the contact record."
+                                            : "After creating this team member, you won't be able to change their email address. An invitation will be sent to this email for account activation.",
+                                        style: const TextStyle(fontSize: 14),
+                                      ),
+                                    ],
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(context, false),
+                                      child: const Text("Cancel",
+                                          style: TextStyle(color: Colors.grey)),
+                                    ),
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(context, true),
+                                      child: const Text("Confirm",
+                                          style: TextStyle(color: kPrimary)),
+                                    ),
+                                  ],
+                                ),
+                              ) ??
+                              false;
+                        }
+
+                        if (confirmCreate == true) {
+                          final resolvedPassword = isDirectoryRole
+                              ? ''
+                              : passController.text.trim();
                           // Proceed with member creation
                           createMemberWithCloudFunction(
-                            name: nameController.text,
-                            email: emailController.text,
-                            phone: phoneController.text,
-                            password: passController.text,
+                            name: nameController.text.trim(),
+                            email: emailController.text.trim(),
+                            phone: phoneController.text.trim(),
+                            password: resolvedPassword,
                             currentUId: widget.currentUId,
                             selectedRole: selectedRole!,
                             selectedPayType: selectedPayType ?? "",
@@ -733,81 +777,41 @@ class _AddTeamMemberState extends State<AddTeamMember> {
     );
   }
 
-  Widget _buildVendorForm() {
+  Widget _buildDirectoryContactForm() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(height: 15.h),
         buildTextFieldInputWidget(
-          selectedRole == "Other Staff" ? "Name*" : "Name* / company name*",
+          selectedRole == "Vendor" ? "Vendor Name*" : "Name*",
           TextInputType.text,
           nameController,
           MaterialCommunityIcons.account,
         ),
         SizedBox(height: 15.h),
         buildTextFieldInputWidget(
-          "Cell Phone*",
-          TextInputType.phone,
-          phoneController,
-          MaterialCommunityIcons.phone,
-        ),
-        SizedBox(height: 15.h),
-        buildTextFieldInputWidget(
-          "Telephone",
-          TextInputType.phone,
-          telephoneController,
-          MaterialCommunityIcons.phone,
-        ),
-        SizedBox(height: 15.h),
-        buildTextFieldInputWidget(
-          "Email*",
+          "Email (Optional)",
           TextInputType.emailAddress,
           emailController,
           MaterialCommunityIcons.email,
         ),
         SizedBox(height: 15.h),
         buildTextFieldInputWidget(
-          "Email 2",
-          TextInputType.emailAddress,
-          email2Controller,
-          MaterialCommunityIcons.email,
+          "Phone Number (Optional)",
+          TextInputType.phone,
+          phoneController,
+          MaterialCommunityIcons.phone,
         ),
         SizedBox(height: 15.h),
         buildTextFieldInputWidget(
-          "Address*",
+          "Address (Optional)",
           TextInputType.streetAddress,
           addressController,
           MaterialCommunityIcons.home,
         ),
         SizedBox(height: 15.h),
-        buildTextFieldInputWidget(
-          "City*",
-          TextInputType.text,
-          cityController,
-          MaterialCommunityIcons.city,
-        ),
-        SizedBox(height: 15.h),
-        buildTextFieldInputWidget(
-          "State*",
-          TextInputType.text,
-          stateController,
-          MaterialCommunityIcons.city,
-        ),
-        SizedBox(height: 15.h),
-        buildTextFieldInputWidget(
-          "Country*",
-          TextInputType.text,
-          countryController,
-          MaterialCommunityIcons.earth,
-        ),
-        SizedBox(height: 15.h),
-        buildTextFieldInputWidget(
-          "Postal/Zip*",
-          TextInputType.number,
-          postalController,
-          MaterialCommunityIcons.numeric,
-        ),
-        SizedBox(height: 15.h),
+        // Other fields intentionally commented out for Other Staff & Vendor:
+        // Telephone, Email 2, City, State, Country, Postal/Zip
       ],
     );
   }
@@ -1043,6 +1047,7 @@ class _AddTeamMemberState extends State<AddTeamMember> {
     emailController.dispose();
     phoneController.dispose();
     passController.dispose();
+    officeRoleController.dispose();
     perMileChargeController.dispose();
     telephoneController.dispose();
     addressController.dispose();

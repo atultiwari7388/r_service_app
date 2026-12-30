@@ -55,6 +55,7 @@ class _ProfileDetailsScreenState extends State<ProfileDetailsScreen> {
 
   String profilePictureUrl = "";
   String selectedVehicleRange = '';
+  bool _hasEditedVehicleRange = false;
   String role = "";
 
   bool isLoading = false;
@@ -63,6 +64,9 @@ class _ProfileDetailsScreenState extends State<ProfileDetailsScreen> {
   bool _isChangePasswordExpanded = false;
 
   final List<String> vehicleRanges = [
+    '1 to 1',
+    '2 to 2',
+    '3 to 5',
     '1 to 5',
     '1 to 10',
     '1 to 20',
@@ -284,7 +288,10 @@ class _ProfileDetailsScreenState extends State<ProfileDetailsScreen> {
                 _phoneNumberController.text = data['phoneNumber'] ?? '';
                 _addressController.text = data['address'] ?? '';
                 _companyNameController.text = data['companyName'] ?? '';
-                selectedVehicleRange = data['vehicleRange'] ?? '';
+                if (!_hasEditedVehicleRange) {
+                  selectedVehicleRange =
+                      (data['vehicleRange'] ?? '').toString().trim();
+                }
                 role = data['role'] ?? '';
                 _cityController.text = data['city'] ?? '';
                 _stateController.text = data['state'] ?? '';
@@ -415,64 +422,87 @@ class _ProfileDetailsScreenState extends State<ProfileDetailsScreen> {
                                     _countryController.text),
                                 SizedBox(height: 10.0.h),
                                 role == "Owner"
-                                    ? DropdownButtonFormField<String>(
-                                        decoration: InputDecoration(
-                                          labelText: "Number of Vehicles",
-                                          labelStyle: appStyle(
-                                              15, kPrimary, FontWeight.normal),
-                                          fillColor: Colors.white,
-                                          filled: true,
-                                          focusedBorder: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(
-                                                12.0), // Rounded corners
-                                            borderSide: BorderSide(
-                                              color: Colors.grey
-                                                  .shade300, // Border color
-                                              width: 1.0,
+                                    ? () {
+                                        final String? currentRangeValue =
+                                            selectedVehicleRange
+                                                    .trim()
+                                                    .isNotEmpty
+                                                ? selectedVehicleRange.trim()
+                                                : null;
+                                        final List<String>
+                                            availableVehicleRanges = [
+                                          ...vehicleRanges,
+                                          if (currentRangeValue != null &&
+                                              !vehicleRanges
+                                                  .contains(currentRangeValue))
+                                            currentRangeValue,
+                                        ].toSet().toList();
+
+                                        return DropdownButtonFormField<String>(
+                                          decoration: InputDecoration(
+                                            labelText: "Number of Vehicles",
+                                            labelStyle: appStyle(15, kPrimary,
+                                                FontWeight.normal),
+                                            fillColor: Colors.white,
+                                            filled: true,
+                                            focusedBorder: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                      12.0), // Rounded corners
+                                              borderSide: BorderSide(
+                                                color: Colors.grey
+                                                    .shade300, // Border color
+                                                width: 1.0,
+                                              ),
                                             ),
-                                          ),
-                                          enabledBorder: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(
-                                                12.0), // Rounded corners
-                                            borderSide: BorderSide(
-                                              color: Colors.grey
-                                                  .shade300, // Border color
-                                              width: 1.0,
+                                            enabledBorder: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                      12.0), // Rounded corners
+                                              borderSide: BorderSide(
+                                                color: Colors.grey
+                                                    .shade300, // Border color
+                                                width: 1.0,
+                                              ),
                                             ),
-                                          ),
-                                          border: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(
-                                                12.0), // Rounded corners
-                                            borderSide: BorderSide(
-                                              color: Colors.grey
-                                                  .shade300, // Border color
-                                              width: 1.0,
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                      12.0), // Rounded corners
+                                              borderSide: BorderSide(
+                                                color: Colors.grey
+                                                    .shade300, // Border color
+                                                width: 1.0,
+                                              ),
                                             ),
+                                            contentPadding:
+                                                const EdgeInsets.all(8),
                                           ),
-                                          contentPadding:
-                                              const EdgeInsets.all(8),
-                                        ),
-                                        value: selectedVehicleRange,
-                                        icon: const Icon(Icons.arrow_drop_down),
-                                        items:
-                                            vehicleRanges.map((String range) {
-                                          return DropdownMenuItem<String>(
-                                            value: range,
-                                            child: Text(range),
-                                          );
-                                        }).toList(),
-                                        onChanged: (value) {
-                                          if (value != null) {
-                                            selectedVehicleRange = value;
-                                          }
-                                        },
-                                        validator: (value) {
-                                          if (value == null || value.isEmpty) {
-                                            return "Please select a vehicle range";
-                                          }
-                                          return null;
-                                        },
-                                      )
+                                          value: currentRangeValue,
+                                          icon:
+                                              const Icon(Icons.arrow_drop_down),
+                                          items: availableVehicleRanges
+                                              .map((String range) {
+                                            return DropdownMenuItem<String>(
+                                              value: range,
+                                              child: Text(range),
+                                            );
+                                          }).toList(),
+                                          onChanged: (value) {
+                                            if (value != null) {
+                                              _hasEditedVehicleRange = true;
+                                              selectedVehicleRange = value;
+                                            }
+                                          },
+                                          validator: (value) {
+                                            if (value == null ||
+                                                value.isEmpty) {
+                                              return "Please select a vehicle range";
+                                            }
+                                            return null;
+                                          },
+                                        );
+                                      }()
                                     : SizedBox(),
                               ],
                             ),
@@ -641,9 +671,8 @@ class _ProfileDetailsScreenState extends State<ProfileDetailsScreen> {
                                   ),
                                   trailing: const Icon(Icons.arrow_forward_ios,
                                       size: 14, color: kGray),
-                                  onTap: () => Get.to(() => MyCompaniesScreen(
-                                        role: role,
-                                      )),
+                                  onTap: () =>
+                                      Get.to(() => const MyCompaniesScreen()),
                                 ),
                               ),
                               SizedBox(height: 16.0.h),

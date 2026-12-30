@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:developer';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+// import 'package:cloud_functions/cloud_functions.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -42,6 +42,7 @@ class ReportsController extends GetxController {
   final TextEditingController serviceSearchController = TextEditingController();
   final TextEditingController vehicleSearchController = TextEditingController();
   final TextEditingController dateSearchController = TextEditingController();
+  final TextEditingController invoiceSearchController = TextEditingController();
   final TextEditingController dateController = TextEditingController();
   DateTime? selectedDate;
   DateTime? originalRecordDate;
@@ -63,6 +64,12 @@ class ReportsController extends GetxController {
   bool? isDelete;
   bool isEditing = false;
   bool isRecordSaving = false;
+  bool vehiclesLoaded = false;
+  bool assignedVehiclesLoaded = false;
+  bool hasCheckedMilesReminder = false;
+  bool get areVehiclesReady =>
+      vehiclesLoaded &&
+      (currentUId == effectiveUserId || assignedVehiclesLoaded);
   String? editingRecordId;
   late String role = "";
   bool isAnonymous = true;
@@ -83,8 +90,14 @@ class ReportsController extends GetxController {
   final List<Map<String, dynamic>> vehicles = [];
   final List<Map<String, dynamic>> assignedVehicles = [];
 
+  bool get _isTeamScoped =>
+      role != 'Owner' &&
+      _effectiveUserId != null &&
+      _effectiveUserId!.isNotEmpty &&
+      _effectiveUserId != currentUId;
+
   List<Map<String, dynamic>> get displayVehicles {
-    if (role == 'SubOwner') {
+    if (_isTeamScoped) {
       final assignedIds = assignedVehicles
           .map((v) => v['id']?.toString())
           .whereType<String>()
@@ -242,52 +255,218 @@ class ReportsController extends GetxController {
     return str;
   }
 
-  /// Extracts the date when the latest reading (miles for Truck, hours for Trailer) was logged.
-  String? getVehicleLastReadingDate(Map<String, dynamic>? vehicle) {
-    if (vehicle == null) return null;
+  bool isDryVanVehicle(Map<String, dynamic>? vehicle) {
+    if (vehicle == null) return false;
+    final company =
+        (vehicle['companyName'] ?? '').toString().trim().toUpperCase();
+    final engine = (vehicle['engineName'] ?? vehicle['engineNumber'] ?? '')
+        .toString()
+        .trim()
+        .toUpperCase();
+    return company == 'DRY VAN' || engine == 'DRY VAN';
+  }
+
+  /// Extracts the exact DateTime of the latest miles/hours reading for a vehicle
+  /// across its history arrays and adjoining DataServices records.
+  DateTime? getVehicleLastReadingTimestamp(Map<String, dynamic>? vehicle) {
+    if (vehicle == null || isDryVanVehicle(vehicle)) return null;
+
     final isTruck =
         (vehicle['vehicleType'] ?? '').toString().toLowerCase() == 'truck';
-    dynamic dateVal;
+    DateTime? latestTs;
 
-    if (isTruck &&
-        vehicle['currentMilesArray'] is List &&
-        (vehicle['currentMilesArray'] as List).isNotEmpty) {
-      final list = vehicle['currentMilesArray'] as List;
-      for (int i = list.length - 1; i >= 0; i--) {
-        final item = list[i];
-        if (item is Map &&
-            (item['date'] != null ||
-                item['createdAt'] != null ||
-                item['dateTime'] != null)) {
-          dateVal = item['date'] ?? item['createdAt'] ?? item['dateTime'];
-          break;
-        }
-      }
-    } else if (!isTruck &&
-        vehicle['hoursReadingArray'] is List &&
-        (vehicle['hoursReadingArray'] as List).isNotEmpty) {
-      final list = vehicle['hoursReadingArray'] as List;
-      for (int i = list.length - 1; i >= 0; i--) {
-        final item = list[i];
-        if (item is Map &&
-            (item['date'] != null ||
-                item['createdAt'] != null ||
-                item['dateTime'] != null)) {
-          dateVal = item['date'] ?? item['createdAt'] ?? item['dateTime'];
-          break;
-        }
+    void considerDate(dynamic dVal) {
+      final ts = parseDateSafe(dVal)?.toLocal();
+      if (ts != null && (latestTs == null || ts.isAfter(latestTs!))) {
+        latestTs = ts;
       }
     }
 
-    if (dateVal == null) {
-      dateVal = vehicle['currentMilesDate'] ??
-          vehicle['milesUpdatedAt'] ??
-          vehicle['updatedAt'] ??
-          vehicle['createdAt'];
+    final dynamic rawList =
+        isTruck ? vehicle['currentMilesArray'] : vehicle['hoursReadingArray'];
+    if (rawList is List && rawList.isNotEmpty) {
+      DateTime? bestAnyTs;
+      DateTime? bestNonZeroTs;
+      for (final item in rawList) {
+        if (item is! Map) continue;
+        final dVal = item['date'] ?? item['createdAt'] ?? item['dateTime'];
+        final ts = parseDateSafe(dVal)?.toLocal();
+        if (ts == null) continue;
+        final rawReading = isTruck
+            ? (item['miles'] ?? item['value'] ?? item['reading'] ?? 0)
+            : (item['hours'] ?? item['value'] ?? item['reading'] ?? 0);
+        final numVal = num.tryParse(rawReading.toString()) ?? 0;
+        if (bestAnyTs == null || ts.isAfter(bestAnyTs)) {
+          bestAnyTs = ts;
+        }
+        if (numVal > 0 &&
+            (bestNonZeroTs == null || ts.isAfter(bestNonZeroTs))) {
+          bestNonZeroTs = ts;
+        }
+      }
+      latestTs = bestNonZeroTs ?? bestAnyTs;
     }
 
-    if (dateVal == null) return null;
-    final formatted = formatDateSafe(dateVal);
+    final String vid = (vehicle['id'] ?? '').toString().trim();
+    final String vNum =
+        (vehicle['vehicleNumber'] ?? '').toString().trim().toLowerCase();
+    for (final rec in records) {
+      final recVid = (rec['vehicleId'] ?? '').toString().trim();
+      final recNum = (rec['vehicleDetails']?['vehicleNumber'] ??
+              rec['vehicleNumber'] ??
+              '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      if ((vid.isEmpty || recVid != vid) && (vNum.isEmpty || recNum != vNum)) {
+        continue;
+      }
+      final rawVal = isTruck
+          ? (rec['miles'] ?? rec['totalMiles'] ?? 0)
+          : (rec['hours'] ?? 0);
+      final numVal = num.tryParse(rawVal.toString()) ?? 0;
+      if (numVal <= 0) continue;
+      considerDate(rec['date'] ?? rec['createdAt'] ?? rec['updatedAt']);
+    }
+
+    considerDate(vehicle['milesLastUpdatedAt']);
+
+    if (latestTs != null) return latestTs;
+
+    final fallbackVal = vehicle['currentMilesDate'] ??
+        vehicle['milesUpdatedAt'] ??
+        vehicle['updatedAt'] ??
+        vehicle['createdAt'];
+
+    return parseDateSafe(fallbackVal)?.toLocal();
+  }
+
+  /// Returns non-Dry-Van vehicles sorted latest-reading-date first for My Miles tab.
+  List<Map<String, dynamic>> getMilesTabVehicles() {
+    final list = displayVehicles.where((v) => !isDryVanVehicle(v)).toList();
+    list.sort((a, b) {
+      final ta = getVehicleLastReadingTimestamp(a);
+      final tb = getVehicleLastReadingTimestamp(b);
+      if (ta != null && tb != null) {
+        final dayA = DateTime(ta.year, ta.month, ta.day);
+        final dayB = DateTime(tb.year, tb.month, tb.day);
+        final dayCmp = dayB.compareTo(dayA);
+        if (dayCmp != 0) return dayCmp;
+        final exactCmp = tb.compareTo(ta);
+        if (exactCmp != 0) return exactCmp;
+      } else if (ta == null && tb != null) {
+        return 1;
+      } else if (ta != null && tb == null) {
+        return -1;
+      }
+      final numA = (a['vehicleNumber'] ?? '').toString().toLowerCase();
+      final numB = (b['vehicleNumber'] ?? '').toString().toLowerCase();
+      return numA.compareTo(numB);
+    });
+    return list;
+  }
+
+  /// Returns active vehicles whose latest miles/hours update is >= [threshold] old.
+  List<Map<String, dynamic>> getVehiclesDueForMilesUpdate({
+    Duration threshold = const Duration(hours: 12),
+  }) {
+    final now = DateTime.now();
+    return selectableVehicles.where((vehicle) {
+      if (isDryVanVehicle(vehicle)) return false;
+      final lastTs = getVehicleLastReadingTimestamp(vehicle);
+      if (lastTs == null) return true;
+      return now.difference(lastTs) >= threshold;
+    }).toList();
+  }
+
+  /// Extracts the date when the latest reading (miles for Truck, hours for Trailer) was logged.
+  String? getVehicleLastReadingDate(Map<String, dynamic>? vehicle) {
+    if (vehicle == null || isDryVanVehicle(vehicle)) return null;
+    final isTruck =
+        (vehicle['vehicleType'] ?? '').toString().toLowerCase() == 'truck';
+    dynamic latestDateVal;
+    DateTime? latestTs;
+
+    final dynamic rawList =
+        isTruck ? vehicle['currentMilesArray'] : vehicle['hoursReadingArray'];
+    if (rawList is List && rawList.isNotEmpty) {
+      DateTime? bestAnyTs;
+      dynamic bestAnyDate;
+      DateTime? bestNonZeroTs;
+      dynamic bestNonZeroDate;
+
+      for (final item in rawList) {
+        if (item is! Map) continue;
+        final dVal = item['date'] ?? item['createdAt'] ?? item['dateTime'];
+        if (dVal == null) continue;
+        final ts = parseDateSafe(dVal)?.toLocal();
+        final rawReading = isTruck
+            ? (item['miles'] ?? item['value'] ?? item['reading'] ?? 0)
+            : (item['hours'] ?? item['value'] ?? item['reading'] ?? 0);
+        final numVal = num.tryParse(rawReading.toString()) ?? 0;
+
+        if (ts == null) {
+          if (bestAnyDate == null) bestAnyDate = dVal;
+          if (numVal > 0 && bestNonZeroDate == null) bestNonZeroDate = dVal;
+        } else {
+          if (bestAnyTs == null || !ts.isBefore(bestAnyTs)) {
+            bestAnyTs = ts;
+            bestAnyDate = dVal;
+          }
+          if (numVal > 0 &&
+              (bestNonZeroTs == null || !ts.isBefore(bestNonZeroTs))) {
+            bestNonZeroTs = ts;
+            bestNonZeroDate = dVal;
+          }
+        }
+      }
+
+      latestDateVal = bestNonZeroDate ?? bestAnyDate;
+      latestTs = bestNonZeroTs ?? bestAnyTs;
+    }
+
+    final String vid = (vehicle['id'] ?? '').toString().trim();
+    final String vNum =
+        (vehicle['vehicleNumber'] ?? '').toString().trim().toLowerCase();
+    for (final rec in records) {
+      final recVid = (rec['vehicleId'] ?? '').toString().trim();
+      final recNum = (rec['vehicleDetails']?['vehicleNumber'] ??
+              rec['vehicleNumber'] ??
+              '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      if ((vid.isEmpty || recVid != vid) && (vNum.isEmpty || recNum != vNum)) {
+        continue;
+      }
+      final rawVal = isTruck
+          ? (rec['miles'] ?? rec['totalMiles'] ?? 0)
+          : (rec['hours'] ?? 0);
+      final numVal = num.tryParse(rawVal.toString()) ?? 0;
+      if (numVal <= 0) continue;
+      final recDate = rec['date'] ?? rec['createdAt'] ?? rec['updatedAt'];
+      final recTs = parseDateSafe(recDate)?.toLocal();
+      if (recTs != null && (latestTs == null || recTs.isAfter(latestTs))) {
+        latestTs = recTs;
+        latestDateVal = recDate;
+      }
+    }
+
+    final directMilesTs =
+        parseDateSafe(vehicle['milesLastUpdatedAt'])?.toLocal();
+    if (directMilesTs != null &&
+        (latestTs == null || directMilesTs.isAfter(latestTs))) {
+      latestDateVal = vehicle['milesLastUpdatedAt'];
+    }
+
+    latestDateVal ??= vehicle['milesLastUpdatedAt'] ??
+        vehicle['currentMilesDate'] ??
+        vehicle['milesUpdatedAt'] ??
+        vehicle['updatedAt'] ??
+        vehicle['createdAt'];
+
+    if (latestDateVal == null) return null;
+    final formatted = formatDateSafe(latestDateVal);
     return formatted.isNotEmpty ? formatted : null;
   }
 
@@ -305,15 +484,29 @@ class ReportsController extends GetxController {
 
   // For Vehicle wise invoice summary
   bool showVehicleFilter = false;
+  bool isSearchResultsFocused = false;
   Set<String> selectedSummaryVehicles = {};
   String summaryVehicleTypeFilter = 'All'; // 'All', 'Truck', or 'Trailer'
+
+  bool get hasActiveRecordFilters =>
+      selectedVehicle != null ||
+      filterService.trim().isNotEmpty ||
+      filterInvoice.trim().isNotEmpty ||
+      (startDate != null && endDate != null);
+
+  bool get hasAnyFilterDraft =>
+      selectedVehicle != null ||
+      filterService.trim().isNotEmpty ||
+      filterInvoice.trim().isNotEmpty ||
+      startDate != null ||
+      endDate != null;
 
   @override
   void onInit() {
     super.onInit();
     initializeStreams();
     _initializeEffectiveUserId();
-    if (isAnonymous == true || isProfileComplete == false) {
+    if (currentUser == null || currentUser!.isAnonymous) {
       showAddRecords = true;
     }
   }
@@ -333,25 +526,23 @@ class ReportsController extends GetxController {
         final userRole = userData['role']?.toString() ?? '';
         role = userRole;
 
-        isView = (userRole == 'Owner' || userRole == 'SubOwner')
-            ? true
-            : (userData['isView'] ?? true);
-        isEdit = (userRole == 'Owner' || userRole == 'SubOwner')
-            ? true
-            : (userData['isEdit'] ?? false);
-        isAdd = (userRole == 'Owner' || userRole == 'SubOwner')
-            ? true
-            : (userData['isAdd'] ?? false);
-        isDelete = (userRole == 'Owner' || userRole == 'SubOwner')
-            ? true
-            : (userData['isDelete'] ?? false);
-
         final String? createdBy = userData['createdBy']?.toString();
-        final String targetOwnerId = (userRole == 'SubOwner' &&
-                createdBy != null &&
-                createdBy.isNotEmpty)
-            ? createdBy
-            : currentUId;
+        final bool isTeamAccount = (userData['isTeamMember'] == true) ||
+            (userRole != 'Owner' && createdBy != null && createdBy.isNotEmpty);
+
+        isView = userRole == 'Owner'
+            ? true
+            : isTeamAccount
+                ? (userData['isView'] == true)
+                : (userData['isView'] ?? true);
+        isEdit = userRole == 'Owner' ? true : (userData['isEdit'] == true);
+        isAdd = userRole == 'Owner' ? true : (userData['isAdd'] == true);
+        isDelete = userRole == 'Owner' ? true : (userData['isDelete'] == true);
+
+        final String targetOwnerId =
+            (userRole != 'Owner' && createdBy != null && createdBy.isNotEmpty)
+                ? createdBy
+                : currentUId;
 
         final bool ownerChanged = (_effectiveUserId != targetOwnerId);
         _effectiveUserId = targetOwnerId;
@@ -368,6 +559,9 @@ class ReportsController extends GetxController {
   }
 
   void _cancelDataStreams() {
+    vehiclesLoaded = false;
+    assignedVehiclesLoaded = false;
+    hasCheckedMilesReminder = false;
     try {
       vehiclesSubscription?.cancel();
       vehiclesSubscription = null;
@@ -427,22 +621,21 @@ class ReportsController extends GetxController {
           isAnonymous = userData['isAnonymous'] ?? true;
           isProfileComplete = userData['isProfileComplete'] ?? false;
 
-          isView = (role == 'Owner' || role == 'SubOwner')
-              ? true
-              : (userData['isView'] ?? true);
-          isEdit = (role == 'Owner' || role == 'SubOwner')
-              ? true
-              : (userData['isEdit'] ?? false);
-          isAdd = (role == 'Owner' || role == 'SubOwner')
-              ? true
-              : (userData['isAdd'] ?? false);
-          isDelete = (role == 'Owner' || role == 'SubOwner')
-              ? true
-              : (userData['isDelete'] ?? false);
-
           final String? createdBy = userData['createdBy']?.toString();
+          final bool isTeamAccount = (userData['isTeamMember'] == true) ||
+              (role != 'Owner' && createdBy != null && createdBy.isNotEmpty);
+
+          isView = role == 'Owner'
+              ? true
+              : isTeamAccount
+                  ? (userData['isView'] == true)
+                  : (userData['isView'] ?? true);
+          isEdit = role == 'Owner' ? true : (userData['isEdit'] == true);
+          isAdd = role == 'Owner' ? true : (userData['isAdd'] == true);
+          isDelete = role == 'Owner' ? true : (userData['isDelete'] == true);
+
           final String targetOwnerId =
-              (role == 'SubOwner' && createdBy != null && createdBy.isNotEmpty)
+              (role != 'Owner' && createdBy != null && createdBy.isNotEmpty)
                   ? createdBy
                   : currentUId;
 
@@ -545,6 +738,7 @@ class ReportsController extends GetxController {
         vehicles
             .addAll(snapshot.docs.map((doc) => {...doc.data(), 'id': doc.id}));
       }
+      vehiclesLoaded = true;
       update();
       debugPrint(
           'Fetched ${vehicles.length} vehicles for effective user: $targetOwnerId');
@@ -566,6 +760,7 @@ class ReportsController extends GetxController {
           assignedVehicles.addAll(
               snapshot.docs.map((doc) => {...doc.data(), 'id': doc.id}));
         }
+        assignedVehiclesLoaded = true;
         update();
         debugPrint(
             'Fetched ${assignedVehicles.length} assigned vehicles for user: $currentUId');
@@ -574,6 +769,7 @@ class ReportsController extends GetxController {
       });
     } else {
       assignedVehicles.clear();
+      assignedVehiclesLoaded = true;
     }
 
     // 3. Setup records stream - use targetOwnerId for records
@@ -679,13 +875,13 @@ class ReportsController extends GetxController {
   }
 
   List<Map<String, dynamic>> getFilteredRecords() {
-    final assignedIds = (role == 'SubOwner')
+    final assignedIds = _isTeamScoped
         ? assignedVehicles
             .map((v) => v['id']?.toString())
             .whereType<String>()
             .toSet()
         : const <String>{};
-    final assignedNumbers = (role == 'SubOwner')
+    final assignedNumbers = _isTeamScoped
         ? assignedVehicles
             .map((v) =>
                 (v['vehicleNumber'] ?? '').toString().toLowerCase().trim())
@@ -694,8 +890,8 @@ class ReportsController extends GetxController {
         : const <String>{};
 
     return records.where((record) {
-      // Role-based filter for SubOwner: strictly limit to assigned vehicles
-      if (role == 'SubOwner') {
+      // Role-based filter for team members: strictly limit to assigned vehicles
+      if (_isTeamScoped) {
         final recVehId = record['vehicleId']?.toString() ?? '';
         final recVehNum = (record['vehicleDetails']?['vehicleNumber'] ??
                 record['vehicleNumber'] ??
@@ -854,30 +1050,6 @@ class ReportsController extends GetxController {
   }
 
   void handleVehicleChange(String? newVehicleId) {
-    if (newVehicleId != null) {
-      final vData = vehicles.firstWhere(
-        (vehicle) => vehicle['id'] == newVehicleId,
-        orElse: () => <String, dynamic>{},
-      );
-      if (vData['isAssignedToOther'] == true) {
-        final sharedWith = vData['sharedWith'] as Map<String, dynamic>?;
-        final borrower = (sharedWith?['borrowerCompanyName'] ??
-                sharedWith?['borrowerName'] ??
-                'another fleet')
-            .toString()
-            .trim();
-        showToastMessage(
-          "Vehicle Lent Out",
-          "This vehicle is currently assigned to $borrower under Fleet Sharing and cannot be modified.",
-          kRed,
-        );
-        selectedVehicle = null;
-        selectedVehicleData = null;
-        update();
-        return;
-      }
-    }
-
     final String previousVehicleType =
         (selectedVehicleData?['vehicleType'] ?? selectedVehicleType)
             .toString()
@@ -921,11 +1093,15 @@ class ReportsController extends GetxController {
 
     selectedVehicleType = selectedVehicleData?['vehicleType'] ?? '';
 
-    // Autofill miles (Truck) or hours (Trailer) when not in edit mode
+    // Autofill miles (Truck) or hours (Trailer) when not in edit mode (never for Dry Van)
     if (selectedVehicleData != null &&
         selectedVehicleData!.isNotEmpty &&
         !isEditing) {
-      if (selectedVehicleType == 'Truck') {
+      if (isDryVanVehicle(selectedVehicleData)) {
+        milesController.clear();
+        todayMilesController.clear();
+        hoursController.clear();
+      } else if (selectedVehicleType == 'Truck') {
         final currentMiles =
             selectedVehicleData!['currentMiles']?.toString().trim();
         if (currentMiles != null &&
@@ -1331,8 +1507,11 @@ class ReportsController extends GetxController {
           FirebaseFirestore.instance.collection("DataServicesRecords");
       final docId = isEditing ? editingRecordId! : dataServicesRef.doc().id;
 
-      final enteredMiles = int.tryParse(milesController.text.trim());
-      final enteredHours = int.tryParse(hoursController.text.trim());
+      final bool isDryVan = isDryVanVehicle(selectedVehicleData);
+      final enteredMiles =
+          isDryVan ? null : int.tryParse(milesController.text.trim());
+      final enteredHours =
+          isDryVan ? null : int.tryParse(hoursController.text.trim());
 
       // Get vehicle document to check for service-specific defaults
       final vehicleDoc = await FirebaseFirestore.instance
@@ -1357,8 +1536,10 @@ class ReportsController extends GetxController {
           double.tryParse(cleanHoursStr)?.toInt() ??
           0;
 
-      final currentMiles = enteredMiles ?? existingVehicleMiles;
-      final currentHours = enteredHours ?? existingVehicleHours;
+      final currentMiles =
+          isDryVan ? 0 : (enteredMiles ?? existingVehicleMiles);
+      final currentHours =
+          isDryVan ? 0 : (enteredHours ?? existingVehicleHours);
 
       final vehicleServices =
           List<Map<String, dynamic>>.from(vehicleDoc.data()?['services'] ?? []);
@@ -1579,29 +1760,33 @@ class ReportsController extends GetxController {
         "invoice": invoiceController.text.trim(),
         "invoiceAmount": invoiceAmountController.text.trim(),
         "description": descriptionController.text.trim(),
-        "miles": isEditing
-            ? currentMiles
-            : selectedVehicleData?['vehicleType'] == "Truck" &&
-                    selectedServiceData.any((s) => s['vType'] == "Truck")
-                ? (int.tryParse(currentMiles
-                        .toString()
-                        .replaceAll(',', '')
-                        .replaceAll(' ', '')
-                        .trim()) ??
-                    double.tryParse(currentMiles
+        "miles": isDryVan
+            ? 0
+            : isEditing
+                ? currentMiles
+                : selectedVehicleData?['vehicleType'] == "Truck" &&
+                        selectedServiceData.any((s) => s['vType'] == "Truck")
+                    ? (int.tryParse(currentMiles
                             .toString()
                             .replaceAll(',', '')
                             .replaceAll(' ', '')
-                            .trim())
-                        ?.toInt() ??
-                    0)
-                : 0,
-        "hours": isEditing
-            ? int.tryParse(hoursController.text) ?? 0
-            : selectedVehicleData?['vehicleType'] == "Trailer" &&
-                    selectedServiceData.any((s) => s['vType'] == "Trailer")
+                            .trim()) ??
+                        double.tryParse(currentMiles
+                                .toString()
+                                .replaceAll(',', '')
+                                .replaceAll(' ', '')
+                                .trim())
+                            ?.toInt() ??
+                        0)
+                    : 0,
+        "hours": isDryVan
+            ? 0
+            : isEditing
                 ? int.tryParse(hoursController.text) ?? 0
-                : 0,
+                : selectedVehicleData?['vehicleType'] == "Trailer" &&
+                        selectedServiceData.any((s) => s['vType'] == "Trailer")
+                    ? int.tryParse(hoursController.text) ?? 0
+                    : 0,
         "date": formattedDate,
         "workshopName": workshopController.text.trim(),
         "createdAt": isEditing
@@ -1785,16 +1970,18 @@ class ReportsController extends GetxController {
             'services': updatedVehicleServices,
             'nextNotificationMiles': notificationData,
           };
-          if (enteredMiles != null && enteredMiles > 0) {
+          final String historyDateIso =
+              (selectedDate ?? DateTime.now()).toIso8601String();
+          if (!isDryVan && enteredMiles != null && enteredMiles > 0) {
             vehicleUpdateData['currentMiles'] = enteredMiles.toString();
             vehicleUpdateData['currentMilesArray'] = FieldValue.arrayUnion([
-              {"miles": enteredMiles, "date": DateTime.now().toIso8601String()}
+              {"miles": enteredMiles, "date": historyDateIso}
             ]);
           }
-          if (enteredHours != null && enteredHours > 0) {
+          if (!isDryVan && enteredHours != null && enteredHours > 0) {
             vehicleUpdateData['hoursReading'] = enteredHours.toString();
             vehicleUpdateData['hoursReadingArray'] = FieldValue.arrayUnion([
-              {"hours": enteredHours, "date": DateTime.now().toIso8601String()}
+              {"hours": enteredHours, "date": historyDateIso}
             ]);
           }
 
@@ -1813,9 +2000,8 @@ class ReportsController extends GetxController {
       //     'userId': currentUId,
       //     'vehicleId': selectedVehicle,
       //     'actionType': 'record',
-      //     'source': Platform.isAndroid
-      //         ? 'Android'
-      //         : (Platform.isIOS ? 'iOS' : 'App'),
+      //     'source':
+      //         Platform.isAndroid ? 'Android' : (Platform.isIOS ? 'iOS' : 'App'),
       //     'recordId': docId,
       //     'invoice': invoiceController.text.trim(),
       //     'invoiceAmount': invoiceAmountController.text.trim(),
@@ -1921,23 +2107,6 @@ class ReportsController extends GetxController {
     selectedVehicleType =
         (selectedVehicleData?['vehicleType'] ?? 'Truck').toString();
 
-    // Check if vehicle is lent out
-    if (selectedVehicleData?['isAssignedToOther'] == true) {
-      final sharedWith =
-          selectedVehicleData?['sharedWith'] as Map<String, dynamic>?;
-      final borrower = (sharedWith?['borrowerCompanyName'] ??
-              sharedWith?['borrowerName'] ??
-              'another fleet')
-          .toString()
-          .trim();
-      showToastMessage(
-        "Vehicle Lent Out",
-        "This vehicle is currently assigned to $borrower under Fleet Sharing and cannot be edited.",
-        kRed,
-      );
-      return;
-    }
-
     final targetVehType =
         (selectedVehicleData?['vehicleType'] ?? '').toString().toLowerCase();
 
@@ -2039,8 +2208,13 @@ class ReportsController extends GetxController {
       isPdfFile = false;
     }
 
-    milesController.text = (record['miles'] ?? '').toString();
-    hoursController.text = (record['hours'] ?? '').toString();
+    if (isDryVanVehicle(selectedVehicleData)) {
+      milesController.clear();
+      hoursController.clear();
+    } else {
+      milesController.text = (record['miles'] ?? '').toString();
+      hoursController.text = (record['hours'] ?? '').toString();
+    }
     workshopController.text = (record['workshopName'] ?? '').toString();
     invoiceController.text = (record['invoice'] ?? '').toString();
     invoiceAmountController.text = (record['invoiceAmount'] ?? '').toString();
@@ -2071,23 +2245,6 @@ class ReportsController extends GetxController {
     selectedVehicleType =
         (selectedVehicleData?['vehicleType'] ?? 'Truck').toString();
 
-    // Check if vehicle is lent out
-    if (selectedVehicleData?['isAssignedToOther'] == true) {
-      final sharedWith =
-          selectedVehicleData?['sharedWith'] as Map<String, dynamic>?;
-      final borrower = (sharedWith?['borrowerCompanyName'] ??
-              sharedWith?['borrowerName'] ??
-              'another fleet')
-          .toString()
-          .trim();
-      showToastMessage(
-        "Vehicle Lent Out",
-        "This vehicle is currently assigned to $borrower under Fleet Sharing and cannot be duplicated.",
-        kRed,
-      );
-      return;
-    }
-
     final targetVehType =
         (selectedVehicleData?['vehicleType'] ?? '').toString().toLowerCase();
 
@@ -2189,26 +2346,33 @@ class ReportsController extends GetxController {
       isPdfFile = false;
     }
 
-    final recMiles = (record['miles'] ?? '').toString().trim();
-    if (recMiles.isNotEmpty && recMiles != '0') {
-      milesController.text = recMiles;
-      todayMilesController.text = recMiles;
+    if (isDryVanVehicle(selectedVehicleData)) {
+      milesController.clear();
+      todayMilesController.clear();
+      hoursController.clear();
     } else {
-      final vMiles =
-          (selectedVehicleData?['currentMiles'] ?? '').toString().trim();
-      final defaultM = (vMiles.isNotEmpty && vMiles != '0') ? vMiles : '25000';
-      milesController.text = defaultM;
-      todayMilesController.text = defaultM;
-    }
+      final recMiles = (record['miles'] ?? '').toString().trim();
+      if (recMiles.isNotEmpty && recMiles != '0') {
+        milesController.text = recMiles;
+        todayMilesController.text = recMiles;
+      } else {
+        final vMiles =
+            (selectedVehicleData?['currentMiles'] ?? '').toString().trim();
+        final defaultM =
+            (vMiles.isNotEmpty && vMiles != '0') ? vMiles : '25000';
+        milesController.text = defaultM;
+        todayMilesController.text = defaultM;
+      }
 
-    final recHours = (record['hours'] ?? '').toString().trim();
-    if (recHours.isNotEmpty && recHours != '0') {
-      hoursController.text = recHours;
-    } else {
-      final vHours =
-          (selectedVehicleData?['hoursReading'] ?? '').toString().trim();
-      hoursController.text =
-          (vHours.isNotEmpty && vHours != '0') ? vHours : '2500';
+      final recHours = (record['hours'] ?? '').toString().trim();
+      if (recHours.isNotEmpty && recHours != '0') {
+        hoursController.text = recHours;
+      } else {
+        final vHours =
+            (selectedVehicleData?['hoursReading'] ?? '').toString().trim();
+        hoursController.text =
+            (vHours.isNotEmpty && vHours != '0') ? vHours : '2500';
+      }
     }
 
     workshopController.text = (record['workshopName'] ?? '').toString();
@@ -2287,15 +2451,6 @@ class ReportsController extends GetxController {
   bool _validateMandatoryFields() {
     if (selectedVehicle == null) {
       showToastMessage("Error", "Please select a vehicle", kRed);
-      return false;
-    }
-
-    if (selectedVehicleData?['isAssignedToOther'] == true) {
-      showToastMessage(
-        "Vehicle Lent Out",
-        "This vehicle is currently assigned to another fleet under Fleet Sharing and cannot have records added.",
-        kRed,
-      );
       return false;
     }
 
@@ -2502,16 +2657,52 @@ class ReportsController extends GetxController {
     update();
   }
 
+  void enterSearchFocusMode() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    isSearchResultsFocused = true;
+    showSearchFilter = false;
+    showAddRecords = false;
+    showAddMiles = false;
+    update();
+  }
+
+  void editActiveFilters() {
+    isSearchResultsFocused = false;
+    showSearchFilter = true;
+    showAddRecords = false;
+    showAddMiles = false;
+    if (!showCombinedSearch) {
+      if (selectedVehicle != null) showVehicleSearch = true;
+      if (filterService.trim().isNotEmpty) showServiceSearch = true;
+      if (filterInvoice.trim().isNotEmpty) showInvoiceSearch = true;
+      if (startDate != null || endDate != null) showDateSearch = true;
+      if (!showVehicleSearch &&
+          !showServiceSearch &&
+          !showInvoiceSearch &&
+          !showDateSearch) {
+        showVehicleSearch = true;
+        showServiceSearch = true;
+      }
+    }
+    update();
+  }
+
   void resetFilters() {
     FocusManager.instance.primaryFocus?.unfocus();
+    isSearchResultsFocused = false;
+    selectedVehicle = null;
+    selectedVehicleData = null;
     filterVehicle = '';
     filterService = '';
+    filterInvoice = '';
+    invoiceSearchController.clear();
     startDate = null;
     endDate = null;
     showSearchFilter = false;
     showVehicleSearch = false;
     showServiceSearch = false;
     showDateSearch = false;
+    showInvoiceSearch = false;
     showCombinedSearch = false;
     update();
   }
@@ -2519,6 +2710,7 @@ class ReportsController extends GetxController {
   @override
   void onClose() {
     try {
+      invoiceSearchController.dispose();
       vehiclesSubscription?.cancel();
       assignedVehiclesSubscription?.cancel();
       recordsSubscription?.cancel();

@@ -1,9 +1,6 @@
 import 'dart:async';
 import 'dart:developer';
-import 'package:android_id/android_id.dart';
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
@@ -14,6 +11,7 @@ import 'package:regal_service_d_app/entry_screen.dart';
 import '../../../utils/show_toast_msg.dart';
 import '../onBoard/on_boarding_screen.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:regal_service_d_app/services/device_id_service.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -32,132 +30,180 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   void _navigate() async {
-    if (user != null) {
-      // Check if user is anonymous
-      if (user!.isAnonymous) {
-        log("Anonymous user detected, skipping email verification");
+    try {
+      final currentUser = FirebaseAuth.instance.currentUser ?? user;
+      if (currentUser != null) {
+        // Check if user is anonymous
+        if (currentUser.isAnonymous) {
+          log("Anonymous user detected, skipping email verification");
 
-        // Optionally check if user exists in Users collection
-        final userDoc = await FirebaseFirestore.instance
-            .collection("Users")
-            .doc(user!.uid)
-            .get();
+          final userDoc = await FirebaseFirestore.instance
+              .collection("Users")
+              .doc(currentUser.uid)
+              .get();
 
-        if (userDoc.exists &&
-            userDoc['active'] == true &&
-            userDoc['status'] == "active") {
-          Get.offAll(() => EntryScreen(),
-              transition: Transition.cupertino,
-              duration: const Duration(milliseconds: 900));
+          if (!mounted) return;
+          if (userDoc.exists &&
+              userDoc['active'] == true &&
+              userDoc['status'] == "active") {
+            Get.offAll(() => EntryScreen(),
+                transition: Transition.cupertino,
+                duration: const Duration(milliseconds: 900));
+          } else {
+            log("Anonymous user not found or inactive, redirecting to OnBoardingScreen");
+            Get.offAll(() => const OnBoardingScreen(),
+                transition: Transition.cupertino,
+                duration: const Duration(milliseconds: 900));
+          }
         } else {
-          log("Anonymous user not found or inactive, redirecting to OnBoardingScreen");
-          Get.offAll(() => const OnBoardingScreen(),
-              transition: Transition.cupertino,
-              duration: const Duration(milliseconds: 900));
-        }
-      } else {
-        // Normal authenticated user (not anonymous)
-        if (!user!.emailVerified) {
-          await user!.sendEmailVerification(); // Send verification email
-          await FirebaseAuth.instance.signOut(); // Sign the user out
-          log("User is not verified, signing out");
-
-          Get.offAll(() => const LoginScreen(),
-              transition: Transition.cupertino,
-              duration: const Duration(milliseconds: 900));
-          return;
-        }
-
-        // Fetch both Mechanics and Users docs in parallel
-        var mechanicsDocFuture =
-            FirebaseFirestore.instance.doc("Mechanics/${user!.uid}").get();
-        var usersDocFuture =
-            FirebaseFirestore.instance.doc("Users/${user!.uid}").get();
-
-        var docs = await Future.wait([mechanicsDocFuture, usersDocFuture]);
-
-        var mechanicDoc = docs[0];
-        var userDoc = docs[1];
-
-        if (mechanicDoc.exists && mechanicDoc['uid'] == user!.uid) {
-          showToastMessage(
-              "Error",
-              "Please try with another email... this email already exists with Mechanic app",
-              Colors.red);
-
-          await FirebaseAuth.instance.signOut();
-          log("User exists in Mechanics collection, signing out");
-
-          Get.offAll(() => const LoginScreen(),
-              transition: Transition.cupertino,
-              duration: const Duration(milliseconds: 900));
-          return;
-        }
-
-        if (userDoc.exists && userDoc['uid'] == user!.uid) {
-          final Map<String, dynamic>? userData =
-              userDoc.data() as Map<String, dynamic>?;
-          final authorizedDeviceId = userData?['currentDeviceId'];
-          final bool isMultiDeEnable = userData?['isMultiDeEnable'] == true;
-
-          // Get device ID for current device
-          final DeviceInfoPlugin deviceInfoPlugin = DeviceInfoPlugin();
-          String? currentDeviceId;
-          if (defaultTargetPlatform == TargetPlatform.android) {
-            final androidIdPlugin = AndroidId();
-            currentDeviceId = await androidIdPlugin.getId();
-          } else if (defaultTargetPlatform == TargetPlatform.iOS) {
-            final iosInfo = await deviceInfoPlugin.iosInfo;
-            currentDeviceId = iosInfo.identifierForVendor;
+          // Normal authenticated user (not anonymous)
+          User activeUser = currentUser;
+          try {
+            await activeUser.reload();
+            activeUser = FirebaseAuth.instance.currentUser ?? activeUser;
+          } catch (e) {
+            log("Splash user reload skipped: $e");
           }
 
-          if (authorizedDeviceId != null &&
-              authorizedDeviceId.toString().isNotEmpty &&
-              currentDeviceId != null &&
-              authorizedDeviceId != currentDeviceId) {
-            if (!isMultiDeEnable) {
+          if (!activeUser.emailVerified) {
+            try {
+              await FirebaseAuth.instance.signOut();
+            } catch (e) {
+              log("Splash unverified signOut error: $e");
+            }
+            log("User is not verified, signing out");
+            if (!mounted) return;
+
+            Get.offAll(() => const LoginScreen(),
+                transition: Transition.cupertino,
+                duration: const Duration(milliseconds: 900));
+            return;
+          }
+
+          // Fetch Mechanics and Users docs safely in parallel
+          DocumentSnapshot<Map<String, dynamic>>? mechanicDoc;
+          try {
+            mechanicDoc = await FirebaseFirestore.instance
+                .doc("Mechanics/${activeUser.uid}")
+                .get();
+          } catch (e) {
+            log("Splash mechanic check skipped: $e");
+          }
+
+          final userDoc = await FirebaseFirestore.instance
+              .doc("Users/${activeUser.uid}")
+              .get();
+
+          if (!mounted) return;
+
+          final Map<String, dynamic>? mechanicData = mechanicDoc?.data();
+          final bool isRegisteredMechanic = (mechanicDoc?.exists ?? false) &&
+              mechanicData != null &&
+              mechanicData['uid'] == activeUser.uid &&
+              ((mechanicData['email'] ?? '').toString().trim().isNotEmpty ||
+                  (mechanicData['userName'] ?? '')
+                      .toString()
+                      .trim()
+                      .isNotEmpty);
+
+          if (isRegisteredMechanic) {
+            showToastMessage(
+                "Error",
+                "Please try with another email... this email already exists with Mechanic app",
+                Colors.red);
+
+            await FirebaseAuth.instance.signOut();
+            log("User exists in Mechanics collection, signing out");
+            if (!mounted) return;
+
+            Get.offAll(() => const LoginScreen(),
+                transition: Transition.cupertino,
+                duration: const Duration(milliseconds: 900));
+            return;
+          }
+
+          final Map<String, dynamic>? userCheckData = userDoc.data();
+          if (userDoc.exists && userCheckData?['uid'] == activeUser.uid) {
+            final authorizedDeviceId = userCheckData?['currentDeviceId'];
+            final bool isMultiDeEnable =
+                userCheckData?['isMultiDeEnable'] == true;
+
+            // Get persistent device ID for current device
+            final currentDeviceId = await DeviceIdService.getDeviceId();
+            if (!mounted) return;
+
+            if (!isMultiDeEnable &&
+                currentDeviceId != null &&
+                currentDeviceId.isNotEmpty &&
+                (authorizedDeviceId == null ||
+                    authorizedDeviceId.toString().trim().isEmpty ||
+                    authorizedDeviceId.toString().trim() != currentDeviceId)) {
               showToastMessage(
-                  "Multi-Device Access Restricted",
-                  "Multi-device login is disabled for your account. Please contact your administrator to authorize access.",
-                  Colors.red);
+                "Logged Out",
+                "You are logged out",
+                Colors.red,
+              );
 
               await FirebaseAuth.instance.signOut();
-              log("Device mismatch & multi-device disabled, signing out");
+              log("Device mismatch or cleared session & multi-device disabled, signing out locally");
+              if (!mounted) return;
 
               Get.offAll(() => const LoginScreen(),
                   transition: Transition.cupertino,
                   duration: const Duration(milliseconds: 900));
               return;
             }
-          }
 
-          if (userDoc['active'] == true && userDoc['status'] == "active") {
-            log("User is active and exists in Users collection, navigating to EntryScreen");
+            if (userCheckData?['active'] == true &&
+                userCheckData?['status'] == "active") {
+              log("User is active and exists in Users collection, navigating to EntryScreen");
 
-            Get.offAll(() => EntryScreen(),
-                transition: Transition.cupertino,
-                duration: const Duration(milliseconds: 900));
-          } else if (userDoc['status'] == "deactivated") {
-            showToastMessage(
-                "Error",
-                "Your Account is deactivated, kindly contact with your office.",
-                Colors.red);
+              Get.offAll(() => EntryScreen(),
+                  transition: Transition.cupertino,
+                  duration: const Duration(milliseconds: 900));
+            } else if (userCheckData?['status'] == "deactivated") {
+              showToastMessage(
+                  "Error",
+                  "Your Account is deactivated, kindly contact with your office.",
+                  Colors.red);
 
-            Get.offAll(() => const AdminContactScreen());
+              Get.offAll(() => const AdminContactScreen());
+            } else {
+              log("User exists but is not active, navigating to ContactWithAdminScreen");
+
+              Get.offAll(() => const AdminContactScreen(),
+                  transition: Transition.cupertino,
+                  duration: const Duration(milliseconds: 900));
+            }
           } else {
-            log("User exists but is not active, navigating to ContactWithAdminScreen");
+            // Auth user exists without a Users/{uid} profile doc (e.g., deleted or incomplete account)
+            log("User document not found or invalid for ${activeUser.uid}, signing out to LoginScreen");
+            try {
+              await FirebaseAuth.instance.signOut();
+            } catch (_) {}
+            if (!mounted) return;
 
-            Get.offAll(() => const AdminContactScreen(),
+            Get.offAll(() => const LoginScreen(),
                 transition: Transition.cupertino,
                 duration: const Duration(milliseconds: 900));
           }
         }
+      } else {
+        if (!mounted) return;
+        Get.offAll(() => const OnBoardingScreen(),
+            transition: Transition.cupertino,
+            duration: const Duration(milliseconds: 900));
+        log("User is null, navigating to OnBoardingScreen");
       }
-    } else {
+    } catch (e) {
+      log("Splash navigation error: $e");
+      try {
+        await FirebaseAuth.instance.signOut();
+      } catch (_) {}
+      if (!mounted) return;
       Get.offAll(() => const OnBoardingScreen(),
           transition: Transition.cupertino,
           duration: const Duration(milliseconds: 900));
-      log("User is null, navigating to OnBoardingScreen");
     }
   }
 

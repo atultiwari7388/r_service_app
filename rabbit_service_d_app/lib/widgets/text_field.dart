@@ -72,7 +72,8 @@ class _TextFieldInputWidgetState extends State<TextFieldInputWidget> {
         onTap: widget.onTap,
         onChanged: widget.onChanged,
         decoration: InputDecoration(
-          prefixIcon: widget.isIconApply ? Icon(widget.icon, color: kPrimary) : null,
+          prefixIcon:
+              widget.isIconApply ? Icon(widget.icon, color: kPrimary) : null,
           hintText: widget.hintText,
           border: inputBorder,
           focusedBorder: inputBorder,
@@ -84,16 +85,17 @@ class _TextFieldInputWidgetState extends State<TextFieldInputWidget> {
           hintStyle: appStyle(14, kGrayLight, FontWeight.normal),
           suffixIcon: widget.isPass
               ? IconButton(
-            icon: Icon(
-              _obscureText ? Icons.visibility_off : Icons.visibility,
-              color: Colors.grey,
-            ),
-            onPressed: () {
-              setState(() {
-                _obscureText = !_obscureText; // Toggle password visibility
-              });
-            },
-          )
+                  icon: Icon(
+                    _obscureText ? Icons.visibility_off : Icons.visibility,
+                    color: Colors.grey,
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _obscureText =
+                          !_obscureText; // Toggle password visibility
+                    });
+                  },
+                )
               : widget.suffixIconWidget,
         ),
         keyboardType: widget.textInputType,

@@ -72,6 +72,7 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
   double _totalAmount = 0.0;
   bool isAnonymous = true;
   bool isProfileComplete = false;
+  bool _isCheque = false;
 
   // Companies & Check Series state
   List<Map<String, dynamic>> _companies = [];
@@ -92,8 +93,10 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
   StreamSubscription? _fleetSharesSub;
 
   String get _effectiveUserId {
-    final rolesThatUseOwnerId = ['SubOwner', 'Manager', 'Accountant'];
-    return rolesThatUseOwnerId.contains(role) ? _ownerId! : currentUId;
+    if (role != 'Owner' && (_ownerId ?? '').trim().isNotEmpty) {
+      return _ownerId!.trim();
+    }
+    return currentUId;
   }
 
   // Edit Check variables
@@ -706,7 +709,9 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.SizedBox(height: 6),
+                  pw.SizedBox(
+                      height:
+                          30), // Increased by another 12px (from 18 to 30) to push content down
                   // Date row
                   pw.Row(
                     children: [
@@ -2108,7 +2113,7 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
                   DateFormat('MMM dd, yyyy').format(check['date']),
                   style: appStyle(14, kGray, FontWeight.normal),
                 ),
-                if (role == "Owner" || role == "SubOwner") ...[
+                if (role == "Owner" || _isCheque) ...[
                   SizedBox(width: 8),
                   IconButton(
                     icon: Icon(Icons.edit, color: Colors.orange, size: 20),
@@ -2441,6 +2446,7 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
           isAnonymous = userData["isAnonymous"] ?? true;
           isProfileComplete = userData["isProfileComplete"] ?? false;
           _ownerId = userData["createdBy"]?.toString() ?? currentUId;
+          _isCheque = role == "Owner" ? true : (userData["isCheque"] == true);
         });
       } else {
         setState(() {
@@ -3483,7 +3489,31 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
                 ),
               ],
       ),
-      body: Stack(
+      body: (!_isLoading && role != "Owner" && !_isCheque)
+          ? Center(
+              child: Padding(
+                padding: EdgeInsets.all(24.w),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.lock_outline_rounded,
+                        size: 54.sp, color: kGray),
+                    SizedBox(height: 12.h),
+                    Text(
+                      "Access Restricted",
+                      style: appStyle(16, kDark, FontWeight.bold),
+                    ),
+                    SizedBox(height: 6.h),
+                    Text(
+                      "You do not have permission to access Manage Checks.",
+                      textAlign: TextAlign.center,
+                      style: appStyle(13, kGray, FontWeight.normal),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : Stack(
         children: [
           SingleChildScrollView(
             child: Padding(
@@ -3491,7 +3521,7 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (role == "Owner" || role == "SubOwner") ...[
+                  if (role == "Owner" || _isCheque) ...[
                     CustomButton(
                       text: "Write Check",
                       onPress: _showAddCheckDialog,
