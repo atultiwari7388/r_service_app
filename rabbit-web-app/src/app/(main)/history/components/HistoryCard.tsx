@@ -1,4 +1,5 @@
 import { HistoryItem } from "@/types/types";
+import { formatAddress } from "@/utils/formatAddress";
 import { Avatar } from "@nextui-org/react";
 import React from "react";
 
@@ -32,7 +33,9 @@ const HistoryCard: React.FC<HistoryCardProps> = ({ items }) => {
         />
         <div>
           <p className="text-lg font-bold">{items.userName}</p>
-          <p className="text-sm text-gray-500">{items.userDeliveryAddress}</p>
+          <p className="text-sm text-gray-500">
+            {formatAddress(items.userDeliveryAddress)}
+          </p>
         </div>
       </div>
 

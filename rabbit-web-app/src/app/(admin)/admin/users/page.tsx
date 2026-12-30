@@ -5,6 +5,7 @@ import Link from "next/link";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { ProfileValues } from "@/types/types";
+import { formatAddress, formatCity, formatState } from "@/utils/formatAddress";
 import {
   Users,
   Search,
@@ -453,12 +454,17 @@ export default function AdminUsersPage() {
                           <div className="flex items-center gap-1">
                             <MapPin className="w-3 h-3 text-gray-400 shrink-0" />
                             <span>
-                              {[u.city, u.state].filter(Boolean).join(", ")}
+                              {[formatCity(u.city), formatState(u.state)]
+                                .filter(Boolean)
+                                .join(", ")}
                             </span>
                           </div>
                         ) : u.address ? (
-                          <span className="truncate max-w-[150px] block" title={u.address}>
-                            {u.address}
+                          <span
+                            className="truncate max-w-[150px] block"
+                            title={formatAddress(u.address)}
+                          >
+                            {formatAddress(u.address)}
                           </span>
                         ) : (
                           <span className="text-gray-400">-</span>

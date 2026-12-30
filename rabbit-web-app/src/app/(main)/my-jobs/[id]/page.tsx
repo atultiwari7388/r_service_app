@@ -34,6 +34,7 @@ import toast from "react-hot-toast";
 import RequestAcceptHistoryCard, {
   CompletionMetrics,
 } from "@/components/RequestAcceptHistoryCard";
+import { formatAddress } from "@/utils/formatAddress";
 
 export default function JobIdDetails({
   params,
@@ -728,7 +729,9 @@ export default function JobIdDetails({
               )}
               <p>
                 Location:{" "}
-                <span className="font-semibold">{jobDetails.userDeliveryAddress}</span>
+                <span className="font-semibold">
+                  {formatAddress(jobDetails.userDeliveryAddress)}
+                </span>
               </p>
             </div>
           </div>

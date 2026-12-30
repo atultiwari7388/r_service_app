@@ -7,6 +7,12 @@ import { doc, getDoc, collection, getDocs, query, where } from "firebase/firesto
 import { db } from "@/lib/firebase";
 import { ProfileValues } from "@/types/types";
 import {
+  formatAddress,
+  formatCity,
+  formatState,
+  formatCountry,
+} from "@/utils/formatAddress";
+import {
   ArrowLeft,
   User as UserIcon,
   Mail,
@@ -404,23 +410,33 @@ export default function AdminUserDetailsPage() {
             <div className="space-y-3 text-xs">
               <div className="flex justify-between py-1 border-b border-gray-50">
                 <span className="text-gray-500 font-medium">Street Address</span>
-                <span className="font-semibold text-gray-900 text-right max-w-xs">{user.address || "-"}</span>
+                <span className="font-semibold text-gray-900 text-right max-w-xs">
+                  {formatAddress(user.address) || "-"}
+                </span>
               </div>
               <div className="flex justify-between py-1 border-b border-gray-50">
                 <span className="text-gray-500 font-medium">City</span>
-                <span className="font-semibold text-gray-900">{user.city || "-"}</span>
+                <span className="font-semibold text-gray-900">
+                  {formatCity(user.city) || "-"}
+                </span>
               </div>
               <div className="flex justify-between py-1 border-b border-gray-50">
                 <span className="text-gray-500 font-medium">State</span>
-                <span className="font-semibold text-gray-900">{user.state || "-"}</span>
+                <span className="font-semibold text-gray-900">
+                  {formatState(user.state) || "-"}
+                </span>
               </div>
               <div className="flex justify-between py-1 border-b border-gray-50">
                 <span className="text-gray-500 font-medium">Country</span>
-                <span className="font-semibold text-gray-900">{user.country || "-"}</span>
+                <span className="font-semibold text-gray-900">
+                  {formatCountry(user.country) || "-"}
+                </span>
               </div>
               <div className="flex justify-between py-1 border-b border-gray-50">
                 <span className="text-gray-500 font-medium">Last Known Address</span>
-                <span className="font-semibold text-gray-900 text-right max-w-xs">{user.lastAddress || "-"}</span>
+                <span className="font-semibold text-gray-900 text-right max-w-xs">
+                  {formatAddress(user.lastAddress) || "-"}
+                </span>
               </div>
               <div className="flex justify-between py-1 border-b border-gray-50">
                 <span className="text-gray-500 font-medium">Location Set Status</span>

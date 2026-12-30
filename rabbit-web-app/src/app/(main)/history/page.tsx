@@ -20,6 +20,7 @@ import { QueryDocumentSnapshot, DocumentData } from "firebase/firestore";
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import HistoryCard from "./components/HistoryCard";
+import { formatAddress } from "@/utils/formatAddress";
 import { HashLoader } from "react-spinners";
 import { GlobalToastError } from "@/utils/globalErrorToast";
 import { Dialog } from "@headlessui/react";
@@ -254,8 +255,8 @@ export default function HistoryPage(): JSX.Element {
                     {item.nearByDistance} miles
                   </td>
                   <td className="px-4 py-2 border-b">{item.userName}</td>
-                  <td className="px-4 py-2 border-b">
-                    {item.userDeliveryAddress}
+                  <td className="px-4 py-3 border-b text-left max-w-[260px]">
+                    {formatAddress(item.userDeliveryAddress)}
                   </td>
                   <td className="px-4 py-2 border-b">{item.selectedService}</td>
                   <td className="px-4 py-2 border-b">{item.vehicleNumber}</td>
@@ -275,43 +276,49 @@ export default function HistoryPage(): JSX.Element {
                       <span className="text-yellow-500">In Progress</span>
                     )}
                   </td>
-                  <td className="px-2 py-2 border-b flex gap-3 justify-center">
-                    {item.status === 5 && (
-                      <button
-                        onClick={() => openRatingDialog(item)}
-                        className="bg-gradient-to-r from-[#F96176] to-[#eb4d64] text-white py-2 px-2 rounded-lg hover:from-[#eb4d64] hover:to-[#F96176] transform hover:scale-105 transition-all duration-200 shadow-md hover:shadow-lg flex items-center gap-2"
+                  <td className="px-4 py-3 border-b">
+                    <div className="flex items-center justify-center gap-2 whitespace-nowrap">
+                      {item.status === 5 && (
+                        <button
+                          onClick={() => openRatingDialog(item)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer shadow-xs ${
+                            item.reviewSubmitted
+                              ? "bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100"
+                              : "bg-[#F96176] hover:bg-[#e04b60] text-white"
+                          }`}
+                        >
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            className="h-3.5 w-3.5 shrink-0"
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                          >
+                            <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                          </svg>
+                          {item.reviewSubmitted ? "Edit Rating" : "Rate Now"}
+                        </button>
+                      )}
+
+                      <Link
+                        href={`/my-jobs/${item.id.replace("#", "")}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition-colors shadow-xs"
                       >
                         <svg
                           xmlns="http://www.w3.org/2000/svg"
-                          className="h-5 w-5"
+                          className="h-3.5 w-3.5 shrink-0"
                           viewBox="0 0 20 20"
                           fill="currentColor"
                         >
-                          <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                          <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
+                          <path
+                            fillRule="evenodd"
+                            d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z"
+                            clipRule="evenodd"
+                          />
                         </svg>
-                        {item.reviewSubmitted ? "Edit Rating" : "Rate Now"}
-                      </button>
-                    )}
-
-                    <Link
-                      href={`/my-jobs/${item.id.replace("#", "")}`}
-                      className="bg-gradient-to-r from-[#F96176] to-[#eb4d64] text-white py-2 px-2 rounded-lg hover:from-[#eb4d64] hover:to-[#F96176] transform hover:scale-105 transition-all duration-200 shadow-md hover:shadow-lg flex items-center gap-2"
-                    >
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        className="h-5 w-5"
-                        viewBox="0 0 20 20"
-                        fill="currentColor"
-                      >
-                        <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
-                        <path
-                          fillRule="evenodd"
-                          d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                      View
-                    </Link>
+                        View
+                      </Link>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -327,9 +334,33 @@ export default function HistoryPage(): JSX.Element {
       </div>
 
       {/* Card Layout for mobile screens */}
-      <div className="lg:hidden">
+      <div className="lg:hidden space-y-4">
         {historyItems.length > 0 ? (
-          historyItems.map((item) => <HistoryCard key={item.id} items={item} />)
+          historyItems.map((item) => (
+            <div key={item.id} className="bg-white rounded-lg shadow border border-gray-100 p-4">
+              <HistoryCard items={item} />
+              <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
+                {item.status === 5 && (
+                  <button
+                    onClick={() => openRatingDialog(item)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      item.reviewSubmitted
+                        ? "bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100"
+                        : "bg-[#F96176] hover:bg-[#e04b60] text-white"
+                    }`}
+                  >
+                    {item.reviewSubmitted ? "Edit Rating" : "Rate Now"}
+                  </button>
+                )}
+                <Link
+                  href={`/my-jobs/${item.id.replace("#", "")}`}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition-colors"
+                >
+                  View
+                </Link>
+              </div>
+            </div>
+          ))
         ) : (
           <p>No history items found.</p>
         )}

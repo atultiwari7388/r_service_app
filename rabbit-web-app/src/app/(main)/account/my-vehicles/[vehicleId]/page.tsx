@@ -262,13 +262,27 @@ export default function MyVehicleDetailsScreen() {
     }
   }, [loading, vehicleData]);
 
+  const isDryVanVehicle = (v?: VehicleData | null): boolean => {
+    if (!v) return false;
+    const vType = (v.vehicleType || "").toLowerCase().trim();
+    const vCompany = (v.companyName || "").toUpperCase().trim();
+    const vEngine = (v.engineName || "").toUpperCase().trim();
+    return (
+      vCompany === "DRY VAN" ||
+      vEngine === "DRY VAN" ||
+      (vType === "trailer" && (vCompany === "DRY VAN" || vEngine === "DRY VAN"))
+    );
+  };
+
+  const isDryVan = isDryVanVehicle(vehicleData);
+
   const handlePrint = async () => {
     const printContent = `
       <div style="padding: 20px; font-family: Arial, sans-serif;">
         <h1 style="text-align: center; margin-bottom: 20px;">Vehicle Details</h1>
         <table style="width: 100%; border-collapse: collapse;">
           <tr>
-            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">Company Name</td>
+            <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">Vehicle Make</td>
             <td style="padding: 8px; border: 1px solid #ddd;">${
               vehicleData?.companyName || ""
             }</td>
@@ -309,7 +323,9 @@ export default function MyVehicleDetailsScreen() {
               vehicleData?.year || ""
             }</td>
           </tr>
-          <tr>
+          ${
+            !isDryVan
+              ? `<tr>
             <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">${
               vehicleData?.vehicleType === "Trailer"
                 ? "Current Hours"
@@ -320,7 +336,9 @@ export default function MyVehicleDetailsScreen() {
                 ? vehicleData?.hoursReading
                 : vehicleData?.currentMiles) || ""
             }</td>
-          </tr>
+          </tr>`
+              : ""
+          }
         </table>
       </div>
     `;
@@ -1752,11 +1770,24 @@ export default function MyVehicleDetailsScreen() {
               </thead>
               <tbody>
                 {vehicleData?.services
-                  ?.filter(
-                    (service) =>
-                      service.defaultNotificationValue &&
-                      service.defaultNotificationValue !== 0
-                  )
+                  ?.filter((service) => {
+                    if (
+                      !service.defaultNotificationValue ||
+                      service.defaultNotificationValue === 0
+                    ) {
+                      return false;
+                    }
+                    // Dry Van trailers have no reefer/battery unit
+                    if (
+                      isDryVan &&
+                      (service.serviceName || "")
+                        .toLowerCase()
+                        .includes("battery")
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  })
                   .sort((a, b) => a.serviceName.localeCompare(b.serviceName))
                   .map((service, index) => (
                     <tr key={service.serviceId || index} className="border-b">
@@ -1813,16 +1844,10 @@ export default function MyVehicleDetailsScreen() {
 
       {/* Current Miles or Hours History Section */}
       {(() => {
-        const vType = (vehicleData?.vehicleType || "").toLowerCase();
-        const vCompany = (vehicleData?.companyName || "").toUpperCase().trim();
-        const vEngine = (vehicleData?.engineName || "").toUpperCase().trim();
-        const isDryVan =
-          vCompany === "DRY VAN" ||
-          vEngine === "DRY VAN" ||
-          (vType === "trailer" && (vCompany === "DRY VAN" || vEngine === "DRY VAN"));
         if (isDryVan) {
           return null;
         }
+        const vType = (vehicleData?.vehicleType || "").toLowerCase();
 
         const isTrailer = vType === "trailer";
         const isTruck = vType === "truck";

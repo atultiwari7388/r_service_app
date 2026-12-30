@@ -353,13 +353,20 @@ export default function ImportVehicle() {
   const calculateNextNotificationMiles = (
     currentMiles: number,
     vehicleType: string,
-    engineName: string
+    engineName: string,
+    companyName?: string
   ): NextNotificationMile[] => {
     const nextNotificationMiles: NextNotificationMile[] = [];
+    const isDryVan =
+      (companyName || "").toUpperCase().trim() === "DRY VAN" ||
+      engineName.toUpperCase().trim() === "DRY VAN";
 
     servicesData.forEach((service) => {
       if (service.vType === vehicleType) {
         const serviceName = service.sName;
+        if (isDryVan && (serviceName || "").toLowerCase().includes("battery")) {
+          return;
+        }
         const serviceId = service.sId || "";
         const subServices = service.subServices || [];
         const defaultValues = service.dValues || [];
@@ -599,7 +606,8 @@ export default function ImportVehicle() {
         ? parseInt(data.currentMiles || "0")
         : parseInt(data.hoursReading || "0"),
       vehicleType,
-      engineName
+      engineName,
+      companyName
     );
 
     const vehiclesRef = collection(db, "Users", effectiveUserId, "Vehicles");

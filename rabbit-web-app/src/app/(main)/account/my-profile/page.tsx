@@ -7,6 +7,12 @@ import { ProfileValues, VehicleTypes } from "@/types/types";
 import { GlobalToastError } from "@/utils/globalErrorToast";
 import { LoadingIndicator } from "@/utils/LoadinIndicator";
 import {
+  formatAddress,
+  formatCity,
+  formatState,
+  formatCountry,
+} from "@/utils/formatAddress";
+import {
   doc,
   onSnapshot,
   collection,
@@ -163,10 +169,10 @@ export default function MyProfile() {
       await updateDoc(userRef, {
         userName: editedData.userName,
         email: editedData.email,
-        address: editedData.address,
-        city: editedData.city,
-        state: editedData.state,
-        country: editedData.country,
+        address: formatAddress(editedData.address),
+        city: formatCity(editedData.city),
+        state: formatState(editedData.state),
+        country: formatCountry(editedData.country),
         vehicleRange: editedData.vehicleRange,
       });
       setIsEditing(false);
@@ -592,10 +598,22 @@ export default function MyProfile() {
                 <ProfileField label="Full Name" value={userData?.userName} />
                 <ProfileField label="Email" value={userData?.email} />
                 <ProfileField label="Phone" value={userData?.phoneNumber} />
-                <ProfileField label="Address" value={userData?.address} />
-                <ProfileField label="City" value={userData?.city} />
-                <ProfileField label="State" value={userData?.state} />
-                <ProfileField label="Country" value={userData?.country} />
+                <ProfileField
+                  label="Address"
+                  value={formatAddress(userData?.address)}
+                />
+                <ProfileField
+                  label="City"
+                  value={formatCity(userData?.city)}
+                />
+                <ProfileField
+                  label="State"
+                  value={formatState(userData?.state)}
+                />
+                <ProfileField
+                  label="Country"
+                  value={formatCountry(userData?.country)}
+                />
                 <ProfileField
                   label="Vehicle Range"
                   value={userData?.vehicleRange}

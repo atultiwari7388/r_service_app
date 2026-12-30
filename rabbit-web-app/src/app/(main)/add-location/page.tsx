@@ -28,6 +28,7 @@ import {
 import { auth, db } from "@/lib/firebase";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContexts";
+import { formatAddress } from "@/utils/formatAddress";
 
 const libraries: ["places"] = ["places"];
 
@@ -173,7 +174,7 @@ function AddLocationContent() {
         const geocoder = new window.google.maps.Geocoder();
         const response = await geocoder.geocode({ location: { lat, lng } });
         if (response.results && response.results.length > 0) {
-          const address = response.results[0].formatted_address;
+          const address = formatAddress(response.results[0].formatted_address);
           setSelectedLocation(address);
           setSearchInput(address);
           return address;
@@ -196,7 +197,7 @@ function AddLocationContent() {
           data.countryName,
         ].filter(Boolean);
         if (parts.length > 0) {
-          const address = parts.join(", ");
+          const address = formatAddress(parts.join(", "));
           setSelectedLocation(address);
           setSearchInput(address);
           return address;
@@ -220,10 +221,11 @@ function AddLocationContent() {
         const ipRes = await detectLocationFromIP();
         if (ipRes) {
           const ipPos = { lat: ipRes.lat, lng: ipRes.lng };
+          const formattedIpAddress = formatAddress(ipRes.address);
           setMapCenter(ipPos);
           setMarkerPosition(ipPos);
-          setSelectedLocation(ipRes.address);
-          setSearchInput(ipRes.address);
+          setSelectedLocation(formattedIpAddress);
+          setSearchInput(formattedIpAddress);
         }
         return;
       }
@@ -340,7 +342,9 @@ function AddLocationContent() {
         if (response.results && response.results[0]) {
           const loc = response.results[0].geometry.location;
           const coords = { lat: loc.lat(), lng: loc.lng() };
-          const formatted = response.results[0].formatted_address || term;
+          const formatted = formatAddress(
+            response.results[0].formatted_address || term
+          );
           setMarkerPosition(coords);
           setSelectedLocation(formatted);
           setSearchInput(formatted);
@@ -357,7 +361,9 @@ function AddLocationContent() {
     }
 
     // Direct fallback
-    setSelectedLocation(term);
+    const formattedTerm = formatAddress(term);
+    setSelectedLocation(formattedTerm);
+    setSearchInput(formattedTerm);
     toast.success("Location set manually.");
   };
 
@@ -367,7 +373,7 @@ function AddLocationContent() {
       return;
     }
 
-    const finalAddress = selectedLocation || searchInput.trim();
+    const finalAddress = formatAddress(selectedLocation || searchInput.trim());
     const finalCoords = markerPosition || mapCenter;
 
     if (!finalAddress) {

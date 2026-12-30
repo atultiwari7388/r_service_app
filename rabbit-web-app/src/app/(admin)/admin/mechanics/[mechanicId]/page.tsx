@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { formatAddress, formatCity, formatState } from "@/utils/formatAddress";
 import {
   ArrowLeft,
   Wrench,
@@ -298,12 +299,16 @@ export default function AdminMechanicDetailsPage() {
           <div className="space-y-3 text-xs">
             <div className="flex justify-between py-1 border-b border-gray-50">
               <span className="text-gray-500 font-medium">Address</span>
-              <span className="font-semibold text-gray-900 text-right max-w-xs">{mechanic.address || "-"}</span>
+              <span className="font-semibold text-gray-900 text-right max-w-xs">
+                {formatAddress(mechanic.address) || "-"}
+              </span>
             </div>
             <div className="flex justify-between py-1 border-b border-gray-50">
               <span className="text-gray-500 font-medium">City / State</span>
               <span className="font-semibold text-gray-900">
-                {[mechanic.city, mechanic.state].filter(Boolean).join(", ") || "-"}
+                {[formatCity(mechanic.city), formatState(mechanic.state)]
+                  .filter(Boolean)
+                  .join(", ") || "-"}
               </span>
             </div>
             {lat !== undefined && lng !== undefined && (

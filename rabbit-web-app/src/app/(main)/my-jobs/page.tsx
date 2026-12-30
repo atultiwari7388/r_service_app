@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { HashLoader } from "react-spinners";
 import HistoryCard from "../history/components/HistoryCard";
+import { formatAddress } from "@/utils/formatAddress";
 // import { GlobalToastError } from "@/utils/globalErrorToast";
 import Link from "next/link";
 import {
@@ -298,7 +299,7 @@ export default function MyJobsPage() {
                   </td>
                   <td className="px-4 py-2 border-b">{item.userName}</td>
                   <td className="px-4 py-2 border-b">
-                    {item.userDeliveryAddress}
+                    {formatAddress(item.userDeliveryAddress)}
                   </td>
                   <td className="px-4 py-2 border-b">{item.selectedService}</td>
                   <td className="px-4 py-2 border-b">{item.vehicleNumber}</td>

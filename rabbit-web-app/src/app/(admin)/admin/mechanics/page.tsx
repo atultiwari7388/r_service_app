@@ -4,6 +4,7 @@ import React, { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { formatAddress, formatCity, formatState } from "@/utils/formatAddress";
 import {
   Wrench,
   Search,
@@ -398,11 +399,18 @@ export default function AdminMechanicsPage() {
                         {m.city || m.state ? (
                           <div className="flex items-center gap-1">
                             <MapPin className="w-3 h-3 text-gray-400 shrink-0" />
-                            <span>{[m.city, m.state].filter(Boolean).join(", ")}</span>
+                            <span>
+                              {[formatCity(m.city), formatState(m.state)]
+                                .filter(Boolean)
+                                .join(", ")}
+                            </span>
                           </div>
                         ) : m.address ? (
-                          <span className="truncate max-w-[160px] block" title={m.address}>
-                            {m.address}
+                          <span
+                            className="truncate max-w-[160px] block"
+                            title={formatAddress(m.address)}
+                          >
+                            {formatAddress(m.address)}
                           </span>
                         ) : (
                           <span className="text-gray-400">-</span>

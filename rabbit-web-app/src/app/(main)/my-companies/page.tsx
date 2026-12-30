@@ -33,6 +33,13 @@ import {
 } from "react-icons/fa";
 import { CompanyType } from "@/types/types";
 import {
+  formatAddress,
+  formatCity,
+  formatState,
+  formatCountry,
+  composeFormattedAddress,
+} from "@/utils/formatAddress";
+import {
   SUPPORTED_COUNTRIES,
   COUNTRY_REGISTRATION_FIELDS,
   normalizeCountry,
@@ -558,10 +565,12 @@ export default function MyCompaniesPage() {
   }) => {
     setFormData((prev) => ({
       ...prev,
-      address: details.address || prev.address,
-      city: details.city || prev.city,
-      state: details.state || prev.state,
-      country: details.country ? normalizeCountry(details.country) : prev.country || "USA",
+      address: details.address ? formatAddress(details.address) : prev.address,
+      city: details.city ? formatCity(details.city) : prev.city,
+      state: details.state ? formatState(details.state) : prev.state,
+      country: details.country
+        ? formatCountry(normalizeCountry(details.country))
+        : prev.country || "USA",
       postalCode: details.postalCode || prev.postalCode,
     }));
   };
@@ -622,6 +631,11 @@ export default function MyCompaniesPage() {
         await batch.commit();
       }
 
+      const formattedAddress = formatAddress(formData.address);
+      const formattedCity = formatCity(formData.city);
+      const formattedState = formatState(formData.state);
+      const formattedCountry = formatCountry(formData.country);
+
       const payload = {
         companyName: formData.companyName.trim(),
         dot: formData.dot.trim(),
@@ -635,10 +649,10 @@ export default function MyCompaniesPage() {
         voln: formData.voln.trim(),
         abn: formData.abn.trim(),
         hva: formData.hva.trim(),
-        address: formData.address.trim(),
-        city: formData.city.trim(),
-        state: formData.state.trim(),
-        country: formData.country.trim(),
+        address: formattedAddress,
+        city: formattedCity,
+        state: formattedState,
+        country: formattedCountry,
         postalCode: (formData.postalCode || "").trim(),
         isDefault: makeDefault,
         isActive: formData.isActive,
@@ -674,10 +688,10 @@ export default function MyCompaniesPage() {
           voln: formData.voln.trim(),
           abn: formData.abn.trim(),
           hva: formData.hva.trim(),
-          address: formData.address.trim(),
-          city: formData.city.trim(),
-          state: formData.state.trim(),
-          country: formData.country.trim(),
+          address: formattedAddress,
+          city: formattedCity,
+          state: formattedState,
+          country: formattedCountry,
           postalCode: (formData.postalCode || "").trim(),
           updated_at: new Date(),
         });
@@ -853,13 +867,12 @@ export default function MyCompaniesPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {sortedCompanies.map((company) => {
-            const addressParts = [
-              company.address,
-              company.city,
-              company.state,
-              company.country,
-            ].filter(Boolean);
-            const fullAddress = addressParts.join(", ");
+            const fullAddress = composeFormattedAddress({
+              address: company.address,
+              city: company.city,
+              state: company.state,
+              country: company.country,
+            });
 
             const vehicleCount =
               vehicleCountByCompanyId[company.id] ??
@@ -1200,7 +1213,14 @@ export default function MyCompaniesPage() {
                     name="city"
                     value={formData.city}
                     onChange={handleFormChange}
-                    placeholder="Dallas"
+                    onBlur={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        address: formatAddress(prev.address),
+                        city: formatCity(prev.city),
+                      }))
+                    }
+                    placeholder="Fresno"
                     className="w-full px-3.5 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F96176] focus:border-transparent bg-gray-50"
                     required
                   />
@@ -1215,7 +1235,13 @@ export default function MyCompaniesPage() {
                     name="state"
                     value={formData.state}
                     onChange={handleFormChange}
-                    placeholder="TX"
+                    onBlur={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        state: formatState(prev.state),
+                      }))
+                    }
+                    placeholder="CA"
                     className="w-full px-3.5 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F96176] focus:border-transparent bg-gray-50"
                     required
                   />

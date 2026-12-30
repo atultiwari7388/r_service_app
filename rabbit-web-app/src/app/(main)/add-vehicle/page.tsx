@@ -298,9 +298,16 @@ export default function AddVehiclePage() {
     const nextNotificationMiles: Service[] = [];
     const currentMiles = parseInt(currentReading) || 0;
 
+    const isDryVan =
+      selectedCompany.toUpperCase().trim() === "DRY VAN" ||
+      selectedEngineName.toUpperCase().trim() === "DRY VAN";
+
     for (const service of servicesData) {
       if (service.vType === selectedVehicleType) {
         const serName = service.sName;
+        if (isDryVan && (serName || "").toLowerCase().includes("battery")) {
+          continue;
+        }
         const serId = service.sId || "";
         const serviceName = service.sName;
         const subServices = service.subServices || [];

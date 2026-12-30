@@ -31,6 +31,7 @@ import {
 import Link from "next/link";
 import { generateOrderId } from "@/utils/generateOrderId";
 import { LoadingIndicator } from "@/utils/LoadinIndicator";
+import { formatAddress } from "@/utils/formatAddress";
 import PopupModal from "@/components/PopupModal";
 import {
   FaAndroid,
@@ -1013,7 +1014,7 @@ const BookingSection: React.FC = () => {
           location: { lat, lng },
         });
         if (response.results && response.results.length > 0) {
-          return response.results[0].formatted_address;
+          return formatAddress(response.results[0].formatted_address);
         }
       } catch (gErr) {
         console.warn("Google Geocoder reverse geocode warning:", gErr);
@@ -1035,7 +1036,7 @@ const BookingSection: React.FC = () => {
           data.countryName || data.countryCode,
         ].filter(Boolean);
         if (parts.length > 0) {
-          return parts.join(", ");
+          return formatAddress(parts.join(", "));
         }
       }
     } catch (bdErr) {
@@ -1049,7 +1050,7 @@ const BookingSection: React.FC = () => {
       );
       const data = await res.json();
       if (data && data.display_name) {
-        return data.display_name;
+        return formatAddress(data.display_name);
       }
     } catch (nomErr) {
       console.warn("Nominatim reverse geocode warning:", nomErr);
@@ -1458,7 +1459,7 @@ const BookingSection: React.FC = () => {
         description: description,
         vehicleNumber: `${finalVehicleNumber} (${finalCompanyName})`,
         userPhoneNumber: phoneToUse,
-        userDeliveryAddress: guestAddress,
+        userDeliveryAddress: formatAddress(guestAddress),
         userLat: finalLat,
         userLong: finalLng,
         isImageSelected: Boolean(imageUrls.length > 0),
@@ -1610,7 +1611,7 @@ const BookingSection: React.FC = () => {
           description: description,
           vehicleNumber: cleanVehicleNumber,
           userPhoneNumber: userData.phoneNumber,
-          userDeliveryAddress: selectedLocation,
+          userDeliveryAddress: formatAddress(selectedLocation),
           userLat: selectedLocationData.location.latitude,
           userLong: selectedLocationData.location.longitude,
           isImageSelected: Boolean(imageUrls.length > 0),
@@ -2088,7 +2089,7 @@ const BookingSection: React.FC = () => {
                           <option value="">Select Your Location</option>
                           {location.map((loc, index) => (
                             <option key={index} value={loc.address}>
-                              {loc.address}
+                              {formatAddress(loc.address)}
                             </option>
                           ))}
                         </select>
@@ -2129,7 +2130,7 @@ const BookingSection: React.FC = () => {
                       <div className="text-xs text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200 flex items-center gap-1.5 font-medium min-w-0 max-w-full overflow-hidden">
                         <span className="shrink-0 font-bold">✓ Location:</span>
                         <span className="truncate min-w-0 flex-1">
-                          {selectedLocation}
+                          {formatAddress(selectedLocation)}
                         </span>
                       </div>
                     )}
