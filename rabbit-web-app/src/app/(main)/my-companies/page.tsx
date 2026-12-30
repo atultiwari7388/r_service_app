@@ -292,7 +292,11 @@ const initialFormData: CompanyFormData = {
 };
 
 export default function MyCompaniesPage() {
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const [companies, setCompanies] = useState<CompanyType[]>([]);
   const [loading, setLoading] = useState(true);
   const [effectiveUserId, setEffectiveUserId] = useState<string>("");
@@ -330,10 +334,16 @@ export default function MyCompaniesPage() {
     return () => window.removeEventListener("click", handleOutsideClick);
   }, []);
 
-  // Determine effectiveUserId
+  // Determine effectiveUserId immediately from AuthContext when available
   useEffect(() => {
     if (!user?.uid) {
       setLoading(false);
+      return;
+    }
+
+    if (authUserData) {
+      setUserRole(authUserData.role || "");
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
       return;
     }
 
@@ -344,7 +354,7 @@ export default function MyCompaniesPage() {
           const data = userDoc.data();
           const role = data.role || "";
           setUserRole(role);
-          if ((role === "SubOwner" || role === "Manager" || role === "Accountant") && data.createdBy) {
+          if (role !== "Owner" && data.createdBy) {
             setEffectiveUserId(data.createdBy);
           } else {
             setEffectiveUserId(user.uid);
@@ -359,7 +369,7 @@ export default function MyCompaniesPage() {
     };
 
     resolveEffectiveUser();
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   // Real-time listener for companies & vehicles
   useEffect(() => {

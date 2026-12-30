@@ -55,7 +55,11 @@ export default function MyVehiclesPage() {
     string | null
   >(null);
   const [loading, setLoading] = useState(true);
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const [showPopup, setShowPopup] = useState(false);
   const [userData, setUserData] = useState<UserData | null>(null);
   const [role, setRole] = useState("");
@@ -125,98 +129,109 @@ export default function MyVehiclesPage() {
   }, [sortedVehicles, loading]);
 
   useEffect(() => {
-    if (!user) {
+    if (!user?.uid) {
       setLoading(false);
       return;
     }
 
     let unsubscribeVehicles: (() => void) | undefined;
     let unsubscribeAssignedVehicles: (() => void) | undefined;
+    let unsubscribeUser: (() => void) | undefined;
 
-    // First: Fetch user data to determine role and effectiveUserId
-    const userUnsubscribe = onSnapshot(
-      doc(db, "Users", user.uid),
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data() as UserData;
-          setUserData(data);
-          const currentRole = data.role || "";
-          setRole(currentRole);
+    const startListeners = (
+      currentRole: string,
+      calculatedEffectiveUserId: string
+    ) => {
+      if (unsubscribeVehicles) unsubscribeVehicles();
+      if (unsubscribeAssignedVehicles) unsubscribeAssignedVehicles();
 
-          // Determine effectiveUserId based on role
-          const calculatedEffectiveUserId =
-            currentRole && currentRole !== "Owner" && data.createdBy
-              ? data.createdBy
-              : user.uid;
-
-          setEffectiveUserId(calculatedEffectiveUserId);
-
-          if (unsubscribeVehicles) unsubscribeVehicles();
-          if (unsubscribeAssignedVehicles) unsubscribeAssignedVehicles();
-
-          // Second: Now fetch master vehicles using the effectiveUserId
-          const vehiclesRef = collection(
-            db,
-            "Users",
-            calculatedEffectiveUserId,
-            "Vehicles"
-          );
-          unsubscribeVehicles = onSnapshot(
-            vehiclesRef,
-            (snapshot) => {
-              const vehiclesData: Vehicle[] = [];
-              snapshot.forEach((d) => {
-                vehiclesData.push({ id: d.id, ...d.data() } as Vehicle);
-              });
-              setMasterVehicles(vehiclesData);
-              setLoading(false);
-            },
-            (error) => {
-              console.error("Error fetching vehicles: ", error);
-              setLoading(false);
-            }
-          );
-
-          // Third: If team member has their own assigned vehicles collection
-          if (
-            currentRole &&
-            currentRole !== "Owner" &&
-            user.uid !== calculatedEffectiveUserId
-          ) {
-            const assignedRef = collection(db, "Users", user.uid, "Vehicles");
-            unsubscribeAssignedVehicles = onSnapshot(
-              assignedRef,
-              (snapshot) => {
-                const assignedData: Vehicle[] = [];
-                snapshot.forEach((d) => {
-                  assignedData.push({ id: d.id, ...d.data() } as Vehicle);
-                });
-                setAssignedVehicles(assignedData);
-              },
-              (error) => {
-                console.error("Error fetching assigned vehicles: ", error);
-              }
-            );
-          } else {
-            setAssignedVehicles([]);
-          }
-        } else {
+      const vehiclesRef = collection(
+        db,
+        "Users",
+        calculatedEffectiveUserId,
+        "Vehicles"
+      );
+      unsubscribeVehicles = onSnapshot(
+        vehiclesRef,
+        (snapshot) => {
+          const vehiclesData: Vehicle[] = [];
+          snapshot.forEach((d) => {
+            vehiclesData.push({ id: d.id, ...d.data() } as Vehicle);
+          });
+          setMasterVehicles(vehiclesData);
+          setLoading(false);
+        },
+        (error) => {
+          console.error("Error fetching vehicles: ", error);
           setLoading(false);
         }
-      },
-      (error) => {
-        console.error("Error fetching user data: ", error);
-        setLoading(false);
-      }
-    );
+      );
 
-    // Return cleanup function for all listeners
+      if (
+        currentRole &&
+        currentRole !== "Owner" &&
+        user.uid !== calculatedEffectiveUserId
+      ) {
+        const assignedRef = collection(db, "Users", user.uid, "Vehicles");
+        unsubscribeAssignedVehicles = onSnapshot(
+          assignedRef,
+          (snapshot) => {
+            const assignedData: Vehicle[] = [];
+            snapshot.forEach((d) => {
+              assignedData.push({ id: d.id, ...d.data() } as Vehicle);
+            });
+            setAssignedVehicles(assignedData);
+          },
+          (error) => {
+            console.error("Error fetching assigned vehicles: ", error);
+          }
+        );
+      } else {
+        setAssignedVehicles([]);
+      }
+    };
+
+    if (authUserData) {
+      const currentRole = authUserData.role || "";
+      const calculatedEffectiveUserId = authEffectiveOwnerId || user.uid;
+      setUserData(authUserData as UserData);
+      setRole(currentRole);
+      setEffectiveUserId(calculatedEffectiveUserId);
+      startListeners(currentRole, calculatedEffectiveUserId);
+    } else {
+      unsubscribeUser = onSnapshot(
+        doc(db, "Users", user.uid),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            const data = docSnap.data() as UserData;
+            setUserData(data);
+            const currentRole = data.role || "";
+            setRole(currentRole);
+
+            const calculatedEffectiveUserId =
+              currentRole && currentRole !== "Owner" && data.createdBy
+                ? data.createdBy
+                : user.uid;
+
+            setEffectiveUserId(calculatedEffectiveUserId);
+            startListeners(currentRole, calculatedEffectiveUserId);
+          } else {
+            setLoading(false);
+          }
+        },
+        (error) => {
+          console.error("Error fetching user data: ", error);
+          setLoading(false);
+        }
+      );
+    }
+
     return () => {
-      userUnsubscribe();
+      if (unsubscribeUser) unsubscribeUser();
       if (unsubscribeVehicles) unsubscribeVehicles();
       if (unsubscribeAssignedVehicles) unsubscribeAssignedVehicles();
     };
-  }, [user]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   const handleRedirect = ({ path }: RedirectProps): void => {
     setShowPopup(false);

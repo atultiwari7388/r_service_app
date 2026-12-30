@@ -47,13 +47,19 @@
 
 // 4_december_3:40
 import type { Metadata } from "next";
+import dynamic from "next/dynamic";
 
 import ServiceComponent from "./components/ServiceComponent";
 import AboutSection from "./components/AboutComp";
 import BookingSection from "./components/BookService";
-import TestimonialsList from "./components/TestimonalList";
-import CustomCarousel from "./components/CustomCarosuel";
 import WhyTrenoops from "./components/WhyTrenoops";
+
+const TestimonialsList = dynamic(() => import("./components/TestimonalList"), {
+  loading: () => <div className="h-48" />,
+});
+const CustomCarousel = dynamic(() => import("./components/CustomCarosuel"), {
+  loading: () => <div className="h-64" />,
+});
 
 // export const metadata: Metadata = {
 //   title: "Fleet Management Software for Trucking | TrenoOps",

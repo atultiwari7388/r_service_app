@@ -1001,7 +1001,11 @@ export default function RecordsPage() {
   const [highlightedRecordId, setHighlightedRecordId] = useState<string | null>(
     null
   );
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const [effectiveUserId, setEffectiveUserId] = useState("");
   const [userRole, setUserRole] = useState("");
 
@@ -1236,6 +1240,15 @@ export default function RecordsPage() {
   useEffect(() => {
     if (!user?.uid) return;
 
+    if (authUserData) {
+      const typedData = authUserData as unknown as ProfileValues;
+      setUserData(typedData);
+      setUserRole(typedData.role || "");
+      setRole(typedData.role || "");
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
+      return;
+    }
+
     const fetchEffectiveUserData = async () => {
       try {
         const userDoc = await getDoc(doc(db, "Users", user.uid));
@@ -1245,16 +1258,10 @@ export default function RecordsPage() {
           setUserRole(userData.role || "");
           setRole(userData.role || "");
 
-          // Determine effectiveUserId based on role
           if (userData.role !== "Owner" && userData.createdBy) {
             setEffectiveUserId(userData.createdBy);
-            console.log(
-              "Team member detected, using effectiveUserId:",
-              userData.createdBy
-            );
           } else {
             setEffectiveUserId(user.uid);
-            console.log("Regular user, using own uid:", user.uid);
           }
         }
       } catch (error) {
@@ -1263,7 +1270,7 @@ export default function RecordsPage() {
     };
 
     fetchEffectiveUserData();
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   // const fetchVehicles = async () => {
   //   if (!effectiveUserId) return;

@@ -49,7 +49,11 @@ interface TeamMember {
 }
 
 export default function ManageTeam(): JSX.Element {
-  const { user: authUser } = useAuth() || { user: null };
+  const {
+    user: authUser,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const [currentUserId, setCurrentUserId] = useState("");
   const [role, setRole] = useState("");
   const [ownerId, setOwnerId] = useState("");
@@ -77,11 +81,21 @@ export default function ManageTeam(): JSX.Element {
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  // Step 1: Fetch user data and determine effectiveUserId
+  // Step 1: Derive effectiveUserId immediately from AuthContext (fallback to getDoc only if missing)
   useEffect(() => {
-    const fetchUserData = async () => {
-      if (!authUser) return;
+    if (!authUser) return;
 
+    if (authUserData) {
+      const userRole = authUserData.role || "";
+      const createdBy = authUserData.createdBy || "";
+      setCurrentUserId(authUser.uid);
+      setRole(userRole);
+      setOwnerId(createdBy);
+      setEffectiveUserId(authEffectiveOwnerId || authUser.uid);
+      return;
+    }
+
+    const fetchUserData = async () => {
       try {
         setLoading(true);
         setErrorMessage("");
@@ -101,15 +115,10 @@ export default function ManageTeam(): JSX.Element {
         setRole(userRole);
         setOwnerId(createdBy);
 
-        const isSubOwner = ["subowner", "coowner", "co-owner"].includes(userRole.toLowerCase());
-        const isStaff = userRole === "Manager" || userRole === "Accountant";
-
-        if ((isSubOwner || isStaff) && createdBy) {
+        if (userRole !== "Owner" && createdBy) {
           setEffectiveUserId(createdBy);
-          console.log("SubOwner/Staff detected, using effectiveUserId:", createdBy);
         } else {
           setEffectiveUserId(authUser.uid);
-          console.log("Owner or regular user, using own uid:", authUser.uid);
         }
       } catch (error) {
         console.error("Error fetching user data:", error);
@@ -119,7 +128,7 @@ export default function ManageTeam(): JSX.Element {
     };
 
     fetchUserData();
-  }, [authUser]);
+  }, [authUser, authUserData, authEffectiveOwnerId]);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -133,14 +142,25 @@ export default function ManageTeam(): JSX.Element {
         const isStaff = role === "Manager" || role === "Accountant";
         const isAssignedFilterRole = isSubOwner || isStaff;
 
-        // 1. Fetch current logged-in user's assigned vehicle keys (IDs and numbers)
         const myAssignedVehicleKeys = new Set<string>();
+        const vehiclesTargetUid = isAssignedFilterRole ? authUser.uid : effectiveUserId;
+
+        // 1 & 2. Fetch vehicles, team members, and optional current user doc in parallel
+        const [vehiclesSnap, teamSnapshot, fallbackUserDoc] = await Promise.all([
+          getDocs(collection(db, "Users", vehiclesTargetUid, "Vehicles")),
+          getDocs(
+            query(
+              collection(db, "Users"),
+              where("createdBy", "==", effectiveUserId)
+            )
+          ),
+          isAssignedFilterRole && !authUserData
+            ? getDoc(doc(db, "Users", authUser.uid))
+            : Promise.resolve(null),
+        ]);
 
         if (isAssignedFilterRole) {
-          const myVehiclesSnap = await getDocs(
-            collection(db, "Users", authUser.uid, "Vehicles")
-          );
-          myVehiclesSnap.docs.forEach((d) => {
+          vehiclesSnap.docs.forEach((d) => {
             const dId = d.id.trim().toLowerCase();
             if (dId) myAssignedVehicleKeys.add(dId);
 
@@ -152,101 +172,89 @@ export default function ManageTeam(): JSX.Element {
             if (vId) myAssignedVehicleKeys.add(vId);
           });
 
-          // Also check direct arrays on the logged-in user's doc
-          const currentUserDocSnap = await getDoc(doc(db, "Users", authUser.uid));
-          if (currentUserDocSnap.exists()) {
-            const curData = currentUserDocSnap.data() || {};
-            const directList = [
-              ...(Array.isArray(curData.assignVehicle) ? curData.assignVehicle : []),
-              ...(Array.isArray(curData.selectedVehicles) ? curData.selectedVehicles : []),
-              ...(Array.isArray(curData.assignedVehicles) ? curData.assignedVehicles : []),
-            ];
-            directList.forEach((v) => {
-              const s = (v || "").toString().trim().toLowerCase();
-              if (s) myAssignedVehicleKeys.add(s);
-            });
-          }
+          const curData: Record<string, any> =
+            (authUserData as unknown as Record<string, any>) ||
+            (fallbackUserDoc?.exists() ? fallbackUserDoc.data() : {}) ||
+            {};
+          const directList = [
+            ...(Array.isArray(curData.assignVehicle) ? curData.assignVehicle : []),
+            ...(Array.isArray(curData.selectedVehicles) ? curData.selectedVehicles : []),
+            ...(Array.isArray(curData.assignedVehicles) ? curData.assignedVehicles : []),
+          ];
+          directList.forEach((v) => {
+            const s = (v || "").toString().trim().toLowerCase();
+            if (s) myAssignedVehicleKeys.add(s);
+          });
 
           setCurrentUserVehicleIds(Array.from(myAssignedVehicleKeys));
         } else {
-          // Master Owner: fetch own vehicles
-          const ownerVehiclesSnap = await getDocs(
-            collection(db, "Users", effectiveUserId, "Vehicles")
-          );
-          const ownerVehicleIds = ownerVehiclesSnap.docs.map((doc) => doc.id);
-          setCurrentUserVehicleIds(ownerVehicleIds);
+          setCurrentUserVehicleIds(vehiclesSnap.docs.map((d) => d.id));
         }
 
-        // 2. Fetch team members under effective owner
-        const teamSnapshot = await getDocs(
-          query(
-            collection(db, "Users"),
-            where("createdBy", "==", effectiveUserId)
-          )
+        // 3. Filter eligible members first, then fetch all member Vehicles subcollections in parallel
+        const eligibleDocs = teamSnapshot.docs.filter((member) => {
+          const memberRole = member.data().role || "";
+          return member.id !== authUser.uid && memberRole !== "Owner";
+        });
+
+        const resolvedMembers = await Promise.all(
+          eligibleDocs.map(async (member): Promise<TeamMember | null> => {
+            const memberData = member.data();
+            const memberId = member.id;
+            const memberRole = memberData.role || "";
+
+            const vehicleSnapshot = await getDocs(
+              collection(db, "Users", memberId, "Vehicles")
+            );
+            const memberVehicles = vehicleSnapshot.docs.map((doc) => ({
+              id: doc.id,
+              companyName: doc.data().companyName || "No Company",
+              vehicleNumber: doc.data().vehicleNumber || "No Number",
+            }));
+
+            if (isAssignedFilterRole) {
+              const memberDirectVehicles = [
+                ...(Array.isArray(memberData.assignVehicle) ? memberData.assignVehicle : []),
+                ...(Array.isArray(memberData.selectedVehicles) ? memberData.selectedVehicles : []),
+                ...(Array.isArray(memberData.assignedVehicles) ? memberData.assignedVehicles : []),
+              ].map((v) => (v || "").toString().trim().toLowerCase());
+
+              const sharesVehicle =
+                memberVehicles.some((v) => {
+                  const vId = (v.id || "").trim().toLowerCase();
+                  const vNum = (v.vehicleNumber || "").trim().toLowerCase();
+                  return (
+                    (vId && myAssignedVehicleKeys.has(vId)) ||
+                    (vNum && myAssignedVehicleKeys.has(vNum))
+                  );
+                }) ||
+                memberDirectVehicles.some((v) => v && myAssignedVehicleKeys.has(v));
+
+              if (!sharesVehicle) return null;
+            }
+
+            return {
+              uid: memberId,
+              userName: memberData.userName || "No Name",
+              email: memberData.email || "No Email",
+              phoneNumber: (memberData.phoneNumber || "")
+                .toString()
+                .replace(/^\+1\s*/, "")
+                .replace(/^\+/, "")
+                .trim(),
+              role: memberRole,
+              active: memberData.active || false,
+              profilePicture: memberData.profilePicture || "/default-avatar.png",
+              createdBy: memberData.createdBy || "",
+              vehicles: memberVehicles,
+              perMileCharge: memberData.perMileCharge || "0",
+            };
+          })
         );
 
-        const membersWithVehicles: TeamMember[] = [];
-
-        for (const member of teamSnapshot.docs) {
-          const memberData = member.data();
-          const memberId = member.id;
-          const memberRole = memberData.role || "";
-
-          // Skip the current logged-in user
-          if (memberId === authUser.uid) continue;
-
-          // Skip Owner
-          if (memberRole === "Owner") continue;
-
-          // Fetch member's vehicles
-          const vehicleSnapshot = await getDocs(
-            collection(db, "Users", memberId, "Vehicles")
-          );
-          const memberVehicles = vehicleSnapshot.docs.map((doc) => ({
-            id: doc.id,
-            companyName: doc.data().companyName || "No Company",
-            vehicleNumber: doc.data().vehicleNumber || "No Number",
-          }));
-
-          // For SubOwner or Staff, only show members who share assigned vehicles
-          if (isAssignedFilterRole) {
-            const memberDirectVehicles = [
-              ...(Array.isArray(memberData.assignVehicle) ? memberData.assignVehicle : []),
-              ...(Array.isArray(memberData.selectedVehicles) ? memberData.selectedVehicles : []),
-              ...(Array.isArray(memberData.assignedVehicles) ? memberData.assignedVehicles : []),
-            ].map((v) => (v || "").toString().trim().toLowerCase());
-
-            const sharesVehicle =
-              memberVehicles.some((v) => {
-                const vId = (v.id || "").trim().toLowerCase();
-                const vNum = (v.vehicleNumber || "").trim().toLowerCase();
-                return (
-                  (vId && myAssignedVehicleKeys.has(vId)) ||
-                  (vNum && myAssignedVehicleKeys.has(vNum))
-                );
-              }) ||
-              memberDirectVehicles.some((v) => v && myAssignedVehicleKeys.has(v));
-
-            if (!sharesVehicle) continue;
-          }
-
-          membersWithVehicles.push({
-            uid: memberId,
-            userName: memberData.userName || "No Name",
-            email: memberData.email || "No Email",
-            phoneNumber: (memberData.phoneNumber || "")
-              .toString()
-              .replace(/^\+1\s*/, "")
-              .replace(/^\+/, "")
-              .trim(),
-            role: memberRole,
-            active: memberData.active || false,
-            profilePicture: memberData.profilePicture || "/default-avatar.png",
-            createdBy: memberData.createdBy || "",
-            vehicles: memberVehicles,
-            perMileCharge: memberData.perMileCharge || "0",
-          });
-        }
+        const membersWithVehicles = resolvedMembers.filter(
+          (m): m is TeamMember => m !== null
+        );
 
         membersWithVehicles.sort((a, b) =>
           a.userName.toLowerCase().localeCompare(b.userName.toLowerCase())

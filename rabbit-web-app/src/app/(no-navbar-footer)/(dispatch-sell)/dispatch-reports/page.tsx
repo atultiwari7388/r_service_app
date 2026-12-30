@@ -130,7 +130,11 @@ type TimeframePreset =
 type TabType = "trucks" | "drivers" | "companies" | "all_loads";
 
 export default function DispatchReportsPage() {
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const [effectiveUserId, setEffectiveUserId] = useState<string>("");
   const [userRole, setUserRole] = useState<string>("");
   const [assignedVehicles, setAssignedVehicles] = useState<
@@ -160,9 +164,15 @@ export default function DispatchReportsPage() {
   const [sortField, setSortField] = useState<string>("earnings");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
 
-  // Determine effectiveUserId and userRole
+  // Determine effectiveUserId and userRole immediately from AuthContext when available
   useEffect(() => {
     if (!user?.uid) return;
+
+    if (authUserData) {
+      setUserRole(authUserData.role || "");
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
+      return;
+    }
 
     const resolveUser = async () => {
       try {
@@ -171,7 +181,7 @@ export default function DispatchReportsPage() {
           const userData = userDoc.data();
           const role = userData.role || "";
           setUserRole(role);
-          if (role === "SubOwner" && userData.createdBy) {
+          if (role !== "Owner" && userData.createdBy) {
             setEffectiveUserId(userData.createdBy);
           } else {
             setEffectiveUserId(user.uid);
@@ -185,7 +195,7 @@ export default function DispatchReportsPage() {
     };
 
     resolveUser();
-  }, [user]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   // Fetch assigned vehicles for SubOwner
   useEffect(() => {
@@ -221,13 +231,21 @@ export default function DispatchReportsPage() {
     setLoading(true);
 
     try {
-      // 1. Fetch Loads
-      const loadsSnap = await getDocs(
-        query(
-          collection(db, "dispatch_loads"),
-          where("effectiveUserId", "==", effectiveUserId)
-        )
-      );
+      // 1. Fetch Loads, owner's direct Vehicles, and my_companies all in parallel
+      const [loadsSnap, ownerVehiclesSnap, compSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, "dispatch_loads"),
+            where("effectiveUserId", "==", effectiveUserId)
+          )
+        ),
+        getDocs(collection(db, "Users", effectiveUserId, "Vehicles")).catch(
+          () => null
+        ),
+        getDocs(collection(db, "Users", effectiveUserId, "my_companies")).catch(
+          () => null
+        ),
+      ]);
 
       const rawDocs = (
         loadsSnap.docs.map((d) => ({
@@ -241,59 +259,8 @@ export default function DispatchReportsPage() {
       const vehicleMap: Record<string, string> = {};
       const companiesSet = new Set<string>();
 
-      // Unique driver IDs
-      const uniqueDriverIds = Array.from(
-        new Set(
-          rawDocs
-            .map((r) => r.driverId || "")
-            .filter((id) => typeof id === "string" && id.trim().length > 0)
-        )
-      );
-
-      await Promise.all(
-        uniqueDriverIds.map(async (driverId) => {
-          try {
-            const driverSnap = await getDoc(doc(db, "Users", driverId));
-            if (driverSnap.exists()) {
-              const dData = driverSnap.data();
-              driverMap[driverId] = (
-                dData.userName ||
-                dData.email ||
-                driverId
-              ).trim();
-            } else {
-              driverMap[driverId] = driverId;
-            }
-
-            const vSnap = await getDocs(
-              collection(db, "Users", driverId, "Vehicles")
-            );
-            vSnap.docs.forEach((vDoc) => {
-              const vData = vDoc.data();
-              const vNum = (vData.vehicleNumber || "").trim();
-              const cName = (vData.companyName || "").trim();
-              const myComp = (vData.myCompany || "").trim();
-              if (myComp) companiesSet.add(myComp);
-
-              const lentOutTag = vData.isAssignedToOther ? " [Lent Out]" : "";
-              if (vNum && cName) {
-                vehicleMap[vDoc.id] = `${vNum} (${cName})${
-                  myComp ? ` - ${myComp}` : ""
-                }${lentOutTag}`;
-              } else if (vNum) {
-                vehicleMap[vDoc.id] = `${vNum}${lentOutTag}`;
-              }
-            });
-          } catch (_) {}
-        })
-      );
-
-      // Also fetch owner's direct vehicles
-      try {
-        const ownerVehiclesSnap = await getDocs(
-          collection(db, "Users", effectiveUserId, "Vehicles")
-        );
-        ownerVehiclesSnap.docs.forEach((vDoc) => {
+      const addVehiclesToMap = (vDocs: typeof ownerVehiclesSnap extends null ? never : any) => {
+        vDocs?.docs.forEach((vDoc: any) => {
           const vData = vDoc.data();
           const vNum = (vData.vehicleNumber || "").trim();
           const cName = (vData.companyName || "").trim();
@@ -309,19 +276,47 @@ export default function DispatchReportsPage() {
             vehicleMap[vDoc.id] = `${vNum}${lentOutTag}`;
           }
         });
-      } catch (_) {}
+      };
 
-      // Also check user's my_companies
-      try {
-        const compSnap = await getDocs(
-          collection(db, "Users", effectiveUserId, "my_companies")
-        );
-        compSnap.docs.forEach((cDoc) => {
-          const cData = cDoc.data();
-          const cName = (cData.companyName || cData.name || "").trim();
-          if (cName) companiesSet.add(cName);
-        });
-      } catch (_) {}
+      addVehiclesToMap(ownerVehiclesSnap);
+      compSnap?.docs.forEach((cDoc) => {
+        const cData = cDoc.data();
+        const cName = (cData.companyName || cData.name || "").trim();
+        if (cName) companiesSet.add(cName);
+      });
+
+      // Unique driver IDs
+      const uniqueDriverIds = Array.from(
+        new Set(
+          rawDocs
+            .map((r) => r.driverId || "")
+            .filter((id) => typeof id === "string" && id.trim().length > 0)
+        )
+      );
+
+      await Promise.all(
+        uniqueDriverIds.map(async (driverId) => {
+          try {
+            const [driverSnap, vSnap] = await Promise.all([
+              getDoc(doc(db, "Users", driverId)),
+              driverId !== effectiveUserId
+                ? getDocs(collection(db, "Users", driverId, "Vehicles"))
+                : Promise.resolve(null),
+            ]);
+            if (driverSnap.exists()) {
+              const dData = driverSnap.data();
+              driverMap[driverId] = (
+                dData.userName ||
+                dData.email ||
+                driverId
+              ).trim();
+            } else {
+              driverMap[driverId] = driverId;
+            }
+            addVehiclesToMap(vSnap);
+          } catch (_) {}
+        })
+      );
 
       // Normalize Loads
       const normalized: NormalizedLoad[] = rawDocs.map((record) => {

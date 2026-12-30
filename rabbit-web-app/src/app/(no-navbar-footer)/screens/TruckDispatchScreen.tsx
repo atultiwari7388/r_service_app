@@ -214,7 +214,11 @@ export default function TruckDispatchScreen({
 }: {
   onMenuClick: () => void;
 }) {
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const router = useRouter();
   const [activeTab, setActiveTab] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -415,12 +419,17 @@ export default function TruckDispatchScreen({
 
     setIsFetchingLoads(true);
     try {
-      const loadsSnap = await getDocs(
-        query(
-          collection(db, "dispatch_loads"),
-          where("effectiveUserId", "==", effectiveUserId)
-        )
-      );
+      const [loadsSnap, ownerVehiclesSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, "dispatch_loads"),
+            where("effectiveUserId", "==", effectiveUserId)
+          )
+        ),
+        getDocs(collection(db, "Users", effectiveUserId, "Vehicles")).catch(
+          () => null
+        ),
+      ]);
 
       const rawRecords = loadsSnap.docs
         .map(
@@ -445,54 +454,8 @@ export default function TruckDispatchScreen({
       const driverMap: Record<string, string> = {};
       const vehicleMap: Record<string, string> = {};
 
-      await Promise.all(
-        uniqueDriverIds.map(async (driverId) => {
-          const driverSnap = await getDoc(doc(db, "Users", driverId));
-          if (driverSnap.exists()) {
-            const driverData = driverSnap.data() as DriverRecord;
-            const driverName = (
-              driverData.userName ||
-              driverData.email ||
-              driverId
-            ).trim();
-            driverMap[driverId] = driverName || driverId;
-          } else {
-            driverMap[driverId] = driverId;
-          }
-
-          const vehiclesSnap = await getDocs(
-            collection(db, "Users", driverId, "Vehicles")
-          );
-
-          vehiclesSnap.docs.forEach((vehicleDoc) => {
-            const vehicleData = vehicleDoc.data() as VehicleRecord;
-            const vehicleNumber = (vehicleData.vehicleNumber || "").trim();
-            const companyName = (vehicleData.companyName || "").trim();
-            const myCompany = (vehicleData.myCompany || "").trim();
-
-            if (vehicleNumber && companyName) {
-              vehicleMap[vehicleDoc.id] = `${vehicleNumber} (${companyName})${
-                myCompany ? ` (${myCompany})` : ""
-              }`;
-            } else if (vehicleNumber) {
-              vehicleMap[vehicleDoc.id] = `${vehicleNumber}${
-                myCompany ? ` (${myCompany})` : ""
-              }`;
-            } else if (companyName) {
-              vehicleMap[vehicleDoc.id] = `${companyName}${
-                myCompany ? ` (${myCompany})` : ""
-              }`;
-            }
-          });
-        })
-      );
-
-      // Also fetch owner's direct vehicles
-      try {
-        const ownerVehiclesSnap = await getDocs(
-          collection(db, "Users", effectiveUserId, "Vehicles")
-        );
-        ownerVehiclesSnap.docs.forEach((vehicleDoc) => {
+      const addVehicles = (snap: typeof ownerVehiclesSnap) => {
+        snap?.docs.forEach((vehicleDoc) => {
           const vehicleData = vehicleDoc.data() as VehicleRecord;
           const vehicleNumber = (vehicleData.vehicleNumber || "").trim();
           const companyName = (vehicleData.companyName || "").trim();
@@ -512,9 +475,36 @@ export default function TruckDispatchScreen({
             }`;
           }
         });
-      } catch (err) {
-        console.error("Error loading owner vehicles in dispatch screen:", err);
-      }
+      };
+
+      addVehicles(ownerVehiclesSnap);
+
+      await Promise.all(
+        uniqueDriverIds.map(async (driverId) => {
+          const [driverSnap, vehiclesSnap] = await Promise.all([
+            getDoc(doc(db, "Users", driverId)),
+            driverId !== effectiveUserId
+              ? getDocs(collection(db, "Users", driverId, "Vehicles")).catch(
+                  () => null
+                )
+              : Promise.resolve(null),
+          ]);
+
+          if (driverSnap.exists()) {
+            const driverData = driverSnap.data() as DriverRecord;
+            const driverName = (
+              driverData.userName ||
+              driverData.email ||
+              driverId
+            ).trim();
+            driverMap[driverId] = driverName || driverId;
+          } else {
+            driverMap[driverId] = driverId;
+          }
+
+          addVehicles(vehiclesSnap);
+        })
+      );
 
       const normalized = rawRecords.map((record) => {
         const pickups = record.pickups || [];
@@ -591,8 +581,43 @@ export default function TruckDispatchScreen({
       return;
     }
 
+    if (authUserData) {
+      const role = authUserData.role || "";
+      setUserRole(role);
+      const targetUserId = authEffectiveOwnerId || user.uid;
+      setEffectiveUserId(targetUserId);
+      setCompanyOrUserName(
+        (
+          ((authUserData as unknown as Record<string, any>)?.companyName as string) ||
+          authUserData.userName ||
+          ""
+        ).trim()
+      );
+      setIsResolvingUser(false);
+
+      if (role === "SubOwner" && authUserData.createdBy) {
+        getDoc(doc(db, "Users", authUserData.createdBy))
+          .then((ownerDoc) => {
+            if (ownerDoc.exists()) {
+              const ownerData = ownerDoc.data() as {
+                companyName?: string;
+                userName?: string;
+              };
+              const ownerName = (
+                ownerData.companyName ||
+                ownerData.userName ||
+                ""
+              ).trim();
+              if (ownerName) setCompanyOrUserName(ownerName);
+            }
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+
     resolveEffectiveUserId(user.uid);
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   useEffect(() => {
     fetchLoads();

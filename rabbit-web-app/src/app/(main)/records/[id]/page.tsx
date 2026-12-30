@@ -79,7 +79,11 @@ export default function RecordsDetailsPage({
   const router = useRouter();
 
   const [record, setRecord] = useState<ServiceRecord | null>(null);
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const printRef = useRef<HTMLDivElement>(null);
   const [isImageModalOpen, setIsImageModalOpen] = useState(false);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
@@ -96,9 +100,15 @@ export default function RecordsDetailsPage({
   const [userRole, setUserRole] = useState(""); // Add user role state
   const [loading, setLoading] = useState(true); // Add loading state
 
-  // Fetch user data and determine effectiveUserId
+  // Resolve effectiveUserId immediately from AuthContext when available
   useEffect(() => {
     if (!user?.uid) return;
+
+    if (authUserData) {
+      setUserRole(authUserData.role || "");
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
+      return;
+    }
 
     const fetchUserData = async () => {
       try {
@@ -107,16 +117,10 @@ export default function RecordsDetailsPage({
           const userData = userDoc.data();
           setUserRole(userData.role || "");
 
-          // Determine effectiveUserId based on role
           if (userData.role !== "Owner" && userData.createdBy) {
             setEffectiveUserId(userData.createdBy);
-            console.log(
-              "Team member detected, using effectiveUserId:",
-              userData.createdBy
-            );
           } else {
             setEffectiveUserId(user.uid);
-            console.log("Regular user, using own uid:", user.uid);
           }
         }
       } catch (error) {
@@ -127,7 +131,7 @@ export default function RecordsDetailsPage({
     };
 
     fetchUserData();
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   // Update the records useEffect to use effectiveUserId
   useEffect(() => {

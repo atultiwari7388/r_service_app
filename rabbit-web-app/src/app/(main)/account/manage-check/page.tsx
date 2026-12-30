@@ -626,66 +626,60 @@ function ManageCheckScreenContent() {
         );
       }
 
-      const teamSnapshot = await getDocs(teamQuery);
-      const members: Member[] = [];
+      const [teamSnapshot, ownerDocSnap] = await Promise.all([
+        getDocs(teamQuery),
+        getDoc(doc(db, "Users", effectiveUserId)).catch(() => null),
+      ]);
 
-      for (const memberDoc of teamSnapshot.docs) {
-        const memberData = memberDoc.data();
-        const memberId = memberData.uid;
+      const members: Member[] = await Promise.all(
+        teamSnapshot.docs.map(async (memberDoc): Promise<Member> => {
+          const memberData = memberDoc.data();
+          const memberId = memberData.uid;
 
-        const vehiclesQuery = query(
-          collection(db, "Users", memberId, "Vehicles")
-        );
-        const vehiclesSnapshot = await getDocs(vehiclesQuery);
-
-        const vehicles = vehiclesSnapshot.docs
-          .map((vehicleDoc) => ({
-            companyName: vehicleDoc.data().companyName || "No Company",
-            vehicleNumber: vehicleDoc.data().vehicleNumber || "No Number",
-          }))
-          .sort((a, b) =>
-            a.vehicleNumber
-              .toLowerCase()
-              .localeCompare(b.vehicleNumber.toLowerCase())
+          const vehiclesSnapshot = await getDocs(
+            query(collection(db, "Users", memberId, "Vehicles"))
           );
 
-        members.push({
-          name: memberData.userName || "No Name",
-          email: memberData.email || "No Email",
-          isActive: memberData.active || false,
-          memberId: memberId,
-          ownerId: memberData.createdBy,
-          vehicles: vehicles,
-          perMileCharge: memberData.perMileCharge || 0,
-          role: memberData.role || "",
-        });
-      }
+          const vehicles = vehiclesSnapshot.docs
+            .map((vehicleDoc) => ({
+              companyName: vehicleDoc.data().companyName || "No Company",
+              vehicleNumber: vehicleDoc.data().vehicleNumber || "No Number",
+            }))
+            .sort((a, b) =>
+              a.vehicleNumber
+                .toLowerCase()
+                .localeCompare(b.vehicleNumber.toLowerCase())
+            );
+
+          return {
+            name: memberData.userName || "No Name",
+            email: memberData.email || "No Email",
+            isActive: memberData.active || false,
+            memberId: memberId,
+            ownerId: memberData.createdBy,
+            vehicles: vehicles,
+            perMileCharge: memberData.perMileCharge || 0,
+            role: memberData.role || "",
+          };
+        })
+      );
 
       // Include the Owner in members list so Owner can be selected for checks
-      try {
-        const ownerDocRef = doc(db, "Users", effectiveUserId);
-        const ownerDocSnap = await getDoc(ownerDocRef);
-        if (ownerDocSnap.exists()) {
-          const oData = ownerDocSnap.data();
-          const ownerName = oData.userName || oData.name || "Owner";
-          if (!members.some((m) => m.memberId === effectiveUserId)) {
-            members.push({
-              name: ownerName,
-              email: oData.email || "",
-              isActive: true,
-              memberId: effectiveUserId,
-              ownerId: effectiveUserId,
-              vehicles: [],
-              perMileCharge: oData.perMileCharge || 0,
-              role: "Owner",
-            });
-          }
+      if (ownerDocSnap && ownerDocSnap.exists()) {
+        const oData = ownerDocSnap.data();
+        const ownerName = oData.userName || oData.name || "Owner";
+        if (!members.some((m) => m.memberId === effectiveUserId)) {
+          members.push({
+            name: ownerName,
+            email: oData.email || "",
+            isActive: true,
+            memberId: effectiveUserId,
+            ownerId: effectiveUserId,
+            vehicles: [],
+            perMileCharge: oData.perMileCharge || 0,
+            role: "Owner",
+          });
         }
-      } catch (ownerError) {
-        console.error(
-          "Error fetching owner in fetchTeamMembersWithVehicles:",
-          ownerError
-        );
       }
 
       console.log(`${showAddDetail}`);

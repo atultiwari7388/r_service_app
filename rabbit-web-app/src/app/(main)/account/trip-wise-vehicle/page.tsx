@@ -57,32 +57,37 @@ const getStringFromTripStatus = (status: number): string => {
 };
 
 export default function TripWiseVehicleScreen() {
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const [effectiveUserId, setEffectiveUserId] = useState("");
   const [userData, setUserData] = useState<UserData | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Fetch user data and determine effectiveUserId
+  // Derive user data and effectiveUserId immediately from AuthContext when available
   useEffect(() => {
-    const fetchUserDataAndDetermineEffectiveUserId = async () => {
-      if (!user?.uid) return;
+    if (!user?.uid) return;
 
+    if (authUserData) {
+      setUserData(authUserData as unknown as UserData);
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
+      setLoading(false);
+      return;
+    }
+
+    const fetchUserDataAndDetermineEffectiveUserId = async () => {
       try {
         const userDoc = await getDoc(doc(db, "Users", user.uid));
         if (userDoc.exists()) {
           const data = userDoc.data() as UserData;
           setUserData(data);
 
-          // Determine effectiveUserId based on role
-          if (data.role === "SubOwner" && data.createdBy) {
+          if (data.role !== "Owner" && data.createdBy) {
             setEffectiveUserId(data.createdBy);
-            console.log(
-              "SubOwner detected, using effectiveUserId:",
-              data.createdBy
-            );
           } else {
             setEffectiveUserId(user.uid);
-            console.log("Regular user, using own uid:", user.uid);
           }
         }
       } catch (error) {
@@ -93,7 +98,7 @@ export default function TripWiseVehicleScreen() {
     };
 
     fetchUserDataAndDetermineEffectiveUserId();
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   if (!user) {
     return <div>Please log in to view this page.</div>;
@@ -180,20 +185,30 @@ function AssignTripScreen({
         setLoading(true);
         const vehicleTrips: Record<string, Trip> = {};
 
-        // First get the effective user's name
-        const effectiveUserDoc = await getDoc(
-          doc(db, "Users", effectiveUserId)
-        );
-        const effectiveUserName = effectiveUserDoc.data()?.userName as string;
-
-        // Fetch effective user's trips
+        // Fetch effective user doc, effective user trips, and team members list in parallel
+        const canQueryTeam =
+          currentUserRole === "Owner" || currentUserRole === "SubOwner";
         const effectiveUserTripsQuery = query(
           collection(db, "Users", effectiveUserId, "trips"),
           where("tripStatus", "==", 1)
         );
-        const effectiveUserTripsSnapshot = await getDocs(
-          effectiveUserTripsQuery
+        const teamMembersQuery = query(
+          collection(db, "Users"),
+          where("createdBy", "==", effectiveUserId),
+          where("isTeamMember", "==", true)
         );
+
+        const [
+          effectiveUserDoc,
+          effectiveUserTripsSnapshot,
+          teamMembersSnapshot,
+        ] = await Promise.all([
+          getDoc(doc(db, "Users", effectiveUserId)),
+          getDocs(effectiveUserTripsQuery),
+          canQueryTeam ? getDocs(teamMembersQuery) : Promise.resolve(null),
+        ]);
+
+        const effectiveUserName = (effectiveUserDoc.data()?.userName || "") as string;
 
         effectiveUserTripsSnapshot.forEach((tripDoc) => {
           const tripData = tripDoc.data();
@@ -211,38 +226,33 @@ function AssignTripScreen({
           };
         });
 
-        // Fetch team members' trips (only if effective user is Owner)
-        if (currentUserRole === "Owner" || currentUserRole === "SubOwner") {
-          const teamMembersQuery = query(
-            collection(db, "Users"),
-            where("createdBy", "==", effectiveUserId),
-            where("isTeamMember", "==", true)
+        // Fetch all team members' trips in parallel (userName already exists on userDoc)
+        if (teamMembersSnapshot && !teamMembersSnapshot.empty) {
+          const driverTripResults = await Promise.all(
+            teamMembersSnapshot.docs.map(async (userDoc) => {
+              const driverName = (userDoc.data()?.userName || "") as string;
+              const driverTripsSnapshot = await getDocs(
+                query(
+                  collection(db, "Users", userDoc.id, "trips"),
+                  where("tripStatus", "==", 1)
+                )
+              );
+              return { driverName, driverTripsSnapshot };
+            })
           );
-          const teamMembersSnapshot = await getDocs(teamMembersQuery);
 
-          for (const userDoc of teamMembersSnapshot.docs) {
-            const driverTripsQuery = query(
-              collection(db, "Users", userDoc.id, "trips"),
-              where("tripStatus", "==", 1)
-            );
-            const driverTripsSnapshot = await getDocs(driverTripsQuery);
-
-            const driverDoc = await getDoc(doc(db, "Users", userDoc.id));
-            const driverName = driverDoc.data()?.userName as string;
-
-            for (const tripDoc of driverTripsSnapshot.docs) {
+          driverTripResults.forEach(({ driverName, driverTripsSnapshot }) => {
+            driverTripsSnapshot.forEach((tripDoc) => {
               const tripData = tripDoc.data();
               const vehicleNumber = tripData.vehicleNumber as string;
 
               if (vehicleTrips[vehicleNumber]) {
-                // If vehicle already has a trip, add driver name if not already present
                 if (
                   !vehicleTrips[vehicleNumber].driverNames.includes(driverName)
                 ) {
                   vehicleTrips[vehicleNumber].driverNames.push(driverName);
                 }
               } else {
-                // New vehicle trip
                 vehicleTrips[vehicleNumber] = {
                   companyName: tripData.companyName,
                   vehicleNumber,
@@ -255,8 +265,8 @@ function AssignTripScreen({
                   trailerCompanyName: tripData.trailerCompanyName,
                 };
               }
-            }
-          }
+            });
+          });
         }
 
         setTrips(
@@ -366,20 +376,30 @@ function NotAssignedTripScreen({
         setLoading(true);
         const uniqueVehicles: Record<string, Vehicle> = {};
 
-        // First get the effective user's name
-        const effectiveUserDoc = await getDoc(
-          doc(db, "Users", effectiveUserId)
-        );
-        const effectiveUserName = effectiveUserDoc.data()?.userName as string;
-
-        // Fetch effective user's vehicles
+        // Fetch effective user doc, effective user unassigned vehicles, and team members list in parallel
+        const canQueryTeam =
+          currentUserRole === "Owner" || currentUserRole === "SubOwner";
         const effectiveUserVehiclesQuery = query(
           collection(db, "Users", effectiveUserId, "Vehicles"),
           where("tripAssign", "==", false)
         );
-        const effectiveUserVehiclesSnapshot = await getDocs(
-          effectiveUserVehiclesQuery
+        const teamMembersQuery = query(
+          collection(db, "Users"),
+          where("createdBy", "==", effectiveUserId),
+          where("isTeamMember", "==", true)
         );
+
+        const [
+          effectiveUserDoc,
+          effectiveUserVehiclesSnapshot,
+          teamMembersSnapshot,
+        ] = await Promise.all([
+          getDoc(doc(db, "Users", effectiveUserId)),
+          getDocs(effectiveUserVehiclesQuery),
+          canQueryTeam ? getDocs(teamMembersQuery) : Promise.resolve(null),
+        ]);
+
+        const effectiveUserName = (effectiveUserDoc.data()?.userName || "") as string;
 
         effectiveUserVehiclesSnapshot.forEach((vehicleDoc) => {
           const vehicleData = vehicleDoc.data();
@@ -390,38 +410,33 @@ function NotAssignedTripScreen({
           };
         });
 
-        // Fetch team members' vehicles (only if effective user is Owner)
-        if (currentUserRole === "Owner" || currentUserRole === "SubOwner") {
-          const teamMembersQuery = query(
-            collection(db, "Users"),
-            where("createdBy", "==", effectiveUserId),
-            where("isTeamMember", "==", true)
+        // Fetch all team members' unassigned vehicles in parallel (userName already in userDoc)
+        if (teamMembersSnapshot && !teamMembersSnapshot.empty) {
+          const teamVehicleResults = await Promise.all(
+            teamMembersSnapshot.docs.map(async (userDoc) => {
+              const driverName = (userDoc.data()?.userName || "") as string;
+              const teamVehiclesSnapshot = await getDocs(
+                query(
+                  collection(db, "Users", userDoc.id, "Vehicles"),
+                  where("tripAssign", "==", false)
+                )
+              );
+              return { driverName, teamVehiclesSnapshot };
+            })
           );
-          const teamMembersSnapshot = await getDocs(teamMembersQuery);
 
-          for (const userDoc of teamMembersSnapshot.docs) {
-            const driverDoc = await getDoc(doc(db, "Users", userDoc.id));
-            const driverName = driverDoc.data()?.userName as string;
-
-            const teamVehiclesQuery = query(
-              collection(db, "Users", userDoc.id, "Vehicles"),
-              where("tripAssign", "==", false)
-            );
-            const teamVehiclesSnapshot = await getDocs(teamVehiclesQuery);
-
+          teamVehicleResults.forEach(({ driverName, teamVehiclesSnapshot }) => {
             teamVehiclesSnapshot.forEach((vehicleDoc) => {
               const vehicleId = vehicleDoc.id;
               const vehicleData = vehicleDoc.data();
 
               if (uniqueVehicles[vehicleId]) {
-                // If vehicle exists, add driver name if not already present
                 if (
                   !uniqueVehicles[vehicleId].driverNames.includes(driverName)
                 ) {
                   uniqueVehicles[vehicleId].driverNames.push(driverName);
                 }
               } else {
-                // New vehicle
                 uniqueVehicles[vehicleId] = {
                   companyName: vehicleData.companyName,
                   vehicleNumber: vehicleData.vehicleNumber,
@@ -429,7 +444,7 @@ function NotAssignedTripScreen({
                 };
               }
             });
-          }
+          });
         }
 
         setVehicles(

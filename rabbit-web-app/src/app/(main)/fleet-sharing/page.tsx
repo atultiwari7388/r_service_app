@@ -321,6 +321,8 @@ function formatHistoryAction(action?: string): string {
 export default function FleetSharingPage() {
   const auth = useAuth();
   const user = auth?.user;
+  const authUserData = auth?.userData;
+  const authEffectiveOwnerId = auth?.effectiveOwnerId;
 
   // User Profile
   const [userRole, setUserRole] = useState<string>("");
@@ -391,10 +393,17 @@ export default function FleetSharingPage() {
   const [reqDescription, setReqDescription] = useState("");
 
   // ==========================================
-  // 1. Resolve Effective User & Profile
+  // 1. Resolve Effective User & Profile immediately from AuthContext when available
   // ==========================================
   useEffect(() => {
     if (!user?.uid) return;
+
+    if (authUserData) {
+      setUserRole(authUserData.role || "");
+      setUserProfile(authUserData);
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
+      return;
+    }
 
     const fetchUser = async () => {
       try {
@@ -421,7 +430,7 @@ export default function FleetSharingPage() {
     };
 
     fetchUser();
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   // ==========================================
   // 2. Realtime Listener: My Vehicles Fleet

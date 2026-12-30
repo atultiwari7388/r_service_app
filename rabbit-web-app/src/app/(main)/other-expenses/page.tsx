@@ -192,6 +192,8 @@ const formatPdfAmount = (val: number): string => {
 export default function OtherExpensesPage() {
   const auth = useAuth();
   const user = auth?.user;
+  const authUserData = auth?.userData;
+  const authEffectiveOwnerId = auth?.effectiveOwnerId;
   const [effectiveUserId, setEffectiveUserId] = useState<string>("");
   const [userData, setUserData] = useState<ProfileValues | null>(null);
 
@@ -260,9 +262,15 @@ export default function OtherExpensesPage() {
   // PDF Print Template Ref
   const pdfTemplateRef = useRef<HTMLDivElement>(null);
 
-  // 1. Fetch effective user ID & profile data
+  // 1. Resolve effective user ID & profile data immediately from AuthContext when available
   useEffect(() => {
     if (!user?.uid) return;
+
+    if (authUserData) {
+      setUserData(authUserData as unknown as ProfileValues);
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
+      return;
+    }
 
     const fetchEffectiveUserData = async () => {
       try {
@@ -290,7 +298,7 @@ export default function OtherExpensesPage() {
     };
 
     fetchEffectiveUserData();
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   const userRole = userData?.role || "";
   const isTeamMember =

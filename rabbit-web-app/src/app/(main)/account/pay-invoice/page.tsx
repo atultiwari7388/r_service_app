@@ -112,7 +112,11 @@ type PaymentMethodType =
   | "Other";
 
 function PayInvoiceContent() {
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const router = useRouter();
   const searchParams = useSearchParams();
   const preselectedRecordId = searchParams.get("recordId");
@@ -144,9 +148,18 @@ function PayInvoiceContent() {
   // Receipt Modal State
   const [viewingReceipt, setViewingReceipt] = useState<PaymentLedgerItem | null>(null);
 
-  // 1. Authenticate and resolve effectiveUserId (Owner vs Team Member)
+  // 1. Authenticate and resolve effectiveUserId immediately from AuthContext (fallback to snapshot if missing)
   useEffect(() => {
-    if (!user) {
+    if (!user?.uid) {
+      setIsAuthLoading(false);
+      return;
+    }
+
+    if (authUserData) {
+      setCurrentUserName(
+        authUserData.userName || (authUserData as any).name || "User"
+      );
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
       setIsAuthLoading(false);
       return;
     }
@@ -159,10 +172,7 @@ function PayInvoiceContent() {
           const userData = docSnap.data();
           setCurrentUserName(userData.userName || userData.name || "User");
 
-          if (
-            ["SubOwner", "Manager", "Accountant", "Driver"].includes(userData.role) &&
-            userData.createdBy
-          ) {
+          if (userData.role !== "Owner" && userData.createdBy) {
             setEffectiveUserId(userData.createdBy);
           } else {
             setEffectiveUserId(user.uid);
@@ -177,7 +187,7 @@ function PayInvoiceContent() {
     );
 
     return () => unsubscribe();
-  }, [user]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   // 2. Fetch DataServices records
   useEffect(() => {

@@ -31,16 +31,26 @@ const hasJobDetails = (item: HistoryItem) =>
   (item.mechanicsOffer || []).some((o) => o.status === JOB_STATUS.QUOTED);
 
 export default function MyJobsPage() {
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const [loading, setLoading] = useState(false);
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [distanceOptions, setDistanceOptions] = useState<number[]>([]);
   const [effectiveUserId, setEffectiveUserId] = useState("");
   const [userRole, setUserRole] = useState("");
 
-  // Fetch user data and determine effectiveUserId
+  // Derive user data and effectiveUserId immediately from AuthContext when available
   useEffect(() => {
     if (!user?.uid) return;
+
+    if (authUserData) {
+      setUserRole(authUserData.role || "");
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
+      return;
+    }
 
     const fetchUserData = async () => {
       try {
@@ -48,18 +58,11 @@ export default function MyJobsPage() {
         if (userDoc.exists()) {
           const userData = userDoc.data();
           setUserRole(userData.role || "");
-          console.log("User role:", userRole);
 
-          // Determine effectiveUserId based on role
-          if (userData.role === "SubOwner" && userData.createdBy) {
+          if (userData.role !== "Owner" && userData.createdBy) {
             setEffectiveUserId(userData.createdBy);
-            console.log(
-              "SubOwner detected, using effectiveUserId:",
-              userData.createdBy
-            );
           } else {
             setEffectiveUserId(user.uid);
-            console.log("Regular user, using own uid:", user.uid);
           }
         }
       } catch (error) {
@@ -68,7 +71,7 @@ export default function MyJobsPage() {
     };
 
     fetchUserData();
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   //handle distance change
   const handleDistanceChange = async (jobId: string, newDistance: number) => {

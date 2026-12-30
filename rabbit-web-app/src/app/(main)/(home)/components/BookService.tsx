@@ -281,6 +281,21 @@ interface GuestLocationSearchInputProps {
   isGoogleLoaded: boolean;
 }
 
+const GuestLocationPlacesWrapper: React.FC<{
+  value: string;
+  onChange: (val: string) => void;
+  onSelectPlace: (address: string, lat: number | null, lng: number | null) => void;
+  onDetectGps: () => void;
+  isDetectingGps: boolean;
+}> = (props) => {
+  const { isLoaded: isGoogleLoaded } = useLoadScript({
+    googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_API_KEY || "",
+    libraries: GOOGLE_LIBRARIES,
+  });
+
+  return <GuestLocationSearchInput {...props} isGoogleLoaded={isGoogleLoaded} />;
+};
+
 const GuestLocationSearchInput: React.FC<GuestLocationSearchInputProps> = ({
   value,
   onChange,
@@ -452,13 +467,13 @@ const GuestLocationSearchInput: React.FC<GuestLocationSearchInputProps> = ({
 };
 
 const BookingSection: React.FC = () => {
-  const { user } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+  } = useAuth() || { user: null };
   const router = useRouter();
-
-  const { isLoaded: isGoogleLoaded } = useLoadScript({
-    googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_API_KEY || "",
-    libraries: GOOGLE_LIBRARIES,
-  });
+  const [shouldLoadPlaces, setShouldLoadPlaces] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [services, setServices] = useState<ServiceType[]>(DEFAULT_SERVICES);
@@ -549,11 +564,24 @@ const BookingSection: React.FC = () => {
     return () => clearInterval(interval);
   }, [showOtpModal, otpTimer]);
 
-  // Fetch user data and determine effectiveUserId
+  // Fetch user data and determine effectiveUserId (reuse AuthContext first)
   useEffect(() => {
-    const fetchUserDataAndDetermineEffectiveUserId = async () => {
-      if (!user?.uid) return;
+    if (!user?.uid) {
+      setUserData(null);
+      setRole("");
+      setEffectiveUserId("");
+      return;
+    }
 
+    if (authUserData) {
+      const uData = authUserData as unknown as ProfileValues;
+      setUserData(uData);
+      setRole(uData.role || "");
+      setEffectiveUserId(authEffectiveOwnerId || user.uid);
+      return;
+    }
+
+    const fetchUserDataAndDetermineEffectiveUserId = async () => {
       try {
         const userDocRef = doc(db, "Users", user.uid);
         const userSnapshot = await getDoc(userDocRef);
@@ -563,7 +591,7 @@ const BookingSection: React.FC = () => {
           setUserData(uData);
           setRole(uData.role || "");
 
-          if (uData.role === "SubOwner" && uData.createdBy) {
+          if (uData.role !== "Owner" && uData.createdBy) {
             setEffectiveUserId(uData.createdBy);
           } else {
             setEffectiveUserId(user.uid);
@@ -575,7 +603,7 @@ const BookingSection: React.FC = () => {
     };
 
     fetchUserDataAndDetermineEffectiveUserId();
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   useEffect(() => {
     if (!userData) return;
@@ -588,8 +616,41 @@ const BookingSection: React.FC = () => {
     }));
   }, [userData]);
 
-  // Fetch dynamic metadata from Firestore (vehicleType, companyNameL, engineNameList, servicesList)
+  // Fetch dynamic metadata from Firestore with sessionStorage cache (15 min TTL)
   useEffect(() => {
+    const cacheKey = "rabbit_booking_metadata_v1";
+
+    const applyMetadata = (payload: {
+      types?: string[];
+      companies?: CompanyMetadataItem[];
+      engines?: EngineMetadataItem[];
+      services?: ServiceType[];
+    }) => {
+      if (payload.types && payload.types.length > 0) {
+        setVehicleTypes(payload.types);
+      }
+      if (payload.companies && payload.companies.length > 0) {
+        setAllCompaniesRaw(payload.companies);
+      }
+      if (payload.engines && payload.engines.length > 0) {
+        setAllEnginesRaw(payload.engines);
+      }
+      if (payload.services && payload.services.length > 0) {
+        setServices(payload.services);
+      }
+    };
+
+    try {
+      const cachedRaw = sessionStorage.getItem(cacheKey);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        if (cached && Date.now() - cached.ts < 15 * 60 * 1000 && cached.data) {
+          applyMetadata(cached.data);
+          return;
+        }
+      }
+    } catch {}
+
     const fetchMetadata = async () => {
       try {
         const [vTypeDoc, companyDoc, engineDoc, servicesDoc] =
@@ -600,41 +661,38 @@ const BookingSection: React.FC = () => {
             getDoc(doc(db, "metadata", "servicesList")),
           ]);
 
-        if (vTypeDoc.exists()) {
-          const types = vTypeDoc.data()?.type || [];
-          if (Array.isArray(types) && types.length > 0) {
-            setVehicleTypes(types);
-          }
-        }
+        const types = vTypeDoc.exists() ? vTypeDoc.data()?.type || [] : [];
+        const companies = companyDoc.exists() ? companyDoc.data()?.data || [] : [];
+        const engines = engineDoc.exists() ? engineDoc.data()?.data || [] : [];
+        const rawServices = servicesDoc.exists()
+          ? servicesDoc.data()?.data || []
+          : [];
 
-        if (companyDoc.exists()) {
-          const cData = companyDoc.data()?.data || [];
-          if (Array.isArray(cData) && cData.length > 0) {
-            setAllCompaniesRaw(cData);
-          }
-        }
-
-        if (engineDoc.exists()) {
-          const eData = engineDoc.data()?.data || [];
-          if (Array.isArray(eData) && eData.length > 0) {
-            setAllEnginesRaw(eData);
-          }
-        }
-
-        if (servicesDoc.exists()) {
-          const servicesList = servicesDoc.data()?.data || [];
-          if (Array.isArray(servicesList) && servicesList.length > 0) {
-            const mapped = servicesList.map((service: ServiceType) => ({
+        const mappedServices: ServiceType[] = Array.isArray(rawServices)
+          ? rawServices.map((service: ServiceType) => ({
               title: service.title || "",
               image_type: Number(service.image_type) || 0,
               price_type: Number(service.price_type) || 0,
               image: service.image || "",
               priority: service.priority || 0,
               isFeatured: service.isFeatured || false,
-            }));
-            setServices(mapped);
-          }
-        }
+            }))
+          : [];
+
+        const payload = {
+          types: Array.isArray(types) ? types : [],
+          companies: Array.isArray(companies) ? companies : [],
+          engines: Array.isArray(engines) ? engines : [],
+          services: mappedServices,
+        };
+        applyMetadata(payload);
+
+        try {
+          sessionStorage.setItem(
+            cacheKey,
+            JSON.stringify({ ts: Date.now(), data: payload })
+          );
+        } catch {}
       } catch (err) {
         console.warn("Could not load dynamic metadata from Firestore:", err);
       }
@@ -1091,30 +1149,20 @@ const BookingSection: React.FC = () => {
 
     let pos: GeolocationPosition | null = null;
     try {
-      // Tier 1: Precise High Accuracy GPS
-      pos = await queryGps(true, 7000);
+      // On automatic background load, use a fast cached/standard lookup (2.5s) instead of hanging 12s
+      pos = await queryGps(isManualTap, isManualTap ? 6000 : 2500);
       setLocationPermissionDenied(false);
     } catch (err: any) {
       if (err.code === 1) {
-        // Permission Denied in Chrome
-        console.warn(
-          "Location permission denied in browser/Chrome:",
-          err.message
-        );
         setLocationPermissionDenied(true);
-      } else {
-        console.warn(
-          "High accuracy GPS timed out, trying standard accuracy:",
-          err.message
-        );
+      } else if (isManualTap) {
         try {
-          pos = await queryGps(false, 5000);
+          pos = await queryGps(false, 4000);
           setLocationPermissionDenied(false);
         } catch (err2: any) {
           if (err2.code === 1) {
             setLocationPermissionDenied(true);
           }
-          console.warn("Standard accuracy also failed:", err2.message);
         }
       }
     }
@@ -1693,23 +1741,23 @@ const BookingSection: React.FC = () => {
   };
 
   const containerVariants = {
-    hidden: { opacity: 0 },
+    hidden: { opacity: 1 },
     visible: {
       opacity: 1,
       transition: {
-        staggerChildren: 0.2,
-        delayChildren: 0.3,
+        staggerChildren: 0.04,
+        delayChildren: 0,
       },
     },
   };
 
   const itemVariants = {
-    hidden: { y: 20, opacity: 0 },
+    hidden: { y: 0, opacity: 1 },
     visible: {
       y: 0,
       opacity: 1,
       transition: {
-        duration: 0.6,
+        duration: 0.2,
         ease: "easeOut",
       },
     },
@@ -1763,10 +1811,6 @@ const BookingSection: React.FC = () => {
     ],
   ];
 
-  if (loading) {
-    return <LoadingIndicator />;
-  }
-
   return (
     <div className="min-h-screen relative overflow-hidden">
       {/* Background Image with Left Gradient Overlay */}
@@ -1776,7 +1820,7 @@ const BookingSection: React.FC = () => {
           alt="Truck on highway"
           layout="fill"
           objectFit="cover"
-          quality={100}
+          quality={75}
           priority
         />
         {/* <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-transparent z-10"></div> */}
@@ -2242,19 +2286,70 @@ const BookingSection: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Location with Places Autocomplete & GPS */}
-                  <GuestLocationSearchInput
-                    value={guestAddress}
-                    onChange={(val) => setGuestAddress(val)}
-                    onSelectPlace={(address, lat, lng) => {
-                      setGuestAddress(address);
-                      if (lat !== null) setGuestLat(lat);
-                      if (lng !== null) setGuestLng(lng);
-                    }}
-                    onDetectGps={handleDetectLocation}
-                    isDetectingGps={isDetectingLocation}
-                    isGoogleLoaded={isGoogleLoaded}
-                  />
+                  {/* Location with Places Autocomplete & GPS (lazy-load Google Maps script on interaction) */}
+                  {shouldLoadPlaces ? (
+                    <GuestLocationPlacesWrapper
+                      value={guestAddress}
+                      onChange={(val) => setGuestAddress(val)}
+                      onSelectPlace={(address, lat, lng) => {
+                        setGuestAddress(address);
+                        if (lat !== null) setGuestLat(lat);
+                        if (lng !== null) setGuestLng(lng);
+                      }}
+                      onDetectGps={() => handleDetectLocation(true)}
+                      isDetectingGps={isDetectingLocation}
+                    />
+                  ) : (
+                    <div className="relative w-full">
+                      <div className="flex items-center gap-2 w-full">
+                        <div className="relative flex-1 min-w-0">
+                          <input
+                            type="text"
+                            placeholder={
+                              isDetectingLocation
+                                ? "Detecting GPS location..."
+                                : "Current Location / Search Place"
+                            }
+                            value={guestAddress}
+                            onFocus={() => setShouldLoadPlaces(true)}
+                            onChange={(e) => {
+                              setGuestAddress(e.target.value);
+                              setShouldLoadPlaces(true);
+                            }}
+                            className="w-full min-w-0 h-14 p-4 pr-8 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#F96176] transition text-sm text-gray-800 bg-white"
+                            required
+                            autoComplete="off"
+                          />
+                          {guestAddress && (
+                            <button
+                              type="button"
+                              onClick={() => setGuestAddress("")}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 text-xs rounded-full hover:bg-gray-100 transition cursor-pointer"
+                              title="Clear address"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDetectLocation(true)}
+                          disabled={isDetectingLocation}
+                          className="shrink-0 bg-[#F96176] text-white text-xs font-semibold rounded-md hover:bg-[#eb929e] px-3.5 h-14 whitespace-nowrap flex items-center justify-center gap-1 cursor-pointer transition shadow-xs disabled:opacity-50"
+                          title="Refresh current GPS location"
+                        >
+                          {isDetectingLocation ? (
+                            <span className="inline-block animate-spin text-sm">⏳</span>
+                          ) : (
+                            <>
+                              <span>📍</span>
+                              <span className="font-bold">GPS</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Mobile Number with Country Code (if unauthenticated) */}
                   {(!user || !user.phoneNumber) && (

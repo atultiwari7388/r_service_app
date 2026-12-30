@@ -2,7 +2,6 @@
 
 import { useAuth } from "@/contexts/AuthContexts";
 import { db } from "@/lib/firebase";
-import { LoadingIndicator } from "@/utils/LoadinIndicator";
 import { doc, getDoc } from "firebase/firestore";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -16,42 +15,56 @@ import {
 
 export default function TopBar() {
   const { user } = useAuth() || { user: null };
-  const [isLoading, setIsLoading] = useState(false);
   const [contactInfo, setContactInfo] = useState<{
     contactMail?: string;
     contactNumber?: string;
     address?: string;
-  }>({});
+  }>({
+    contactMail: "team@trenoops.com",
+    address: "California, 93711, USA",
+  });
 
   const fetchContactUs = useCallback(async () => {
-    if (user) {
-      setIsLoading(true);
-      try {
-        const contactUsRef = doc(db, "metadata", "helpCenter");
-        const contactUsSnapshot = await getDoc(contactUsRef);
+    if (!user) return;
 
-        if (contactUsSnapshot.exists()) {
-          const contactMail = contactUsSnapshot.data()?.mail || "";
-          const contactNumber = contactUsSnapshot.data()?.phone || "";
-          const address = contactUsSnapshot.data()?.address || "";
-          setContactInfo({ contactMail, contactNumber, address });
+    const cacheKey = "rabbit_helpCenter_meta_v1";
+    try {
+      const cached = sessionStorage.getItem(cacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed && Date.now() - parsed.ts < 15 * 60 * 1000) {
+          setContactInfo(parsed.data);
+          return;
         }
-      } catch (error) {
-        // GlobalToastError(error);
-        console.log(error);
-      } finally {
-        setIsLoading(false);
       }
+    } catch {}
+
+    try {
+      const contactUsRef = doc(db, "metadata", "helpCenter");
+      const contactUsSnapshot = await getDoc(contactUsRef);
+
+      if (contactUsSnapshot.exists()) {
+        const data = {
+          contactMail: contactUsSnapshot.data()?.mail || "team@trenoops.com",
+          contactNumber: contactUsSnapshot.data()?.phone || "",
+          address: contactUsSnapshot.data()?.address || "California, 93711, USA",
+        };
+        setContactInfo(data);
+        try {
+          sessionStorage.setItem(
+            cacheKey,
+            JSON.stringify({ ts: Date.now(), data })
+          );
+        } catch {}
+      }
+    } catch (error) {
+      console.log(error);
     }
   }, [user]);
 
   useEffect(() => {
     fetchContactUs();
   }, [fetchContactUs]);
-
-  if (isLoading) {
-    return <LoadingIndicator />;
-  }
 
   return (
     <div className="bg-[#F96176] text-white py-2 px-4">

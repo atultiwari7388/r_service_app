@@ -46,7 +46,6 @@ export default function NavBar() {
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [userData, setUserData] = useState<UserData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
   const [effectiveUserId, setEffectiveUserId] = useState(""); // Add effectiveUserId state
 
@@ -56,7 +55,12 @@ export default function NavBar() {
     setIsMenuOpen(!isMenuOpen);
   };
 
-  const { user, logout = async () => {} } = useAuth() || { user: null };
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+    logout = async () => {},
+  } = useAuth() || { user: null };
 
   const handleLogout = async () => {
     if (logout) {
@@ -77,32 +81,28 @@ export default function NavBar() {
       setIsLoggedIn(true);
       setIsEmailVerified(user.emailVerified || false);
 
+      if (authUserData) {
+        setUserData(authUserData as unknown as UserData);
+        setEffectiveUserId(authEffectiveOwnerId || user.uid);
+        return;
+      }
+
       const fetchUserData = async () => {
         try {
           const docRef = doc(db, "Users", user.uid);
           const docSnap = await getDoc(docRef);
           if (docSnap.exists()) {
-            const userData = docSnap.data() as UserData;
-            setUserData(userData);
+            const data = docSnap.data() as UserData;
+            setUserData(data);
 
-            // Determine effectiveUserId based on role
-            if (userData.role !== "Owner" && userData.createdBy) {
-              setEffectiveUserId(userData.createdBy);
-              console.log(
-                "Team member detected, using effectiveUserId:",
-                userData.createdBy
-              );
+            if (data.role !== "Owner" && data.createdBy) {
+              setEffectiveUserId(data.createdBy);
             } else {
               setEffectiveUserId(user.uid);
-              console.log("Regular user, using own uid:", user.uid);
             }
-          } else {
-            console.log("No such document!");
           }
         } catch (error) {
           console.error("Error fetching user data: ", error);
-        } finally {
-          setIsLoading(false);
         }
       };
 
@@ -110,9 +110,10 @@ export default function NavBar() {
     } else {
       setIsLoggedIn(false);
       setIsEmailVerified(false);
-      setIsLoading(false);
+      setUserData(null);
+      setEffectiveUserId("");
     }
-  }, [user]);
+  }, [user, authUserData, authEffectiveOwnerId]);
 
   // Update notifications useEffect to use effectiveUserId
   useEffect(() => {
@@ -138,20 +139,11 @@ export default function NavBar() {
           ...doc.data(),
         } as Notification);
       });
-      console.log("Notifications:", notificationsData);
       setUnreadCount(notificationsData.length);
     });
 
     return () => unsubscribe();
   }, [effectiveUserId, isEmailVerified]); // Change dependency to effectiveUserId
-
-  if (isLoading) {
-    return (
-      <div className="h-screen w-screen flex items-center justify-center bg-gray-100 fixed top-0 left-0 z-50">
-        <HashLoader color="#F96176" />
-      </div>
-    );
-  }
 
   return (
     <nav className="bg-white border-b border-gray-200 sticky top-0 z-50">
