@@ -198,6 +198,7 @@ const resolveStatusGroup = (
       return "Active";
     case "delivered":
     case "completed":
+    case "completed tonu":
     case "completed toun":
     case "paid":
     case "invoiced":
@@ -523,7 +524,9 @@ export default function TruckDispatchScreen({
           record.totalCustomerRate || record.revenue || revenue || primaryFee || 0
         );
         const carrierPay = Number(record.totalCarrierPay || 0);
-        const status = record.status || "Draft";
+        const rawStatus = record.status || "Draft";
+        const status =
+          rawStatus === "Completed Toun" ? "Completed TONU" : rawStatus;
         const statusGroup = resolveStatusGroup(status);
         return {
           id: record.id,
@@ -1903,6 +1906,7 @@ const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
           icon: <Truck className="w-3 h-3" />,
         };
       case "Delivered":
+      case "Completed TONU":
       case "Completed Toun":
       case "Completed":
         return {

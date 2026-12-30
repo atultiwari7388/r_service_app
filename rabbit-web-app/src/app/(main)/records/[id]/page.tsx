@@ -411,7 +411,16 @@ export default function RecordsDetailsPage({
       <div className="w-full max-w-6xl bg-white shadow-lg rounded-lg p-6">
         <div className="flex items-center justify-between border-b pb-3 mb-4 no-print">
           <button
-            onClick={() => router.back()}
+            onClick={() => {
+              if (typeof window !== "undefined") {
+                sessionStorage.setItem("recordsReturningFromView", "1");
+              }
+              if (typeof window !== "undefined" && window.history.length > 1) {
+                router.back();
+              } else {
+                router.push("/records");
+              }
+            }}
             className="flex items-center gap-2 text-sm font-medium text-gray-700 hover:text-gray-900 bg-gray-100 hover:bg-gray-200 px-3.5 py-2 rounded-lg transition-colors cursor-pointer shadow-2xs"
             title="Back to Records"
           >

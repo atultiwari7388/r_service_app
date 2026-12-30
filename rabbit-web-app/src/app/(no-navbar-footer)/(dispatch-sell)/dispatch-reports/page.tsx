@@ -392,11 +392,14 @@ export default function DispatchReportsPage() {
         }
 
         // Status group (aligned identically with TruckDispatchScreen View Load)
-        const statusStr = String(record.status || "Draft").trim();
+        const rawStatusStr = String(record.status || "Draft").trim();
+        const statusStr =
+          rawStatusStr === "Completed Toun" ? "Completed TONU" : rawStatusStr;
         let statusGroup: NormalizedLoad["statusGroup"] = "Other";
         const lowerStatus = statusStr.toLowerCase();
         if (
           lowerStatus === "completed" ||
+          lowerStatus === "completed tonu" ||
           lowerStatus === "completed toun" ||
           lowerStatus === "delivered" ||
           lowerStatus === "paid" ||

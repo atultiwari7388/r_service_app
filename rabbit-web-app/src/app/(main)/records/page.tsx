@@ -1119,6 +1119,145 @@ export default function RecordsPage() {
     setQuickSearchText("");
   };
 
+  // Persist & restore search/filter state when navigating View (/records/[id]) -> Back
+  const searchStateRef = useRef({
+    quickSearchText,
+    quickCompanyFilter,
+    quickVehicleFilter,
+    quickPaymentFilter,
+    quickWorkshopFilter,
+    quickTypeFilter,
+    quickSortOption,
+    milesSortOption,
+    activeTab,
+    vehicleScope,
+    filterVehicle,
+    filterService,
+    filterOtherService,
+    filterInvoice,
+    filterDescription,
+    startDate: startDate ? startDate.toISOString() : null,
+    endDate: endDate ? endDate.toISOString() : null,
+    searchType,
+  });
+
+  useEffect(() => {
+    searchStateRef.current = {
+      quickSearchText,
+      quickCompanyFilter,
+      quickVehicleFilter,
+      quickPaymentFilter,
+      quickWorkshopFilter,
+      quickTypeFilter,
+      quickSortOption,
+      milesSortOption,
+      activeTab,
+      vehicleScope,
+      filterVehicle,
+      filterService,
+      filterOtherService,
+      filterInvoice,
+      filterDescription,
+      startDate: startDate ? startDate.toISOString() : null,
+      endDate: endDate ? endDate.toISOString() : null,
+      searchType,
+    };
+  }, [
+    quickSearchText,
+    quickCompanyFilter,
+    quickVehicleFilter,
+    quickPaymentFilter,
+    quickWorkshopFilter,
+    quickTypeFilter,
+    quickSortOption,
+    milesSortOption,
+    activeTab,
+    vehicleScope,
+    filterVehicle,
+    filterService,
+    filterOtherService,
+    filterInvoice,
+    filterDescription,
+    startDate,
+    endDate,
+    searchType,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (sessionStorage.getItem("recordsReturningFromView") !== "1") return;
+
+    try {
+      const savedRaw = sessionStorage.getItem("recordsSearchState_v1");
+      if (savedRaw) {
+        const saved = JSON.parse(savedRaw);
+        if (typeof saved.quickSearchText === "string") {
+          setQuickSearchText(saved.quickSearchText);
+        }
+        if (typeof saved.quickCompanyFilter === "string") {
+          setQuickCompanyFilter(saved.quickCompanyFilter);
+        }
+        if (typeof saved.quickVehicleFilter === "string") {
+          setQuickVehicleFilter(saved.quickVehicleFilter);
+        }
+        if (saved.quickPaymentFilter) {
+          setQuickPaymentFilter(saved.quickPaymentFilter);
+        }
+        if (typeof saved.quickWorkshopFilter === "string") {
+          setQuickWorkshopFilter(saved.quickWorkshopFilter);
+        }
+        if (saved.quickTypeFilter) {
+          setQuickTypeFilter(saved.quickTypeFilter);
+        }
+        if (saved.quickSortOption) {
+          setQuickSortOption(saved.quickSortOption);
+        }
+        if (saved.milesSortOption) {
+          setMilesSortOption(saved.milesSortOption);
+        }
+        if (saved.activeTab === "records" || saved.activeTab === "miles") {
+          setActiveTab(saved.activeTab);
+        }
+        if (saved.vehicleScope === "my" || saved.vehicleScope === "carrier") {
+          setVehicleScope(saved.vehicleScope);
+        }
+        if (typeof saved.filterVehicle === "string") {
+          setFilterVehicle(saved.filterVehicle);
+        }
+        if (typeof saved.filterService === "string") {
+          setFilterService(saved.filterService);
+        }
+        if (typeof saved.filterOtherService === "string") {
+          setFilterOtherService(saved.filterOtherService);
+        }
+        if (typeof saved.filterInvoice === "string") {
+          setFilterInvoice(saved.filterInvoice);
+        }
+        if (typeof saved.filterDescription === "string") {
+          setFilterDescription(saved.filterDescription);
+        }
+        if (saved.startDate) {
+          const parsedStart = new Date(saved.startDate);
+          if (!isNaN(parsedStart.getTime())) setStartDate(parsedStart);
+        }
+        if (saved.endDate) {
+          const parsedEnd = new Date(saved.endDate);
+          if (!isNaN(parsedEnd.getTime())) setEndDate(parsedEnd);
+        }
+        if (saved.searchType) {
+          setSearchType(saved.searchType);
+        }
+      }
+    } catch (err) {
+      console.warn("Could not restore /records search state:", err);
+    }
+
+    const clearTimer = setTimeout(() => {
+      sessionStorage.removeItem("recordsReturningFromView");
+    }, 600);
+    return () => clearTimeout(clearTimer);
+  }, []);
+
   //for editing
   const [isEditing, setIsEditing] = useState(false);
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
@@ -5267,6 +5406,11 @@ export default function RecordsPage() {
                 onClick={() => {
                   if (typeof window !== "undefined") {
                     sessionStorage.setItem("lastViewedRecordId", record.id);
+                    sessionStorage.setItem("recordsReturningFromView", "1");
+                    sessionStorage.setItem(
+                      "recordsSearchState_v1",
+                      JSON.stringify(searchStateRef.current)
+                    );
                   }
                 }}
               >
@@ -5478,13 +5622,14 @@ export default function RecordsPage() {
             Search <BiFilter className="text-base" />
           </button>
 
-          {/** Print pdf */}
+          {/** Print pdf - temporarily commented out
           <button
             onClick={handlePrint}
             className="bg-[#F96176] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#e14a60] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap"
           >
             <FaPrint className="text-xs" /> Print
           </button>
+          */}
 
           {/** Import Record Excel */}
           <Link href="/import-record" passHref>

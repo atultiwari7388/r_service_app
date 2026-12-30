@@ -810,16 +810,19 @@ const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
     "In Transit": "bg-yellow-100 text-yellow-800",
     Delivered: "bg-green-100 text-green-700",
     Completed: "bg-emerald-100 text-emerald-800",
+    "Completed TONU": "bg-teal-100 text-teal-800",
     "Completed Toun": "bg-teal-100 text-teal-800",
     Cancelled: "bg-red-100 text-red-700",
   };
+  const displayStatus =
+    status === "Completed Toun" ? "Completed TONU" : status;
   return (
     <span
       className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wide ${
         styles[status] || styles["Draft"]
       }`}
     >
-      {status}
+      {displayStatus}
     </span>
   );
 };
@@ -1888,7 +1891,11 @@ function CreateNewLoadPageContent() {
         });
       }
 
-      if (statusToSave === "Completed" || statusToSave === "Completed Toun") {
+      if (
+        statusToSave === "Completed" ||
+        statusToSave === "Completed TONU" ||
+        statusToSave === "Completed Toun"
+      ) {
         sendLoadCompletionEmail({
           loadId: loadRef.id,
           loadData: { id: loadRef.id, ...loadPayload },
@@ -3684,7 +3691,7 @@ function CreateNewLoadPageContent() {
                   "Assigned",
                   "In Transit",
                   "Delivered",
-                  "Completed Toun",
+                  "Completed TONU",
                 ].map((step) => (
                   <div
                     key={step}
@@ -3729,7 +3736,7 @@ function CreateNewLoadPageContent() {
                   <option value="Assigned">Assigned</option>
                   <option value="In Transit">In Transit</option>
                   <option value="Delivered">Delivered</option>
-                  <option value="Completed Toun">Completed Toun</option>
+                  <option value="Completed TONU">Completed TONU</option>
                   <option value="Cancelled">Cancelled</option>
                 </select>
               </div>

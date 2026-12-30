@@ -1946,7 +1946,9 @@ export default function LoadDetailsPage() {
       Array.from(
         new Set(
           [
-            loadData.status,
+            loadData.status === "Completed Toun"
+              ? "Completed TONU"
+              : loadData.status,
             "Draft",
             "Posted",
             "Assigned",
@@ -1955,7 +1957,7 @@ export default function LoadDetailsPage() {
             "In Transit",
             "Delivered",
             "Completed",
-            "Completed Toun",
+            "Completed TONU",
           ].filter(Boolean)
         )
       ),
@@ -2044,7 +2046,11 @@ export default function LoadDetailsPage() {
         id: updateToastId,
       });
 
-      if (newStatus === "Completed" || newStatus === "Completed Toun") {
+      if (
+        newStatus === "Completed" ||
+        newStatus === "Completed TONU" ||
+        newStatus === "Completed Toun"
+      ) {
         await handleSendCompletionPacket();
       }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
