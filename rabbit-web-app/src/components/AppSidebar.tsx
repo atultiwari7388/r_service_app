@@ -57,6 +57,10 @@ interface UserData {
   isGuest?: boolean;
   isTeamMember?: boolean;
   active?: boolean;
+  isView?: boolean;
+  isAdd?: boolean;
+  isEdit?: boolean;
+  isCheque?: boolean;
   expensesPermission?: {
     view?: boolean;
     edit?: boolean;
@@ -118,7 +122,7 @@ export default function AppSidebar() {
           setUserData(data);
           setAvatarFailed(false);
 
-          if (data.role === "SubOwner" && data.createdBy) {
+          if (data.role !== "Owner" && data.createdBy) {
             setEffectiveUserId(data.createdBy);
           } else {
             setEffectiveUserId(user.uid);
@@ -219,6 +223,7 @@ export default function AppSidebar() {
           label: "Records",
           href: "/records",
           icon: <FileText size={17} />,
+          visible: isOwnerRole || userData?.isView === true,
         },
         {
           label: "Vehicles",
@@ -291,14 +296,14 @@ export default function AppSidebar() {
           href: "/other-expenses",
           icon: <DollarSign size={17} />,
           visible:
-            isOwnerOrSubOwner ||
-            (userData?.isTeamMember === true &&
-              userData?.expensesPermission?.view === true),
+            isOwnerRole ||
+            userData?.expensesPermission?.view === true,
         },
         {
           label: "Write Check",
           href: "/account/manage-check",
           icon: <CheckSquare size={17} />,
+          visible: isOwnerRole || userData?.isCheque === true,
         },
         {
           label: "Pay Invoice",

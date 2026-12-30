@@ -213,10 +213,11 @@ function ManageCheckScreenContent() {
           // Determine effectiveUserId based on role
           let ownerId: string;
           if (
-            ["SubOwner", "Manager", "Accountant"].includes(userProfile.role) &&
-            userProfile.createdBy
+            userProfile.role !== "Owner" &&
+            userProfile.createdBy &&
+            String(userProfile.createdBy).trim().length > 0
           ) {
-            ownerId = userProfile.createdBy;
+            ownerId = String(userProfile.createdBy).trim();
             setEffectiveUserId(ownerId);
             console.log(
               `${userProfile.role} detected, using owner's ID: ${ownerId}`
@@ -247,7 +248,9 @@ function ManageCheckScreenContent() {
             setCurrentCheckNumber(userProfile.currentCheckNumber || null);
           }
 
-          setIsCheque(userProfile.isCheque || false);
+          setIsCheque(
+            userProfile.role === "Owner" ? true : userProfile.isCheque === true
+          );
           setIsAnonymous(userProfile.isAnonymous || true);
           setIsProfileComplete(userProfile.isProfileComplete || false);
         } else {
@@ -606,7 +609,7 @@ function ManageCheckScreenContent() {
 
       let teamQuery;
 
-      if (["Accountant", "Manager", "SubOwner"].includes(currentUserRole)) {
+      if (currentUserRole !== "Owner") {
         teamQuery = query(
           collection(db, "Users"),
           where("active", "==", true),
@@ -4129,7 +4132,7 @@ function ManageCheckScreenContent() {
                     <span className="text-sm text-gray-500">
                       {format(check.date, "MMM dd, yyyy")}
                     </span>
-                    {(role === "Owner" || role === "SubOwner") && (
+                    {(role === "Owner" || isCheque) && (
                       <button
                         onClick={() => handleEditCheck(check.id)}
                         className="p-2 bg-yellow-100 rounded-full hover:bg-yellow-200 transition-all"

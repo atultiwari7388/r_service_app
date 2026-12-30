@@ -15,19 +15,20 @@ export default function OfficeRoleSelector({
 }: OfficeRoleSelectorProps) {
   const trimmed = value.trim();
   const resolved = resolveOfficeRole(value);
+  const matchedOption = OFFICE_ROLE_OPTIONS.find((o) => o.dbValue === resolved);
   const query = trimmed.toLowerCase();
 
   return (
     <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-3.5 space-y-2.5">
       <div>
         <label className="block text-xs font-semibold text-gray-700 mb-1">
-          Specify Role* (Type or choose from suggestions)
+          Specify Role* (Type any role or choose from suggestions)
         </label>
         <input
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="Type Co-Owner, Manager, or Accountant*"
+          placeholder="Type Co-Owner, Manager, Accountant, or custom role*"
           className="w-full rounded-md border border-gray-300 bg-white p-2 text-sm text-gray-900 focus:border-[#F96176] focus:outline-none focus:ring-1 focus:ring-[#F96176]"
         />
       </div>
@@ -66,24 +67,21 @@ export default function OfficeRoleSelector({
         <p className="flex items-center gap-1.5 text-xs text-amber-700">
           <AlertCircle className="w-3.5 h-3.5 shrink-0" />
           <span>
-            Please type or tap one of the suggestions above before saving.
+            Please type a custom role or tap one of the suggestions above.
           </span>
         </p>
-      ) : resolved ? (
+      ) : matchedOption ? (
         <p className="flex items-center gap-1.5 text-xs text-[#58BB87] font-medium">
           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
           <span>
-            Selected Role:{" "}
-            {OFFICE_ROLE_OPTIONS.find((o) => o.dbValue === resolved)?.label}
+            Selected Role: {matchedOption.label}
             {resolved === "SubOwner" ? " (stored as SubOwner)" : ""}
           </span>
         </p>
       ) : (
-        <p className="flex items-center gap-1.5 text-xs text-red-600 font-medium">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            Invalid role. Please enter Co-Owner, Manager, or Accountant.
-          </span>
+        <p className="flex items-center gap-1.5 text-xs text-[#58BB87] font-medium">
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+          <span>Custom Role: {resolved}</span>
         </p>
       )}
     </div>

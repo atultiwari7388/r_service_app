@@ -272,7 +272,7 @@ export default function OtherExpensesPage() {
           setUserData(uData);
 
           if (
-            (uData.role === "SubOwner" || (uData as any).isTeamMember) &&
+            uData.role !== "Owner" &&
             uData.createdBy &&
             uData.createdBy.trim().length > 0
           ) {
@@ -293,25 +293,23 @@ export default function OtherExpensesPage() {
   }, [user?.uid]);
 
   const userRole = userData?.role || "";
-  const isTeamMember = (userData as any)?.isTeamMember === true;
+  const isTeamMember =
+    (userData as any)?.isTeamMember === true ||
+    (Boolean(userRole) &&
+      userRole !== "Owner" &&
+      Boolean(userData?.createdBy?.trim()));
   const expensesPermission = (userData as any)?.expensesPermission;
 
   const canView =
     !userData
       ? true
-      : userRole === "Owner" ||
-        userRole === "SubOwner" ||
-        (isTeamMember && expensesPermission?.view === true);
+      : userRole === "Owner" || expensesPermission?.view === true;
 
   const canAdd =
-    userRole === "Owner" ||
-    userRole === "SubOwner" ||
-    (isTeamMember && expensesPermission?.add === true);
+    userRole === "Owner" || expensesPermission?.add === true;
 
   const canEdit =
-    userRole === "Owner" ||
-    userRole === "SubOwner" ||
-    (isTeamMember && expensesPermission?.edit === true);
+    userRole === "Owner" || expensesPermission?.edit === true;
 
   // 2. Fetch companies to determine default company name
   useEffect(() => {

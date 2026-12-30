@@ -271,7 +271,7 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
         "https://firebasestorage.googleapis.com/v0/b/rabbit-service-d3d90.appspot.com/o/profile.png?alt=media&token=43b149e9-b4ee-458f-8271-5946b77ff658",
       role: normalizedRole,
       teamMembers: [],
-      payMode: normalizedRole === "Driver" ? selectedPayType || "" : "",
+      payMode: selectedPayType || "",
       isManager: normalizedRole === "Manager",
       isSubOwner: normalizedRole === "SubOwner",
       isDriver: normalizedRole === "Driver",
@@ -279,42 +279,32 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
       isAccountant: normalizedRole === "Accountant",
       isOtherStaff: normalizedRole === "Other Staff",
       perMileCharge: normalizedRole === "Driver" ? perMileCharge || "0" : "0",
-      isView:
-        normalizedRole == "SubOwner"
-          ? true
-          : selectedRecordAccess.includes("View"),
-      isEdit:
-        normalizedRole == "SubOwner"
-          ? true
-          : selectedRecordAccess.includes("Edit"),
-      isAdd:
-        normalizedRole == "SubOwner"
-          ? true
-          : selectedRecordAccess.includes("Add"),
-      isCheque:
-        normalizedRole == "SubOwner"
-          ? true
-          : selectedChequeAccess.includes("Cheque"),
-      expensesPermission:
-        normalizedRole == "SubOwner"
-          ? { view: true, edit: true, add: true }
-          : {
-              view:
-                expensesPermission &&
-                typeof expensesPermission.view === "boolean"
-                  ? expensesPermission.view
-                  : false,
-              edit:
-                expensesPermission &&
-                typeof expensesPermission.edit === "boolean"
-                  ? expensesPermission.edit
-                  : false,
-              add:
-                expensesPermission &&
-                typeof expensesPermission.add === "boolean"
-                  ? expensesPermission.add
-                  : false,
-            },
+      isView: Array.isArray(selectedRecordAccess)
+        ? selectedRecordAccess.includes("View")
+        : false,
+      isEdit: Array.isArray(selectedRecordAccess)
+        ? selectedRecordAccess.includes("Edit")
+        : false,
+      isAdd: Array.isArray(selectedRecordAccess)
+        ? selectedRecordAccess.includes("Add")
+        : false,
+      isCheque: Array.isArray(selectedChequeAccess)
+        ? selectedChequeAccess.includes("Cheque")
+        : false,
+      expensesPermission: {
+        view:
+          expensesPermission && typeof expensesPermission.view === "boolean"
+            ? expensesPermission.view
+            : false,
+        edit:
+          expensesPermission && typeof expensesPermission.edit === "boolean"
+            ? expensesPermission.edit
+            : false,
+        add:
+          expensesPermission && typeof expensesPermission.add === "boolean"
+            ? expensesPermission.add
+            : false,
+      },
       isOwner: false,
       isTeamMember: true,
       isMultiDeEnable: false,

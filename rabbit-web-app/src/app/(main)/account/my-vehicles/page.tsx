@@ -61,9 +61,9 @@ export default function MyVehiclesPage() {
   const [role, setRole] = useState("");
   const [effectiveUserId, setEffectiveUserId] = useState<string>("");
 
-  // Displayed vehicles: for SubOwner, strictly limited to assigned vehicles; for Owner, all vehicles
+  // Displayed vehicles: for team members, strictly limited to assigned vehicles; for Owner, all vehicles
   const vehicles = useMemo(() => {
-    if (role === "SubOwner") {
+    if (role && role !== "Owner" && Boolean(userData?.createdBy)) {
       const assignedIds = new Set(assignedVehicles.map((v) => v.id));
       const assignedNumbers = new Set(
         assignedVehicles
@@ -145,7 +145,7 @@ export default function MyVehiclesPage() {
 
           // Determine effectiveUserId based on role
           const calculatedEffectiveUserId =
-            currentRole === "SubOwner" && data.createdBy
+            currentRole && currentRole !== "Owner" && data.createdBy
               ? data.createdBy
               : user.uid;
 
@@ -177,9 +177,10 @@ export default function MyVehiclesPage() {
             }
           );
 
-          // Third: If user is SubOwner with their own assigned vehicles collection
+          // Third: If team member has their own assigned vehicles collection
           if (
-            currentRole === "SubOwner" &&
+            currentRole &&
+            currentRole !== "Owner" &&
             user.uid !== calculatedEffectiveUserId
           ) {
             const assignedRef = collection(db, "Users", user.uid, "Vehicles");

@@ -86,10 +86,10 @@ export default function NavBar() {
             setUserData(userData);
 
             // Determine effectiveUserId based on role
-            if (userData.role === "SubOwner" && userData.createdBy) {
+            if (userData.role !== "Owner" && userData.createdBy) {
               setEffectiveUserId(userData.createdBy);
               console.log(
-                "SubOwner detected, using effectiveUserId:",
+                "Team member detected, using effectiveUserId:",
                 userData.createdBy
               );
             } else {

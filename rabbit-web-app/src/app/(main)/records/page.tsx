@@ -1064,36 +1064,30 @@ export default function RecordsPage() {
   >([]);
   const [isOtherExpenseModalOpen, setIsOtherExpenseModalOpen] = useState(false);
 
+  const isOwnerAccount =
+    role === "Owner" ||
+    userRole === "Owner" ||
+    userData?.role === "Owner";
+
   const isSubOwnerUser =
-    userData?.role === "SubOwner" ||
-    userRole === "SubOwner" ||
-    role === "SubOwner" ||
-    userData?.role?.toLowerCase() === "subowner" ||
-    userRole?.toLowerCase() === "subowner" ||
-    role?.toLowerCase() === "subowner" ||
-    userData?.role?.toLowerCase() === "coowner" ||
-    userRole?.toLowerCase() === "coowner" ||
-    role?.toLowerCase() === "coowner" ||
-    (userData as any)?.isTeamMember === true;
+    !isOwnerAccount &&
+    ((userData as any)?.isTeamMember === true ||
+      Boolean(userData?.createdBy && userData.createdBy.trim().length > 0));
 
   const expensesEffectiveUserId =
     isSubOwnerUser && userData?.createdBy && userData.createdBy.trim().length > 0
       ? userData.createdBy.trim()
       : effectiveUserId || user?.uid || "";
 
+  const canViewRecords = isOwnerAccount || userData?.isView === true;
+  const canAddRecords = isOwnerAccount || userData?.isAdd === true;
+  const canEditRecords = isOwnerAccount || userData?.isEdit === true;
+
   const canViewOtherExpenses =
-    role === "Owner" ||
-    userRole === "Owner" ||
-    isSubOwnerUser ||
-    ((userData as any)?.isTeamMember === true &&
-      (userData as any)?.expensesPermission?.view === true);
+    isOwnerAccount || (userData as any)?.expensesPermission?.view === true;
 
   const canAddOtherExpenses =
-    role === "Owner" ||
-    userRole === "Owner" ||
-    isSubOwnerUser ||
-    ((userData as any)?.isTeamMember === true &&
-      (userData as any)?.expensesPermission?.add === true);
+    isOwnerAccount || (userData as any)?.expensesPermission?.add === true;
 
   const [validationErrors, setValidationErrors] = useState<{
     [key: string]: string;
@@ -1142,10 +1136,10 @@ export default function RecordsPage() {
           setRole(userData.role || "");
 
           // Determine effectiveUserId based on role
-          if (userData.role === "SubOwner" && userData.createdBy) {
+          if (userData.role !== "Owner" && userData.createdBy) {
             setEffectiveUserId(userData.createdBy);
             console.log(
-              "SubOwner detected, using effectiveUserId:",
+              "Team member detected, using effectiveUserId:",
               userData.createdBy
             );
           } else {
@@ -2118,13 +2112,9 @@ export default function RecordsPage() {
 
   // Vehicles for display & selection for current user role
   const isSubOwner =
-    userRole === "SubOwner" ||
-    role === "SubOwner" ||
-    userRole?.toLowerCase() === "subowner" ||
-    role?.toLowerCase() === "subowner" ||
-    userRole?.toLowerCase() === "coowner" ||
-    role?.toLowerCase() === "coowner" ||
-    (userData as any)?.isTeamMember === true;
+    !isOwnerAccount &&
+    ((userData as any)?.isTeamMember === true ||
+      Boolean(userData?.createdBy && userData.createdBy.trim().length > 0));
 
   const displayVehicles = useMemo(() => {
     if (isSubOwner) {
@@ -2240,7 +2230,7 @@ export default function RecordsPage() {
   // Derived unique fleet company list for quick filter (strictly Fleet Companies, not Vehicle Makes)
   const availableCompanies = useMemo(() => {
     const map = new Map<string, string>();
-    if (userRole === "SubOwner") {
+    if (isSubOwner) {
       displayVehicles.forEach((v) => {
         const linkedCompany = v.mycomId
           ? companies.find((c) => c.id === v.mycomId)?.companyName
@@ -2274,7 +2264,7 @@ export default function RecordsPage() {
       });
     }
     return Array.from(map.values()).sort(alphanumericSort);
-  }, [userRole, displayVehicles, companies, vehicles, records]);
+  }, [isSubOwner, displayVehicles, companies, vehicles, records]);
 
   // Derived available vehicles based on quickCompanyFilter & quickTypeFilter
   const availableVehiclesForQuickFilter = useMemo(() => {
@@ -2481,12 +2471,12 @@ export default function RecordsPage() {
     return displayVehicles;
   }, [vehicleScope, carrierVehicleTypesList, displayVehicles]);
 
-  // Records scoped to current user (for SubOwner: restricted to assigned vehicles; for Owner: all records; for Carrier: carrierRecords)
+  // Records scoped to current user (for team members: restricted to assigned vehicles; for Owner: all records; for Carrier: carrierRecords)
   const scopedRecords = useMemo(() => {
     if (vehicleScope === "carrier") {
       return carrierRecords;
     }
-    if (userRole === "SubOwner") {
+    if (isSubOwner) {
       const assignedIds = new Set(displayVehicles.map((v) => v.id));
       const assignedNumbers = new Set(
         displayVehicles
@@ -2506,7 +2496,7 @@ export default function RecordsPage() {
       });
     }
     return records;
-  }, [vehicleScope, carrierRecords, userRole, displayVehicles, records]);
+  }, [vehicleScope, carrierRecords, isSubOwner, displayVehicles, records]);
 
   const filteredRecords = useMemo(
     () =>
@@ -4183,7 +4173,7 @@ export default function RecordsPage() {
     (record: ServiceRecord) => {
       if (!record) return;
 
-      if (!userData?.isEdit) {
+      if (!canEditRecords) {
         openPermissionModal(
           "edit records",
           "You do not have permission to edit records. Please contact your company administrator or owner to request edit access."
@@ -4352,14 +4342,14 @@ export default function RecordsPage() {
 
       setShowAddRecords(true);
     },
-    [vehicles, services, userData?.isEdit, openPermissionModal]
+    [vehicles, services, canEditRecords, openPermissionModal]
   );
 
   const handleDuplicateRecord = useCallback(
     (record: ServiceRecord) => {
       if (!record) return;
 
-      if (!userData?.isEdit) {
+      if (!canEditRecords) {
         openPermissionModal(
           "duplicate records",
           "You do not have permission to duplicate records. Duplicating records requires edit permission. Please contact your administrator or company owner to request edit access."
@@ -4550,7 +4540,7 @@ export default function RecordsPage() {
         "Record details loaded! Modify fields and save as new record."
       );
     },
-    [vehicles, services, userData?.isEdit, openPermissionModal]
+    [vehicles, services, canEditRecords, openPermissionModal]
   );
 
   const formatDateToMMDDYYYY = (date: Date | string): string => {
@@ -4838,7 +4828,7 @@ export default function RecordsPage() {
   };
 
   const handleOpenAddRecord = () => {
-    if (!userData?.isAdd) {
+    if (!canAddRecords) {
       toast.error("You don't have permission to add records.");
       return;
     }
@@ -5068,7 +5058,7 @@ export default function RecordsPage() {
             <div className="flex items-center gap-1.5 whitespace-nowrap">
               <button
                 onClick={() => {
-                  if (!userData?.isEdit) {
+                  if (!canEditRecords) {
                     openPermissionModal(
                       "edit records",
                       "You do not have permission to edit records. Please contact your company administrator or owner to request edit access."
@@ -5084,7 +5074,7 @@ export default function RecordsPage() {
 
               <button
                 onClick={() => {
-                  if (!userData?.isEdit) {
+                  if (!canEditRecords) {
                     openPermissionModal(
                       "duplicate records",
                       "You do not have permission to duplicate records. Duplicating records requires edit permission. Please contact your company administrator or owner to request edit access."
@@ -5126,7 +5116,7 @@ export default function RecordsPage() {
       },
     ],
     [
-      userData?.isEdit,
+      canEditRecords,
       handleDuplicateRecord,
       handleEditRecord,
       downloadSingleRecord,
@@ -5252,7 +5242,7 @@ export default function RecordsPage() {
     );
   }
 
-  return userData?.isView ? (
+  return canViewRecords ? (
     <div className="flex flex-col justify-center items-center p-3 sm:p-4 md:p-6 bg-gray-100 gap-4 sm:gap-6 w-full max-w-full overflow-hidden">
       {/* Unified Toolbar: Vehicle Scope Selector + Action Buttons in One Line */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 w-full bg-white p-3 sm:p-3.5 rounded-2xl shadow-xs border border-gray-200">
@@ -5283,7 +5273,7 @@ export default function RecordsPage() {
           {/** Add mile */}
           <button
             onClick={() => {
-              if (!(userData?.isView || userData?.isAdd)) {
+              if (!(canViewRecords || canAddRecords)) {
                 toast.error("You don't have permission to add miles/hours.");
                 return;
               }
@@ -5365,7 +5355,7 @@ export default function RecordsPage() {
       )}
 
       {/* Summary Box */}
-      {(role === "Owner" || role === "Accountant" || role === "SubOwner") && (
+      {(isOwnerAccount || canViewRecords || canViewOtherExpenses) && (
         <div className="w-full bg-white p-3.5 sm:p-5 rounded-xl shadow-xs border border-gray-200 mb-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
             <h2 className="text-base sm:text-lg font-bold text-gray-800">

@@ -18,12 +18,11 @@ export const OFFICE_ROLE_OPTIONS: ReadonlyArray<{
   { label: "Accountant", dbValue: "Accountant" },
 ];
 
-export function resolveOfficeRole(rawInput: string): OfficeDbRole | null {
-  const normalized = rawInput
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z]/g, "");
+export function resolveOfficeRole(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
 
+  const normalized = trimmed.toLowerCase().replace(/[^a-z]/g, "");
   if (normalized === "coowner" || normalized === "subowner") {
     return "SubOwner";
   }
@@ -33,16 +32,21 @@ export function resolveOfficeRole(rawInput: string): OfficeDbRole | null {
   if (normalized === "accountant") {
     return "Accountant";
   }
-  return null;
+  return trimmed;
 }
 
 export function officeRoleToLabel(dbRole?: string | null): string {
   if (dbRole === "SubOwner") return "Co-Owner";
-  if (dbRole === "Manager") return "Manager";
-  if (dbRole === "Accountant") return "Accountant";
-  return "";
+  return (dbRole || "").trim();
 }
 
 export function isOfficeRole(role?: string | null): boolean {
-  return role === "SubOwner" || role === "Manager" || role === "Accountant";
+  const trimmed = (role || "").trim();
+  if (!trimmed) return false;
+  return (
+    trimmed !== "Driver" &&
+    trimmed !== "Vendor" &&
+    trimmed !== "Other Staff" &&
+    trimmed !== "Owner"
+  );
 }

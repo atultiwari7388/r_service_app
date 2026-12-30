@@ -401,9 +401,7 @@ export default function EditTeamMemberPage() {
     if (selectedRoleCategory === TEAM_MEMBER_CATEGORY) {
       const resolvedOfficeRole = resolveOfficeRole(officeRoleInput);
       if (!resolvedOfficeRole) {
-        toast.error(
-          "Please select or enter a valid role: Co-Owner, Manager, or Accountant"
-        );
+        toast.error("Please enter or select a role name");
         return;
       }
     }
@@ -436,19 +434,13 @@ export default function EditTeamMemberPage() {
       };
 
       const isSubOwner = formData.role === "SubOwner";
-      const finalRecordAccess = isSubOwner
-        ? ["View", "Edit", "Add"]
-        : selectedRecordAccess;
-      const finalChequeAccess = isSubOwner
-        ? ["Cheque"]
-        : selectedChequeAccess;
-      const finalExpensesPermission = isSubOwner
-        ? { view: true, edit: true, add: true }
-        : {
-            view: expensesPermission.view,
-            edit: expensesPermission.edit,
-            add: expensesPermission.add,
-          };
+      const finalRecordAccess = selectedRecordAccess;
+      const finalChequeAccess = selectedChequeAccess;
+      const finalExpensesPermission = {
+        view: expensesPermission.view,
+        edit: expensesPermission.edit,
+        add: expensesPermission.add,
+      };
 
       // Prepare update data
       const updateData: Partial<TeamMember> & Record<string, any> = {
@@ -905,33 +897,31 @@ export default function EditTeamMemberPage() {
                   />
                 </div>
 
-                {/* Pay Type Selection - Show for non-SubOwner roles */}
-                {formData.role !== "SubOwner" && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">
-                      Pay Type
-                    </label>
-                    <select
-                      name="payType"
-                      value={formData.payType || ""}
-                      onChange={handleInputChange}
-                      className="mt-1 block w-full rounded-md border border-gray-300 p-2"
-                    >
-                      <option value="">Select pay type</option>
-                      {payTypes.map((type) => (
-                        <option key={type} value={type}>
-                          {type}
+                {/* Pay Type Selection */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700">
+                    Pay Type
+                  </label>
+                  <select
+                    name="payType"
+                    value={formData.payType || ""}
+                    onChange={handleInputChange}
+                    className="mt-1 block w-full rounded-md border border-gray-300 p-2"
+                  >
+                    <option value="">Select pay type</option>
+                    {payTypes.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                    {formData.payType &&
+                      !payTypes.includes(formData.payType) && (
+                        <option value={formData.payType}>
+                          {formData.payType}
                         </option>
-                      ))}
-                      {formData.payType &&
-                        !payTypes.includes(formData.payType) && (
-                          <option value={formData.payType}>
-                            {formData.payType}
-                          </option>
-                        )}
-                    </select>
-                  </div>
-                )}
+                      )}
+                  </select>
+                </div>
 
                 {/* Driver Specific Fields */}
                 {formData.role === "Driver" &&
@@ -946,11 +936,9 @@ export default function EditTeamMemberPage() {
                     />
                   )}
 
-                {/* Vehicle Assignment - Show for Co-Owner (SubOwner), Driver, Manager, Accountant, Other Staff */}
-                {(formData.role === "SubOwner" ||
+                {/* Vehicle Assignment - Show for Team Members, Drivers, and Other Staff */}
+                {(isOfficeRole(formData.role) ||
                   formData.role === "Driver" ||
-                  formData.role === "Manager" ||
-                  formData.role === "Accountant" ||
                   formData.role === "Other Staff") && (
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -1012,64 +1000,56 @@ export default function EditTeamMemberPage() {
                   </div>
                 )}
 
-                {/* Access Controls - Show for non-SubOwner roles */}
-                {formData.role !== "SubOwner" && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Record Access
-                    </label>
-                    <div className="space-y-2 border rounded p-2">
-                      {recordAccessOptions.map((access) => (
-                        <label
-                          key={access}
-                          className="flex items-center space-x-2"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selectedRecordAccess.includes(access)}
-                            onChange={() =>
-                              handleAccessChange("recordAccess", access)
-                            }
-                          />
-                          <span>{access}</span>
-                        </label>
-                      ))}
-                    </div>
+                {/* Record Access Controls */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Record Access
+                  </label>
+                  <div className="space-y-2 border rounded p-2">
+                    {recordAccessOptions.map((access) => (
+                      <label
+                        key={access}
+                        className="flex items-center space-x-2"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedRecordAccess.includes(access)}
+                          onChange={() =>
+                            handleAccessChange("recordAccess", access)
+                          }
+                        />
+                        <span>{access}</span>
+                      </label>
+                    ))}
                   </div>
-                )}
+                </div>
 
-                {/* Expenses Permission - Show for non-SubOwner roles */}
-                {formData.role !== "SubOwner" && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Expenses Permission
-                    </label>
-                    <div className="space-y-2 border rounded p-2">
-                      {(["view", "edit", "add"] as const).map((perm) => (
-                        <label
-                          key={perm}
-                          className="flex items-center space-x-2"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={expensesPermission[perm]}
-                            onChange={(e) =>
-                              setExpensesPermission((prev) => ({
-                                ...prev,
-                                [perm]: e.target.checked,
-                              }))
-                            }
-                          />
-                          <span className="capitalize">{perm}</span>
-                        </label>
-                      ))}
-                    </div>
+                {/* Expenses Permission */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Expenses Permission
+                  </label>
+                  <div className="space-y-2 border rounded p-2">
+                    {(["view", "edit", "add"] as const).map((perm) => (
+                      <label key={perm} className="flex items-center space-x-2">
+                        <input
+                          type="checkbox"
+                          checked={expensesPermission[perm]}
+                          onChange={(e) =>
+                            setExpensesPermission((prev) => ({
+                              ...prev,
+                              [perm]: e.target.checked,
+                            }))
+                          }
+                        />
+                        <span className="capitalize">{perm}</span>
+                      </label>
+                    ))}
                   </div>
-                )}
+                </div>
 
-                {/* Cheque Access */}
-                {(formData.role === "Manager" ||
-                  formData.role === "Accountant") && (
+                {/* Cheque Access - Show for Team Member roles */}
+                {isOfficeRole(formData.role) && (
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
                       Cheque Access
