@@ -368,8 +368,8 @@ export default function MyVehicleDetailsScreen() {
       }
       if (typeof dateVal === "string") {
         const trimmed = dateVal.trim();
-        // Treat date-only YYYY-MM-DD as local calendar date (not UTC midnight)
-        const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        // Treat date-only YYYY-MM-DD (or YYYY/M/D) as local calendar date (not UTC midnight)
+        const isoMatch = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
         if (isoMatch) {
           return new Date(
             Number(isoMatch[1]),
@@ -377,14 +377,19 @@ export default function MyVehicleDetailsScreen() {
             Number(isoMatch[3])
           ).getTime();
         }
-        // Handle MM/DD/YYYY or MM-DD-YYYY
-        const usMatch = trimmed.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+        // Handle M/D/YYYY, MM/DD/YYYY, MM-DD-YYYY, dd-MM-yyyy
+        const usMatch = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
         if (usMatch) {
-          return new Date(
-            Number(usMatch[3]),
-            Number(usMatch[1]) - 1,
-            Number(usMatch[2])
-          ).getTime();
+          let p1 = Number(usMatch[1]);
+          let p2 = Number(usMatch[2]);
+          let p3 = Number(usMatch[3]);
+          if (p3 < 100) p3 += 2000;
+          if (p1 > 12 && p2 <= 12) {
+            const tmp = p1;
+            p1 = p2;
+            p2 = tmp;
+          }
+          return new Date(p3, p1 - 1, p2).getTime();
         }
       }
       const parsed = new Date(dateVal).getTime();
@@ -394,18 +399,40 @@ export default function MyVehicleDetailsScreen() {
     }
   };
 
+  const getHistoryCalendarDayKey = (dateVal: any): number => {
+    const ms = parseHistoryDateMs(dateVal);
+    if (!ms) return 0;
+    const d = new Date(ms);
+    return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  };
+
   const formatHistoryDate = (dateVal: any): string => {
     if (!dateVal) return "N/A";
     try {
       if (typeof dateVal === "string") {
         const trimmed = dateVal.trim();
-        const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        const isoMatch = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
         if (isoMatch) {
-          return `${isoMatch[2]}/${isoMatch[3]}/${isoMatch[1]}`;
+          return `${isoMatch[2].padStart(2, "0")}/${isoMatch[3].padStart(
+            2,
+            "0"
+          )}/${isoMatch[1]}`;
         }
-        const usMatch = trimmed.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+        const usMatch = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
         if (usMatch) {
-          return `${usMatch[1]}/${usMatch[2]}/${usMatch[3]}`;
+          let p1 = Number(usMatch[1]);
+          let p2 = Number(usMatch[2]);
+          let p3 = Number(usMatch[3]);
+          if (p3 < 100) p3 += 2000;
+          if (p1 > 12 && p2 <= 12) {
+            const tmp = p1;
+            p1 = p2;
+            p2 = tmp;
+          }
+          return `${String(p1).padStart(2, "0")}/${String(p2).padStart(
+            2,
+            "0"
+          )}/${p3}`;
         }
       }
       let d: Date | null = null;
@@ -1787,6 +1814,16 @@ export default function MyVehicleDetailsScreen() {
       {/* Current Miles or Hours History Section */}
       {(() => {
         const vType = (vehicleData?.vehicleType || "").toLowerCase();
+        const vCompany = (vehicleData?.companyName || "").toUpperCase().trim();
+        const vEngine = (vehicleData?.engineName || "").toUpperCase().trim();
+        const isDryVan =
+          vCompany === "DRY VAN" ||
+          vEngine === "DRY VAN" ||
+          (vType === "trailer" && (vCompany === "DRY VAN" || vEngine === "DRY VAN"));
+        if (isDryVan) {
+          return null;
+        }
+
         const isTrailer = vType === "trailer";
         const isTruck = vType === "truck";
         const milesHistory = vehicleData?.currentMilesArray || [];
@@ -1802,6 +1839,7 @@ export default function MyVehicleDetailsScreen() {
           type MergedHistoryItem = {
             numVal: number;
             dateVal: any;
+            dayKey: number;
             dateMs: number;
             source: "record" | "update";
             recordId?: string;
@@ -1838,6 +1876,7 @@ export default function MyVehicleDetailsScreen() {
             serviceRecordEntries.push({
               numVal,
               dateVal: rec.date,
+              dayKey: getHistoryCalendarDayKey(rec.date),
               dateMs: parseHistoryDateMs(rec.date),
               source: "record",
               recordId: rec.id,
@@ -1863,6 +1902,7 @@ export default function MyVehicleDetailsScreen() {
             updateEntries.push({
               numVal,
               dateVal: entry.date,
+              dayKey: getHistoryCalendarDayKey(entry.date),
               dateMs: parseHistoryDateMs(entry.date),
               source: "update",
               idx,
@@ -1871,8 +1911,10 @@ export default function MyVehicleDetailsScreen() {
 
           const displayList = [...serviceRecordEntries, ...updateEntries].sort(
             (a, b) => {
+              if (b.dayKey !== a.dayKey) return b.dayKey - a.dayKey;
               const diff = b.dateMs - a.dateMs;
               if (diff !== 0) return diff;
+              if (b.numVal !== a.numVal) return b.numVal - a.numVal;
               if (a.source !== b.source) return a.source === "record" ? -1 : 1;
               return b.idx - a.idx;
             }

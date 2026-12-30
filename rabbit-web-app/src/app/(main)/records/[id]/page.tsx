@@ -460,7 +460,15 @@ export default function RecordsDetailsPage({
             </p>
           </div>
 
-          {record.vehicleDetails.companyName === "DRY VAN" ? (
+          {(record.vehicleDetails.companyName || "").toUpperCase().trim() ===
+            "DRY VAN" ||
+          (
+            (record.vehicleDetails as { engineName?: string }).engineName ||
+            record.vehicleDetails.engineNumber ||
+            ""
+          )
+            .toUpperCase()
+            .trim() === "DRY VAN" ? (
             <div></div>
           ) : (
             <>

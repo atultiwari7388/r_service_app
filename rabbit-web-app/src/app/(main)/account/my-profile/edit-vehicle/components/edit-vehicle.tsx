@@ -499,13 +499,13 @@ export default function EditVehicleComponent({ vId }: { vId: string }) {
             </select>
           </div>
 
-          {/* Company Selection */}
+          {/* Vehicle Make Selection (UI label only; persists to companyName) */}
           <div>
             <label
               htmlFor="company"
               className="block text-sm font-medium text-gray-700 mb-2"
             >
-              Company Name *
+              Vehicle Make *
             </label>
             <select
               id="company"
@@ -514,7 +514,7 @@ export default function EditVehicleComponent({ vId }: { vId: string }) {
               className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F96176] focus:border-transparent"
               disabled={!selectedVehicleType}
             >
-              <option value="">Select a company</option>
+              <option value="">Select Vehicle Make</option>
               {companyList.map((company, index) => (
                 <option key={index} value={company}>
                   {company}
