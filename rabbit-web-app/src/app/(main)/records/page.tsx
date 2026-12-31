@@ -5973,26 +5973,6 @@ export default function RecordsPage() {
             </div>
           </div>
 
-          {/* Vehicle Make Filter Dropdown */}
-          <select
-            value={quickVehicleMakeFilter}
-            onChange={(e: any) =>
-              handleQuickVehicleMakeFilterChange(e.target.value)
-            }
-            className={`w-full sm:w-auto sm:max-w-[170px] truncate px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
-              quickVehicleMakeFilter !== "all"
-                ? "bg-rose-50 border-[#F96176] text-[#F96176]"
-                : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
-            }`}
-          >
-            <option value="all">All Vehicle Makes</option>
-            {availableVehicleMakes.map((make) => (
-              <option key={make} value={make}>
-                {make}
-              </option>
-            ))}
-          </select>
-
           {/* Vehicle Filter Dropdown */}
           {showVehicleFilter && (
             <div className="mb-4 p-3 sm:p-4 border border-gray-200 rounded-xl bg-gray-50/70">
@@ -6137,13 +6117,13 @@ export default function RecordsPage() {
       )}
 
       {/* Tabs & Quick / Short Filter Bar */}
-      <div className="w-full flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 mb-6 bg-white p-3 md:p-3.5 rounded-xl shadow-xs border border-gray-200">
-        {/* Left Side: Tabs Switcher */}
-        <div className="flex items-center justify-between sm:justify-start gap-3">
-          <div className="inline-flex p-1 bg-gray-100 rounded-lg w-full sm:w-auto">
+      <div className="w-full flex flex-col gap-3 mb-6 bg-white p-3.5 md:p-4 rounded-xl shadow-xs border border-gray-200">
+        {/* Top Row: Tabs Switcher + Reset Button */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="inline-flex p-1 bg-gray-100 rounded-lg w-full sm:w-auto shrink-0">
             <button
               onClick={() => setActiveTab("records")}
-              className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold rounded-md transition-all ${
+              className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-md transition-all whitespace-nowrap ${
                 activeTab === "records"
                   ? "bg-[#F96176] text-white shadow-xs"
                   : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/60"
@@ -6162,7 +6142,7 @@ export default function RecordsPage() {
             </button>
             <button
               onClick={() => setActiveTab("miles")}
-              className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold rounded-md transition-all ${
+              className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-md transition-all whitespace-nowrap ${
                 activeTab === "miles"
                   ? "bg-[#F96176] text-white shadow-xs"
                   : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/60"
@@ -6180,36 +6160,50 @@ export default function RecordsPage() {
               </span>
             </button>
           </div>
+
+          {isQuickFilterActive && (
+            <button
+              onClick={clearQuickFilters}
+              className="px-3.5 py-1.5 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition shadow-2xs cursor-pointer whitespace-nowrap"
+              title="Reset all short filters"
+            >
+              Clear Filters
+            </button>
+          )}
         </div>
 
-        {/* Right Side: Quick / Short Filters */}
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5">
-          {/* Quick Search */}
-          <div className="relative col-span-2 sm:col-span-1 sm:flex-1 sm:min-w-[170px]">
+        {/* Filter Rows: 4 filters per row on Records (4 + 4), clean grid on Miles/Hours */}
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 ${
+            activeTab === "records" ? "lg:grid-cols-4" : "lg:grid-cols-3"
+          } gap-2.5 w-full`}
+        >
+          {/* 1. Quick Search */}
+          <div className="relative w-full min-w-0">
             <input
               type="text"
               value={quickSearchText}
               onChange={(e: any) => setQuickSearchText(e.target.value)}
               placeholder="Quick search..."
-              className="w-full px-3 py-1.5 text-xs sm:text-sm bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F96176] focus:bg-white text-gray-800 transition"
+              className="w-full px-3 py-2 text-xs sm:text-sm bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F96176] focus:bg-white text-gray-800 transition"
             />
             {quickSearchText && (
               <button
                 onClick={() => setQuickSearchText("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs w-4 h-4 flex items-center justify-center rounded-full hover:bg-gray-200"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs w-4 h-4 flex items-center justify-center rounded-full hover:bg-gray-200"
               >
                 ×
               </button>
             )}
           </div>
 
-          {/* Company Filter Dropdown (Placed before Vehicle Filter) */}
+          {/* 2. Company Filter Dropdown */}
           <select
             value={quickCompanyFilter}
             onChange={(e: any) =>
               handleQuickCompanyFilterChange(e.target.value)
             }
-            className={`w-full sm:w-auto sm:max-w-[170px] truncate px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+            className={`w-full min-w-0 truncate px-3 py-2 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
               quickCompanyFilter !== "all"
                 ? "bg-rose-50 border-[#F96176] text-[#F96176]"
                 : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
@@ -6223,13 +6217,13 @@ export default function RecordsPage() {
             ))}
           </select>
 
-          {/* Vehicle Make Filter Dropdown */}
+          {/* 3. Vehicle Make Filter Dropdown */}
           <select
             value={quickVehicleMakeFilter}
             onChange={(e: any) =>
               handleQuickVehicleMakeFilterChange(e.target.value)
             }
-            className={`w-full sm:w-auto sm:max-w-[170px] truncate px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+            className={`w-full min-w-0 truncate px-3 py-2 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
               quickVehicleMakeFilter !== "all"
                 ? "bg-rose-50 border-[#F96176] text-[#F96176]"
                 : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
@@ -6243,11 +6237,11 @@ export default function RecordsPage() {
             ))}
           </select>
 
-          {/* Vehicle Filter Dropdown */}
+          {/* 4. Vehicle Filter Dropdown */}
           <select
             value={quickVehicleFilter}
             onChange={(e: any) => setQuickVehicleFilter(e.target.value)}
-            className={`w-full sm:w-auto sm:max-w-[170px] truncate px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+            className={`w-full min-w-0 truncate px-3 py-2 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
               quickVehicleFilter !== "all"
                 ? "bg-rose-50 border-[#F96176] text-[#F96176]"
                 : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
@@ -6261,7 +6255,7 @@ export default function RecordsPage() {
             ))}
           </select>
 
-          {/* Vehicle Type Filter Dropdown (Truck or Trailer) */}
+          {/* 5. Vehicle Type Filter Dropdown (Truck or Trailer) */}
           <select
             value={quickTypeFilter}
             onChange={(e: any) =>
@@ -6269,7 +6263,7 @@ export default function RecordsPage() {
                 e.target.value as "all" | "truck" | "trailer"
               )
             }
-            className={`w-full sm:w-auto px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+            className={`w-full min-w-0 truncate px-3 py-2 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
               quickTypeFilter !== "all"
                 ? "bg-rose-50 border-[#F96176] text-[#F96176]"
                 : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
@@ -6280,7 +6274,7 @@ export default function RecordsPage() {
             <option value="trailer">🚚 Trailer</option>
           </select>
 
-          {/* Payment Status Dropdown Filter */}
+          {/* 6. Payment Status Dropdown Filter */}
           {activeTab === "records" && (
             <select
               value={quickPaymentFilter}
@@ -6289,7 +6283,7 @@ export default function RecordsPage() {
                   e.target.value as "all" | "paid" | "unpaid" | "partial"
                 )
               }
-              className={`w-full sm:w-auto px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+              className={`w-full min-w-0 truncate px-3 py-2 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
                 quickPaymentFilter !== "all"
                   ? "bg-rose-50 border-[#F96176] text-[#F96176]"
                   : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
@@ -6302,12 +6296,12 @@ export default function RecordsPage() {
             </select>
           )}
 
-          {/* Workshop Dropdown Filter */}
+          {/* 7. Workshop Dropdown Filter */}
           {activeTab === "records" && (
             <select
               value={quickWorkshopFilter}
               onChange={(e: any) => setQuickWorkshopFilter(e.target.value)}
-              className={`w-full sm:w-auto sm:max-w-[170px] truncate px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+              className={`w-full min-w-0 truncate px-3 py-2 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
                 quickWorkshopFilter !== "all"
                   ? "bg-rose-50 border-[#F96176] text-[#F96176]"
                   : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
@@ -6322,7 +6316,7 @@ export default function RecordsPage() {
             </select>
           )}
 
-          {/* Sort By Dropdown (Records Tab & Miles/Hours Tab) */}
+          {/* 8. Sort By Dropdown (Records Tab & Miles/Hours Tab) */}
           {activeTab === "records" ? (
             <select
               value={quickSortOption}
@@ -6338,7 +6332,7 @@ export default function RecordsPage() {
                     | "vehicle_desc"
                 )
               }
-              className={`w-full sm:w-auto px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+              className={`w-full min-w-0 truncate px-3 py-2 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
                 quickSortOption !== "date_desc"
                   ? "bg-rose-50 border-[#F96176] text-[#F96176]"
                   : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
@@ -6358,7 +6352,7 @@ export default function RecordsPage() {
               onChange={(e: any) =>
                 setMilesSortOption(e.target.value as MilesSortOption)
               }
-              className={`w-full sm:w-auto px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+              className={`w-full min-w-0 truncate px-3 py-2 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
                 milesSortOption !== "date_desc"
                   ? "bg-rose-50 border-[#F96176] text-[#F96176]"
                   : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
@@ -6373,17 +6367,6 @@ export default function RecordsPage() {
               <option value="unit_desc">Miles/Hours: Highest</option>
               <option value="unit_asc">Miles/Hours: Lowest</option>
             </select>
-          )}
-
-          {/* Reset / Clear All Filters */}
-          {isQuickFilterActive && (
-            <button
-              onClick={clearQuickFilters}
-              className="col-span-2 sm:col-span-1 px-3 py-1.5 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition shadow-2xs cursor-pointer"
-              title="Reset all short filters"
-            >
-              Clear
-            </button>
           )}
         </div>
       </div>
