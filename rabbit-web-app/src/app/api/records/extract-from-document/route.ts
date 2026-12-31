@@ -270,8 +270,7 @@ export async function POST(req: NextRequest) {
       2
     );
 
-    const model =
-      process.env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-4-5-20250929";
+    const model = process.env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-5-6";
 
     const anthropicRes = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -283,7 +282,6 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify({
         model,
         max_tokens: 2048,
-        temperature: 0,
         system: systemPrompt,
         tools: [
           {
@@ -386,8 +384,7 @@ export async function POST(req: NextRequest) {
           },
         ],
         tool_choice: {
-          type: "tool",
-          name: "submit_extracted_service_record",
+          type: "auto",
         },
         messages: [
           {
@@ -407,32 +404,62 @@ export async function POST(req: NextRequest) {
     if (!anthropicRes.ok) {
       const errBody = await anthropicRes.text();
       console.error("Anthropic API error:", anthropicRes.status, errBody);
+      let detailedError =
+        "AI extraction failed while communicating with Anthropic. Please verify your API key and document.";
+      try {
+        const parsedErr = JSON.parse(errBody);
+        const apiMsg = parsedErr?.error?.message;
+        if (typeof apiMsg === "string" && apiMsg.trim()) {
+          detailedError = `Anthropic error (${anthropicRes.status}): ${apiMsg}`;
+        }
+      } catch {
+        // Keep fallback error message if response body is not JSON
+      }
       return NextResponse.json(
-        {
-          error:
-            "AI extraction failed while communicating with Anthropic. Please verify your API key and document.",
-        },
-        { status: 502 }
+        { error: detailedError },
+        { status: anthropicRes.status === 401 ? 401 : 502 }
       );
     }
 
     const anthropicJson = await anthropicRes.json();
-    const toolUseBlock = Array.isArray(anthropicJson?.content)
-      ? anthropicJson.content.find(
-          (block: { type?: string; name?: string }) =>
-            block.type === "tool_use" &&
-            block.name === "submit_extracted_service_record"
-        )
-      : null;
+    const contentBlocks = Array.isArray(anthropicJson?.content)
+      ? anthropicJson.content
+      : [];
+    const toolUseBlock = contentBlocks.find(
+      (block: { type?: string; name?: string }) =>
+        block.type === "tool_use" &&
+        block.name === "submit_extracted_service_record"
+    );
 
-    if (!toolUseBlock?.input) {
+    let rawInput: Partial<ExtractedRecordPayload> | null =
+      toolUseBlock?.input && typeof toolUseBlock.input === "object"
+        ? (toolUseBlock.input as Partial<ExtractedRecordPayload>)
+        : null;
+
+    // Fallback in case the model outputs raw JSON text under tool_choice: auto
+    if (!rawInput) {
+      const textBlock = contentBlocks.find(
+        (block: { type?: string; text?: string }) =>
+          block.type === "text" && typeof block.text === "string"
+      );
+      if (textBlock?.text) {
+        const jsonMatch = textBlock.text.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          try {
+            rawInput = JSON.parse(jsonMatch[0]) as Partial<ExtractedRecordPayload>;
+          } catch {
+            // Keep null so error below handles it cleanly
+          }
+        }
+      }
+    }
+
+    if (!rawInput) {
       return NextResponse.json(
         { error: "AI did not return structured record data." },
         { status: 502 }
       );
     }
-
-    const rawInput = toolUseBlock.input as Partial<ExtractedRecordPayload>;
     const warnings: string[] = Array.isArray(rawInput.warnings)
       ? rawInput.warnings.map((w) => String(w || "").trim()).filter(Boolean)
       : [];
