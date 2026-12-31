@@ -50,3 +50,61 @@ export function isOfficeRole(role?: string | null): boolean {
     trimmed !== "Owner"
   );
 }
+
+export interface CrudPermissionFlags {
+  view: boolean;
+  edit: boolean;
+  add: boolean;
+}
+
+interface PermissionSource {
+  role?: string | null;
+  isOwner?: boolean;
+  isCheque?: boolean;
+  chequePermission?: Partial<CrudPermissionFlags> | null;
+  isDispatch?: boolean;
+  dispatchPermission?: Partial<CrudPermissionFlags> | null;
+}
+
+export function resolveChequePermission(
+  userData?: PermissionSource | null
+): CrudPermissionFlags {
+  if (!userData) return { view: false, edit: false, add: false };
+  if (userData.role === "Owner" || userData.isOwner === true) {
+    return { view: true, edit: true, add: true };
+  }
+  const cp = userData.chequePermission;
+  if (cp && typeof cp === "object") {
+    return {
+      view: cp.view === true,
+      edit: cp.edit === true,
+      add: cp.add === true,
+    };
+  }
+  const legacyCheque = userData.isCheque === true;
+  return { view: legacyCheque, edit: legacyCheque, add: legacyCheque };
+}
+
+export function resolveDispatchPermission(
+  userData?: PermissionSource | null
+): CrudPermissionFlags {
+  if (!userData) return { view: false, edit: false, add: false };
+  if (userData.role === "Owner" || userData.isOwner === true) {
+    return { view: true, edit: true, add: true };
+  }
+  const dp = userData.dispatchPermission;
+  if (dp && typeof dp === "object") {
+    return {
+      view: dp.view === true,
+      edit: dp.edit === true,
+      add: dp.add === true,
+    };
+  }
+  const legacyDispatch =
+    userData.isDispatch === true || userData.role === "SubOwner";
+  return { view: legacyDispatch, edit: legacyDispatch, add: legacyDispatch };
+}
+
+export function hasAnyCrudPermission(perm: CrudPermissionFlags): boolean {
+  return perm.view || perm.edit || perm.add;
+}

@@ -96,6 +96,17 @@ class DatabaseServices {
       'isVendor': false,
       "isView": true,
       "isCheque": true,
+      "chequePermission": {
+        "view": true,
+        "edit": true,
+        "add": true,
+      },
+      "isDispatch": true,
+      "dispatchPermission": {
+        "view": true,
+        "edit": true,
+        "add": true,
+      },
       "expensesPermission": {
         "view": true,
         "edit": true,

@@ -32,6 +32,11 @@ import {
 import { useAuth } from "@/contexts/AuthContexts";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { isAllowedAdminEmail } from "@/lib/adminConfig";
+import {
+  resolveChequePermission,
+  resolveDispatchPermission,
+  hasAnyCrudPermission,
+} from "@/lib/teamRoles";
 import { cn } from "@/lib/utils";
 import {
   doc,
@@ -61,6 +66,17 @@ interface UserData {
   isAdd?: boolean;
   isEdit?: boolean;
   isCheque?: boolean;
+  chequePermission?: {
+    view?: boolean;
+    edit?: boolean;
+    add?: boolean;
+  };
+  isDispatch?: boolean;
+  dispatchPermission?: {
+    view?: boolean;
+    edit?: boolean;
+    add?: boolean;
+  };
   expensesPermission?: {
     view?: boolean;
     edit?: boolean;
@@ -186,6 +202,8 @@ export default function AppSidebar() {
     userData?.role === "Owner" || userData?.role === "SubOwner";
   const isOwnerRole =
     userData?.role === "Owner" || userData?.role === "owner";
+  const chequePerm = resolveChequePermission(userData);
+  const dispatchPerm = resolveDispatchPermission(userData);
 
   const guestSections: NavSection[] = [
     {
@@ -268,22 +286,25 @@ export default function AppSidebar() {
     {
       key: "dispatch",
       title: "Dispatch",
-      visible: isOwnerOrSubOwner,
+      visible: hasAnyCrudPermission(dispatchPerm),
       items: [
         {
           label: "Create Load",
           href: "/create-new-load",
           icon: <Truck size={17} />,
+          visible: dispatchPerm.add,
         },
         {
           label: "View Load",
           href: "/truck-dispatch",
           icon: <Truck size={17} />,
+          visible: dispatchPerm.view || dispatchPerm.edit,
         },
         {
           label: "Reports",
           href: "/dispatch-reports",
           icon: <Users size={17} />,
+          visible: dispatchPerm.view,
         },
       ],
     },
@@ -292,7 +313,7 @@ export default function AppSidebar() {
       title: "Financial",
       items: [
         {
-          label: "Other Expenses",
+          label: "Income/Expenses",
           href: "/other-expenses",
           icon: <DollarSign size={17} />,
           visible:
@@ -303,7 +324,7 @@ export default function AppSidebar() {
           label: "Write Check",
           href: "/account/manage-check",
           icon: <CheckSquare size={17} />,
-          visible: isOwnerRole || userData?.isCheque === true,
+          visible: hasAnyCrudPermission(chequePerm),
         },
         {
           label: "Pay Invoice",

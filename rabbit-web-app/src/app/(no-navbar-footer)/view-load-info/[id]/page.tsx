@@ -42,6 +42,8 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { useAuth } from "@/contexts/AuthContexts";
+import { resolveDispatchPermission } from "@/lib/teamRoles";
 import { GlobalToastError } from "@/utils/globalErrorToast";
 import { sendLoadCompletionEmail } from "@/utils/sendLoadCompletionEmail";
 import toast from "react-hot-toast";
@@ -1269,6 +1271,10 @@ const ActionDropdown = ({
 
 // --- Main Page Component ---
 export default function LoadDetailsPage() {
+  const { user, userData: authUserData, isLoading: isAuthLoading } =
+    useAuth() || { user: null, userData: null, isLoading: false };
+  const dispatchPermission = resolveDispatchPermission(authUserData);
+  const canEditDispatch = dispatchPermission.edit;
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const loadDocId = Array.isArray(params?.id) ? params.id[0] : params?.id;
@@ -2031,6 +2037,10 @@ export default function LoadDetailsPage() {
   const handleStatusChange = async (
     e: React.ChangeEvent<HTMLSelectElement>
   ) => {
+    if (!canEditDispatch) {
+      toast.error("You do not have permission to edit load status.");
+      return;
+    }
     const newStatus = e.target.value;
     if (!newStatus || newStatus === loadData.status) return;
 
@@ -2233,6 +2243,7 @@ export default function LoadDetailsPage() {
                         value={loadData.status}
                         options={loadStatusOptions}
                         onChange={handleStatusChange}
+                        disabled={!canEditDispatch}
                       />
                     </div>
                     <div>

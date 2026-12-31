@@ -70,12 +70,12 @@ class _EditTeamMemberState extends State<EditTeamMember> {
   String? selectedRoleCategory;
   final TextEditingController officeRoleController = TextEditingController();
   List<String> selectedRecordAccess = [];
-  List<String> selectedChequeAccess = [];
+  List<String> selectedChequePermission = [];
+  List<String> selectedDispatchPermission = [];
   List<String> selectedExpensesPermission = [];
   List<String> recordAccessCheckBox = ["View", "Edit", "Add"];
-  List<String> chequeAccessCheckBox = [
-    "Cheque",
-  ];
+  List<String> chequePermissionCheckBox = ["View", "Edit", "Add"];
+  List<String> dispatchPermissionCheckBox = ["View", "Edit", "Add"];
   List<String> expensesPermissionCheckBox = ["View", "Edit", "Add"];
 
   @override
@@ -154,7 +154,22 @@ class _EditTeamMemberState extends State<EditTeamMember> {
         if (memberDoc['isView'] == true) selectedRecordAccess.add('View');
         if (memberDoc['isEdit'] == true) selectedRecordAccess.add('Edit');
         if (memberDoc['isAdd'] == true) selectedRecordAccess.add('Add');
-        if (memberDoc['isCheque'] == true) selectedChequeAccess.add('Cheque');
+
+        final resolvedCheque = resolveChequePermission(memberData);
+        if (resolvedCheque['view'] == true) selectedChequePermission.add('View');
+        if (resolvedCheque['edit'] == true) selectedChequePermission.add('Edit');
+        if (resolvedCheque['add'] == true) selectedChequePermission.add('Add');
+
+        final resolvedDispatch = resolveDispatchPermission(memberData);
+        if (resolvedDispatch['view'] == true) {
+          selectedDispatchPermission.add('View');
+        }
+        if (resolvedDispatch['edit'] == true) {
+          selectedDispatchPermission.add('Edit');
+        }
+        if (resolvedDispatch['add'] == true) {
+          selectedDispatchPermission.add('Add');
+        }
 
         final expPerm = memberData['expensesPermission'];
         if (expPerm is Map) {
@@ -521,29 +536,57 @@ class _EditTeamMemberState extends State<EditTeamMember> {
                     if (isOfficeRole(selectedRole)) ...[
                       Column(
                         children: [
-                          //cheque access
+                          // Cheque Permission
                           Text(
-                            "Assign Cheque Access",
+                            "Cheque Permission",
                             style: appStyle(16, Colors.black, FontWeight.bold),
                           ),
                           SizedBox(height: 10.h),
                           Divider(),
-
                           Column(
-                            children: chequeAccessCheckBox.map((chequeAccess) {
+                            children:
+                                chequePermissionCheckBox.map((permission) {
                               return CheckboxListTile(
-                                title: Text(chequeAccess),
-                                value: selectedChequeAccess.contains(
-                                    chequeAccess), // Check if selected
+                                title: Text(permission),
+                                value: selectedChequePermission
+                                    .contains(permission),
                                 onChanged: (bool? selected) {
                                   setState(() {
                                     if (selected == true) {
-                                      selectedChequeAccess
-                                          .add(chequeAccess); // Add to list
-                                      print(selectedRecordAccess);
+                                      selectedChequePermission.add(permission);
                                     } else {
-                                      selectedChequeAccess.remove(
-                                          chequeAccess); // Remove from list
+                                      selectedChequePermission
+                                          .remove(permission);
+                                    }
+                                  });
+                                },
+                              );
+                            }).toList(),
+                          ),
+
+                          // Dispatch Permission
+                          SizedBox(height: 15.h),
+                          Text(
+                            "Dispatch Permission",
+                            style: appStyle(16, Colors.black, FontWeight.bold),
+                          ),
+                          SizedBox(height: 10.h),
+                          Divider(),
+                          Column(
+                            children:
+                                dispatchPermissionCheckBox.map((permission) {
+                              return CheckboxListTile(
+                                title: Text(permission),
+                                value: selectedDispatchPermission
+                                    .contains(permission),
+                                onChanged: (bool? selected) {
+                                  setState(() {
+                                    if (selected == true) {
+                                      selectedDispatchPermission
+                                          .add(permission);
+                                    } else {
+                                      selectedDispatchPermission
+                                          .remove(permission);
                                     }
                                   });
                                 },
@@ -655,8 +698,34 @@ class _EditTeamMemberState extends State<EditTeamMember> {
           MaterialCommunityIcons.home,
         ),
         SizedBox(height: 15.h),
-        // Other fields intentionally commented out for Other Staff & Vendor:
-        // Company Name, Telephone, Email 2, City, State, Country, Postal/Zip
+        _buildEditableField(
+          "City (Optional)",
+          TextInputType.text,
+          cityController,
+          MaterialCommunityIcons.city,
+        ),
+        SizedBox(height: 15.h),
+        _buildEditableField(
+          "State (Optional)",
+          TextInputType.text,
+          stateController,
+          Icons.map,
+        ),
+        SizedBox(height: 15.h),
+        _buildEditableField(
+          "Country (Optional)",
+          TextInputType.text,
+          countryController,
+          Icons.public,
+        ),
+        SizedBox(height: 15.h),
+        _buildEditableField(
+          "Zip Code (Optional)",
+          TextInputType.number,
+          postalController,
+          Icons.local_post_office,
+        ),
+        SizedBox(height: 15.h),
       ],
     );
   }
@@ -803,7 +872,18 @@ class _EditTeamMemberState extends State<EditTeamMember> {
         "isView": selectedRecordAccess.contains("View"),
         "isEdit": selectedRecordAccess.contains("Edit"),
         "isAdd": selectedRecordAccess.contains("Add"),
-        "isCheque": selectedChequeAccess.contains("Cheque"),
+        "chequePermission": {
+          "view": selectedChequePermission.contains("View"),
+          "edit": selectedChequePermission.contains("Edit"),
+          "add": selectedChequePermission.contains("Add"),
+        },
+        "isCheque": selectedChequePermission.isNotEmpty,
+        "dispatchPermission": {
+          "view": selectedDispatchPermission.contains("View"),
+          "edit": selectedDispatchPermission.contains("Edit"),
+          "add": selectedDispatchPermission.contains("Add"),
+        },
+        "isDispatch": selectedDispatchPermission.isNotEmpty,
         "expensesPermission": {
           "view": selectedExpensesPermission.contains("View"),
           "edit": selectedExpensesPermission.contains("Edit"),

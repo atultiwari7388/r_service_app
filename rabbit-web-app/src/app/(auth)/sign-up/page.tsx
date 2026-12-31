@@ -507,6 +507,17 @@ const Signup: React.FC = () => {
         isVendor: false,
         isView: true,
         isCheque: true,
+        chequePermission: {
+          view: true,
+          edit: true,
+          add: true,
+        },
+        isDispatch: true,
+        dispatchPermission: {
+          view: true,
+          edit: true,
+          add: true,
+        },
         payMode: "",
         isEdit: true,
         isDelete: true,

@@ -58,6 +58,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
   String _selectedTypeFilter = "All"; // "All", "Credit", "Debit"
   DateTimeRange? _selectedDateRange;
   String _selectedCompanyFilter = "All";
+  String _selectedVehicleMakeFilter = "All";
   String _selectedVehicleTypeFilter = "All"; // "All", "Truck", "Trailer"
   String _selectedVehicleFilter = "All";
 
@@ -361,8 +362,8 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
           'id': doc.id,
           'vehicleNumber': vNum,
           'vehicleType': (data['vehicleType'] ?? 'Truck').toString().trim(),
-          'companyName':
-              (data['myCompany'] ?? data['companyName'] ?? '').toString().trim(),
+          'vehicleMake': (data['companyName'] ?? '').toString().trim(),
+          'companyName': (data['myCompany'] ?? '').toString().trim(),
           'myCompany': (data['myCompany'] ?? '').toString().trim(),
           'mycomId': (data['mycomId'] ?? '').toString().trim(),
         });
@@ -421,6 +422,48 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
     return (exp.vehicleNumber.isNotEmpty || exp.vehicleId.isNotEmpty)
         ? 'Truck'
         : '';
+  }
+
+  String _getExpenseVehicleMake(OtherExpenseModel exp) {
+    if (exp.vehicleId.isNotEmpty) {
+      final byId = _ownerVehicles.firstWhereOrNull(
+          (v) => v['id'].toString().toLowerCase() == exp.vehicleId.toLowerCase());
+      if (byId != null && (byId['vehicleMake'] ?? '').toString().isNotEmpty) {
+        return byId['vehicleMake'].toString();
+      }
+    }
+    if (exp.vehicleNumber.isNotEmpty) {
+      final byNum = _ownerVehicles.firstWhereOrNull((v) =>
+          v['vehicleNumber'].toString().toLowerCase() ==
+          exp.vehicleNumber.toLowerCase().trim());
+      if (byNum != null && (byNum['vehicleMake'] ?? '').toString().isNotEmpty) {
+        return byNum['vehicleMake'].toString();
+      }
+    }
+    return '';
+  }
+
+  List<String> _buildAvailableVehicleMakes() {
+    final seenLower = <String>{};
+    final result = <String>[];
+    for (final v in _ownerVehicles) {
+      if (_userRole != 'Owner') {
+        final vId = (v['id'] ?? '').toString().trim();
+        final vNum = (v['vehicleNumber'] ?? '').toString().trim();
+        final clean = _cleanVehicleNum(vNum);
+        final allowed = _assignedVehicleIds.contains(vId) ||
+            _assignedVehicleNumbers.contains(vNum.toLowerCase()) ||
+            _assignedVehicleNumbers.contains(clean);
+        if (!allowed) continue;
+      }
+      final make = (v['vehicleMake'] ?? '').toString().trim();
+      if (make.isEmpty) continue;
+      if (seenLower.add(make.toLowerCase())) {
+        result.add(make);
+      }
+    }
+    result.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return result;
   }
 
   List<String> _buildAvailableCompanies(List<OtherExpenseModel> allExpenses) {
@@ -493,6 +536,15 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
       }).toList();
     }
 
+    if (_selectedVehicleMakeFilter != "All") {
+      final targetMakeLower = _selectedVehicleMakeFilter.toLowerCase().trim();
+      filtered = filtered
+          .where((v) =>
+              (v['vehicleMake'] ?? '').toString().toLowerCase().trim() ==
+              targetMakeLower)
+          .toList();
+    }
+
     if (_selectedVehicleTypeFilter != "All") {
       final targetTypeLower = _selectedVehicleTypeFilter.toLowerCase();
       filtered = filtered
@@ -529,6 +581,23 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
     });
   }
 
+  void _onVehicleMakeFilterChanged(String nextMake) {
+    setState(() {
+      _selectedVehicleMakeFilter = nextMake;
+      if (nextMake != "All" && _selectedVehicleFilter != "All") {
+        final targetMake = nextMake.toLowerCase().trim();
+        final match = _ownerVehicles.firstWhereOrNull((v) =>
+            v['vehicleNumber'].toString().toLowerCase() ==
+            _selectedVehicleFilter.toLowerCase());
+        if (match == null ||
+            (match['vehicleMake'] ?? '').toString().toLowerCase().trim() !=
+                targetMake) {
+          _selectedVehicleFilter = "All";
+        }
+      }
+    });
+  }
+
   void _onVehicleTypeFilterChanged(String nextType) {
     setState(() {
       _selectedVehicleTypeFilter = nextType;
@@ -548,6 +617,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
   bool get _hasActiveFilters =>
       _selectedTypeFilter != "All" ||
       _selectedCompanyFilter != "All" ||
+      _selectedVehicleMakeFilter != "All" ||
       _selectedVehicleTypeFilter != "All" ||
       _selectedVehicleFilter != "All" ||
       _selectedDateRange != null ||
@@ -558,6 +628,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
       _searchController.clear();
       _selectedTypeFilter = "All";
       _selectedCompanyFilter = "All";
+      _selectedVehicleMakeFilter = "All";
       _selectedVehicleTypeFilter = "All";
       _selectedVehicleFilter = "All";
       _selectedDateRange = null;
@@ -576,6 +647,15 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
           exp.companyName.trim().toLowerCase() !=
               _selectedCompanyFilter.trim().toLowerCase()) {
         return false;
+      }
+
+      // 2b. Vehicle Make Filter
+      if (_selectedVehicleMakeFilter != "All") {
+        final recMake = _getExpenseVehicleMake(exp);
+        if (recMake.trim().toLowerCase() !=
+            _selectedVehicleMakeFilter.trim().toLowerCase()) {
+          return false;
+        }
       }
 
       // 3. Vehicle Type Filter
@@ -647,7 +727,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
 
     try {
       final excel = excel_pkg.Excel.createExcel();
-      final sheet = excel['Other Expenses'];
+      final sheet = excel['Income & Expenses'];
       excel.delete('Sheet1');
 
       // Headers matching web /other-expenses
@@ -699,7 +779,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
       if (bytes != null) {
         await file.writeAsBytes(bytes);
         await Share.shareXFiles([XFile(file.path)],
-            text: 'Other Expenses Report');
+            text: 'Income/Expenses Report');
       }
     } catch (e) {
       log("Error exporting excel: $e");
@@ -728,7 +808,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
         }
       }
       final rawNet = totalCredit - totalDebit;
-      final netBalance = rawNet.abs() < 0.005 ? 0.0 : rawNet;
+      final netBalance = (rawNet <= 0 || rawNet.abs() < 0.005) ? 0.0 : rawNet;
 
       // Dynamic company heading matching web /other-expenses
       String reportCompanyName;
@@ -778,7 +858,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
                             fontSize: 18,
                             fontWeight: pw.FontWeight.bold,
                             color: PdfColors.red800)),
-                    pw.Text('Other Expenses & Income Statement',
+                    pw.Text('Income & Expenses Statement',
                         style: pw.TextStyle(
                             fontSize: 12, color: PdfColors.grey700)),
                     if (activeFilterParts.isNotEmpty)
@@ -917,7 +997,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
         appBar: AppBar(
           backgroundColor: kLightWhite,
           elevation: 0,
-          title: Text("Other Expenses",
+          title: Text("Income/Expenses",
               style: appStyle(18, kDark, FontWeight.bold)),
         ),
         body: const Center(child: CircularProgressIndicator(color: kPrimary)),
@@ -934,7 +1014,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
               Icon(Icons.arrow_back_ios_new_rounded, size: 18.sp, color: kDark),
           onPressed: () => Get.back(),
         ),
-        title: Text("Other Expenses",
+        title: Text("Income/Expenses",
             style: appStyle(18, kDark, FontWeight.bold)),
         actions: [
           if (_hasActiveFilters)
@@ -972,7 +1052,7 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
                     ),
                     SizedBox(height: 6.h),
                     Text(
-                      "You do not have permission to view Other Expenses.",
+                      "You do not have permission to view Income/Expenses.",
                       textAlign: TextAlign.center,
                       style: appStyle(13, kGray, FontWeight.normal),
                     ),
@@ -1021,10 +1101,11 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
 
           final filteredExpenses = _filterExpenses(allExpenses);
           final availableCompanies = _buildAvailableCompanies(allExpenses);
+          final availableVehicleMakes = _buildAvailableVehicleMakes();
           final availableVehicles =
               _buildAvailableVehiclesForFilter(allExpenses);
 
-          // Calculate summary totals
+          // Calculate summary totals (clamp negative balance to 0.00)
           double totalCredit = 0.0;
           double totalDebit = 0.0;
           for (var exp in filteredExpenses) {
@@ -1035,7 +1116,8 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
             }
           }
           final rawNet = totalCredit - totalDebit;
-          final netBalance = rawNet.abs() < 0.005 ? 0.0 : rawNet;
+          final netBalance =
+              (rawNet <= 0 || rawNet.abs() < 0.005) ? 0.0 : rawNet;
 
           return Column(
             children: [
@@ -1350,6 +1432,31 @@ class _OtherExpensesScreenState extends State<OtherExpensesScreen> {
                             ],
                             onChanged: (val) =>
                                 _onCompanyFilterChanged(val ?? "All"),
+                          ),
+                          SizedBox(width: 6.w),
+
+                          // Vehicle Make Filter Dropdown
+                          _buildFilterDropdown(
+                            value: availableVehicleMakes
+                                    .contains(_selectedVehicleMakeFilter)
+                                ? _selectedVehicleMakeFilter
+                                : "All",
+                            defaultLabel: "All Makes",
+                            icon: Icons.directions_car_filled_rounded,
+                            items: [
+                              const DropdownMenuItem(
+                                value: "All",
+                                child: Text("All Vehicle Makes"),
+                              ),
+                              ...availableVehicleMakes.map(
+                                (m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(m),
+                                ),
+                              ),
+                            ],
+                            onChanged: (val) =>
+                                _onVehicleMakeFilterChanged(val ?? "All"),
                           ),
                           SizedBox(width: 6.w),
 

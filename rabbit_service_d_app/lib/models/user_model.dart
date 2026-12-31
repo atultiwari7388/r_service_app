@@ -33,6 +33,8 @@ class UserModel {
   String hva;
 
   Map<String, dynamic> expensesPermission;
+  Map<String, dynamic> chequePermission;
+  Map<String, dynamic> dispatchPermission;
 
   DateTime createdAt;
   DateTime updatedAt;
@@ -62,10 +64,16 @@ class UserModel {
     this.abn = '',
     this.hva = '',
     Map<String, dynamic>? expensesPermission,
+    Map<String, dynamic>? chequePermission,
+    Map<String, dynamic>? dispatchPermission,
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : expensesPermission =
             expensesPermission ?? {'view': true, 'edit': true, 'add': true},
+        chequePermission =
+            chequePermission ?? {'view': true, 'edit': true, 'add': true},
+        dispatchPermission =
+            dispatchPermission ?? {'view': true, 'edit': true, 'add': true},
         createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
 
@@ -96,6 +104,8 @@ class UserModel {
       'abn': abn,
       'hva': hva,
       'expensesPermission': expensesPermission,
+      'chequePermission': chequePermission,
+      'dispatchPermission': dispatchPermission,
       'createdAt': createdAt,
       'updatedAt': updatedAt,
     };
@@ -129,6 +139,12 @@ class UserModel {
       hva: map['hva'] ?? '',
       expensesPermission: map['expensesPermission'] is Map
           ? Map<String, dynamic>.from(map['expensesPermission'])
+          : {'view': true, 'edit': true, 'add': true},
+      chequePermission: map['chequePermission'] is Map
+          ? Map<String, dynamic>.from(map['chequePermission'])
+          : {'view': true, 'edit': true, 'add': true},
+      dispatchPermission: map['dispatchPermission'] is Map
+          ? Map<String, dynamic>.from(map['dispatchPermission'])
           : {'view': true, 'edit': true, 'add': true},
       createdAt: map['createdAt'] is Timestamp
           ? (map['createdAt'] as Timestamp).toDate()

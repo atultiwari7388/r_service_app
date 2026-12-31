@@ -236,6 +236,7 @@ export default function OtherExpensesPage() {
     "All"
   );
   const [companyFilter, setCompanyFilter] = useState<string>("All");
+  const [vehicleMakeFilter, setVehicleMakeFilter] = useState<string>("All");
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState<
     "All" | "Truck" | "Trailer"
   >("All");
@@ -641,6 +642,23 @@ export default function OtherExpensesPage() {
   // Derived available companies for filter (from fetched companies + any companyName recorded in records)
   const availableCompanies = useMemo(() => {
     const map = new Map<string, string>();
+    if (vehicleScope === "carrier") {
+      carrierVehicles.forEach((cv) => {
+        const comp = (cv.companyName || "").trim();
+        if (comp) {
+          map.set(comp.toLowerCase(), comp);
+        }
+      });
+      carrierExpenses.forEach((r) => {
+        if (r.companyName?.trim()) {
+          const key = r.companyName.trim().toLowerCase();
+          if (!map.has(key)) {
+            map.set(key, r.companyName.trim());
+          }
+        }
+      });
+      return Array.from(map.values()).sort(alphanumericSort);
+    }
     if (userRole === "SubOwner" || isTeamMember) {
       vehicles.forEach((v) => {
         const comp = (v.companyName || v.myCompany || "").trim();
@@ -682,6 +700,9 @@ export default function OtherExpensesPage() {
     }
     return Array.from(map.values()).sort(alphanumericSort);
   }, [
+    vehicleScope,
+    carrierVehicles,
+    carrierExpenses,
     companies,
     records,
     vehicles,
@@ -699,8 +720,31 @@ export default function OtherExpensesPage() {
       if (v.id) map.set(v.id.toLowerCase(), vType);
       if (v.vehicleNumber) map.set(v.vehicleNumber.toLowerCase().trim(), vType);
     });
+    carrierVehicles.forEach((cv) => {
+      const vType = cv.vehicleType || "Truck";
+      if (cv.vehicleId) map.set(cv.vehicleId.toLowerCase(), vType);
+      if (cv.vehicleNumber) map.set(cv.vehicleNumber.toLowerCase().trim(), vType);
+    });
     return map;
-  }, [vehicles]);
+  }, [vehicles, carrierVehicles]);
+
+  // Map of vehicle ID / vehicle number to Vehicle Make (stored in vehicle.companyName)
+  const vehicleMakeMap = useMemo(() => {
+    const map = new Map<string, string>();
+    vehicles.forEach((v) => {
+      const make = (v.companyName || "").trim();
+      if (!make) return;
+      if (v.id) map.set(v.id.toLowerCase(), make);
+      if (v.vehicleNumber) map.set(v.vehicleNumber.toLowerCase().trim(), make);
+    });
+    carrierVehicles.forEach((cv) => {
+      const make = (cv.companyName || "").trim();
+      if (!make) return;
+      if (cv.vehicleId) map.set(cv.vehicleId.toLowerCase(), make);
+      if (cv.vehicleNumber) map.set(cv.vehicleNumber.toLowerCase().trim(), make);
+    });
+    return map;
+  }, [vehicles, carrierVehicles]);
 
   // Helper to determine vehicle type of any given record
   const getRecordVehicleType = useCallback(
@@ -720,6 +764,42 @@ export default function OtherExpensesPage() {
     [vehicleTypeMap]
   );
 
+  // Helper to determine vehicle make of any given record
+  const getRecordVehicleMake = useCallback(
+    (rec: OtherExpenseRecord): string => {
+      if (rec.vehicleId && vehicleMakeMap.has(rec.vehicleId.toLowerCase())) {
+        return vehicleMakeMap.get(rec.vehicleId.toLowerCase())!;
+      }
+      if (
+        rec.vehicleNumber &&
+        vehicleMakeMap.has(rec.vehicleNumber.toLowerCase().trim())
+      ) {
+        return vehicleMakeMap.get(rec.vehicleNumber.toLowerCase().trim())!;
+      }
+      return "";
+    },
+    [vehicleMakeMap]
+  );
+
+  // Derived available Vehicle Makes (same field `companyName` shown in Add Vehicle)
+  const availableVehicleMakes = useMemo(() => {
+    const map = new Map<string, string>();
+    const list =
+      vehicleScope === "carrier"
+        ? carrierVehicles.map((cv) => ({
+            companyName: cv.companyName,
+          }))
+        : vehicles;
+    list.forEach((v) => {
+      const make = (v.companyName || "").trim();
+      if (make) {
+        const key = make.toLowerCase();
+        if (!map.has(key)) map.set(key, make);
+      }
+    });
+    return Array.from(map.values()).sort(alphanumericSort);
+  }, [vehicles, carrierVehicles, vehicleScope]);
+
   // Carrier vehicles transformed for filtering
   const carrierVehiclesForFilter = useMemo(() => {
     return carrierVehicles.map((cv) => ({
@@ -733,11 +813,11 @@ export default function OtherExpensesPage() {
     }));
   }, [carrierVehicles]);
 
-  // Vehicles available for filter based on selected company and selected vehicle type
+  // Vehicles available for filter based on selected company, vehicle make, and vehicle type
   const availableVehiclesForFilter = useMemo(() => {
     let list = vehicleScope === "carrier" ? carrierVehiclesForFilter : vehicles;
 
-    // 1. Filter by Company
+    // 1. Filter by Company (Fleet Company)
     if (companyFilter !== "All") {
       const targetCompanyLower = companyFilter.toLowerCase().trim();
       const matchedCompany = companies.find(
@@ -747,7 +827,7 @@ export default function OtherExpensesPage() {
       );
 
       list = list.filter((v) => {
-        const vCompName = (v.companyName || v.myCompany || "")
+        const vCompName = (v.myCompany || v.companyName || "")
           .toLowerCase()
           .trim();
         if (vCompName && vCompName === targetCompanyLower) return true;
@@ -757,7 +837,15 @@ export default function OtherExpensesPage() {
       });
     }
 
-    // 2. Filter by Vehicle Type (Truck / Trailer)
+    // 2. Filter by Vehicle Make
+    if (vehicleMakeFilter !== "All") {
+      const targetMakeLower = vehicleMakeFilter.toLowerCase().trim();
+      list = list.filter(
+        (v) => (v.companyName || "").toLowerCase().trim() === targetMakeLower
+      );
+    }
+
+    // 3. Filter by Vehicle Type (Truck / Trailer)
     if (vehicleTypeFilter !== "All") {
       const targetTypeLower = vehicleTypeFilter.toLowerCase();
       list = list.filter(
@@ -768,7 +856,33 @@ export default function OtherExpensesPage() {
     return [...list].sort((a, b) =>
       alphanumericSort(a.vehicleNumber, b.vehicleNumber)
     );
-  }, [vehicles, vehicleScope, carrierVehiclesForFilter, companyFilter, vehicleTypeFilter, companies]);
+  }, [
+    vehicles,
+    vehicleScope,
+    carrierVehiclesForFilter,
+    companyFilter,
+    vehicleMakeFilter,
+    vehicleTypeFilter,
+    companies,
+  ]);
+
+  const handleVehicleMakeFilterChange = (selectedMake: string) => {
+    setVehicleMakeFilter(selectedMake);
+    if (selectedMake !== "All" && vehicleFilter !== "All") {
+      const targetMakeLower = selectedMake.toLowerCase().trim();
+      const sourceList =
+        vehicleScope === "carrier" ? carrierVehiclesForFilter : vehicles;
+      const currentVeh = sourceList.find(
+        (v) => v.vehicleNumber === vehicleFilter || v.id === vehicleFilter
+      );
+      if (
+        !currentVeh ||
+        (currentVeh.companyName || "").toLowerCase().trim() !== targetMakeLower
+      ) {
+        setVehicleFilter("All");
+      }
+    }
+  };
 
   // Handle Company filter change with smart vehicle reset
   const handleCompanyFilterChange = (selectedCompany: string) => {
@@ -854,7 +968,18 @@ export default function OtherExpensesPage() {
         }
       }
 
-      // 2. Vehicle Type Filter (Truck vs Trailer)
+      // 2. Vehicle Make Filter
+      if (vehicleMakeFilter !== "All") {
+        const recMake = getRecordVehicleMake(rec);
+        if (
+          recMake.toLowerCase().trim() !==
+          vehicleMakeFilter.toLowerCase().trim()
+        ) {
+          return false;
+        }
+      }
+
+      // 3. Vehicle Type Filter (Truck vs Trailer)
       if (vehicleTypeFilter !== "All") {
         const recType = getRecordVehicleType(rec);
         if (recType.toLowerCase() !== vehicleTypeFilter.toLowerCase()) {
@@ -862,7 +987,7 @@ export default function OtherExpensesPage() {
         }
       }
 
-      // 3. Vehicle Filter
+      // 4. Vehicle Filter
       if (vehicleFilter !== "All") {
         const targetVehicle = vehicleFilter.toLowerCase().trim();
         const matchesVehicle =
@@ -920,12 +1045,15 @@ export default function OtherExpensesPage() {
     });
   }, [
     records,
+    carrierExpenses,
+    vehicleScope,
     userRole,
     isTeamMember,
     assignedVehicleIds,
     assignedVehicleNumbers,
     typeFilter,
     companyFilter,
+    vehicleMakeFilter,
     vehicleTypeFilter,
     vehicleFilter,
     searchQuery,
@@ -933,6 +1061,7 @@ export default function OtherExpensesPage() {
     endDate,
     vehicleTypeMap,
     getRecordVehicleType,
+    getRecordVehicleMake,
   ]);
 
   // Summary calculations
@@ -950,7 +1079,8 @@ export default function OtherExpensesPage() {
 
     const cleanCredit = normalizeZero(credit);
     const cleanDebit = normalizeZero(debit);
-    const net = normalizeZero(cleanCredit - cleanDebit);
+    // Clamp negative balances (e.g. -0.01 or expenses > cash in) to 0.00
+    const net = Math.max(0, normalizeZero(cleanCredit - cleanDebit));
     return {
       totalCredit: cleanCredit,
       totalDebit: cleanDebit,
@@ -1029,7 +1159,7 @@ export default function OtherExpensesPage() {
       if (isCredit) {
         currentBalance = normalizeZero(currentBalance + amount);
       } else {
-        currentBalance = normalizeZero(currentBalance - amount);
+        currentBalance = Math.max(0, normalizeZero(currentBalance - amount));
       }
 
       return {
@@ -1160,7 +1290,7 @@ export default function OtherExpensesPage() {
       ];
 
       const wb = utils.book_new();
-      utils.book_append_sheet(wb, ws, "Other Expenses");
+      utils.book_append_sheet(wb, ws, "Income & Expenses");
       writeFile(
         wb,
         `other_expenses_${format(new Date(), "yyyy-MM-dd")}.xlsx`
@@ -1174,8 +1304,8 @@ export default function OtherExpensesPage() {
           userEmail: user.email || "",
           action: "EXPORT_DATA",
           category: "Expenses",
-          title: `Exported Other Expenses to Excel (${exportData.length} entries)`,
-          description: `Downloaded Excel report for other expenses containing ${exportData.length} records`,
+          title: `Exported Income/Expenses to Excel (${exportData.length} entries)`,
+          description: `Downloaded Excel report for income/expenses containing ${exportData.length} records`,
           metadata: {
             recordCount: exportData.length,
             format: "xlsx",
@@ -1198,7 +1328,7 @@ export default function OtherExpensesPage() {
     }
 
     setIsExportingPdf(true);
-    const toastId = toast.loading("Generating Other Expenses PDF report...");
+    const toastId = toast.loading("Generating Income/Expenses PDF report...");
 
     try {
       const element = pdfTemplateRef.current;
@@ -1266,7 +1396,7 @@ export default function OtherExpensesPage() {
           userEmail: user.email || "",
           action: "EXPORT_DATA",
           category: "Expenses",
-          title: `Exported Other Expenses PDF Report`,
+          title: `Exported Income/Expenses PDF Report`,
           description: `Downloaded PDF report ${filename} containing ${filteredRecords.length} records`,
           metadata: {
             filename,
@@ -1296,7 +1426,7 @@ export default function OtherExpensesPage() {
             Access Restricted
           </h2>
           <p className="text-sm text-gray-500 mb-6">
-            You do not have permission to view Other Expenses. Please contact
+            You do not have permission to view Income/Expenses. Please contact
             your account owner.
           </p>
           <Link
@@ -1327,7 +1457,7 @@ export default function OtherExpensesPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <h1 className="text-2xl font-extrabold text-gray-900 tracking-tight">
-                    Other Expenses
+                    Income/Expenses
                   </h1>
                   <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-rose-100 text-rose-700">
                     Cash In / Cash Out
@@ -1382,6 +1512,8 @@ export default function OtherExpensesPage() {
               value={vehicleScope}
               onChange={(s) => {
                 setVehicleScope(s);
+                setCompanyFilter("All");
+                setVehicleMakeFilter("All");
                 setVehicleFilter("All");
               }}
               carrierCount={carrierVehicles.length}
@@ -1561,6 +1693,28 @@ export default function OtherExpensesPage() {
                 </select>
               </div>
 
+              {/* Vehicle Make Filter Dropdown */}
+              <div className="relative min-w-[140px] flex-1 sm:flex-none">
+                <select
+                  value={vehicleMakeFilter}
+                  onChange={(e) =>
+                    handleVehicleMakeFilterChange(e.target.value)
+                  }
+                  className={`w-full py-2 px-3 bg-gray-50 hover:bg-gray-100/80 focus:bg-white border rounded-xl text-xs text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#F96176] transition-all cursor-pointer font-medium ${
+                    vehicleMakeFilter !== "All"
+                      ? "border-[#F96176] text-[#F96176] font-bold bg-rose-50/40"
+                      : "border-gray-200"
+                  }`}
+                >
+                  <option value="All">All Vehicle Makes</option>
+                  {availableVehicleMakes.map((make) => (
+                    <option key={make} value={make}>
+                      {make}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Vehicle Type Filter Dropdown (Truck / Trailer) */}
               <div className="relative min-w-[130px] flex-1 sm:flex-none">
                 <select
@@ -1666,22 +1820,24 @@ export default function OtherExpensesPage() {
                 {searchQuery ||
                 typeFilter !== "All" ||
                 companyFilter !== "All" ||
+                vehicleMakeFilter !== "All" ||
                 vehicleTypeFilter !== "All" ||
                 vehicleFilter !== "All" ||
                 startDate ||
                 endDate
-                  ? "No matching expenses found"
-                  : "No other expenses recorded yet"}
+                  ? "No matching income/expenses found"
+                  : "No income/expenses recorded yet"}
               </h3>
               <p className="text-xs text-gray-500 max-w-sm mx-auto mb-4">
                 {searchQuery ||
                 typeFilter !== "All" ||
                 companyFilter !== "All" ||
+                vehicleMakeFilter !== "All" ||
                 vehicleTypeFilter !== "All" ||
                 vehicleFilter !== "All" ||
                 startDate ||
                 endDate
-                  ? "Try adjusting your search query, company, vehicle type, vehicle, filter type, or date range."
+                  ? "Try adjusting your search query, company, vehicle make, vehicle type, vehicle, filter type, or date range."
                   : "Record cash inflows (Credit) and cash outflows (Debit) to keep your financials organized."}
               </p>
               {canAdd && (
@@ -1690,7 +1846,7 @@ export default function OtherExpensesPage() {
                   className="inline-flex items-center gap-2 px-4 py-2 bg-[#F96176] hover:bg-[#e04f63] text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
                 >
                   <FaPlus className="text-xs" />
-                  <span>Add Other Expense</span>
+                  <span>Add Income/Expense</span>
                 </button>
               )}
             </div>

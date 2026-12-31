@@ -25,6 +25,7 @@ import 'package:regal_service_d_app/views/app/myCompanies/my_companies_screen.da
 import 'package:regal_service_d_app/views/app/otherExpenses/other_expenses.dart';
 import 'package:regal_service_d_app/views/app/payInvoice/pay_invoice_screen.dart';
 import 'package:regal_service_d_app/views/app/myTeam/my_team_screen.dart';
+import 'package:regal_service_d_app/views/app/myTeam/widgets/office_role_selector.dart';
 import 'package:regal_service_d_app/views/app/myVehicles/my_vehicles_screen.dart';
 import 'package:regal_service_d_app/views/app/notificationScreen/notification_setting.dart';
 import 'package:regal_service_d_app/views/app/onBoard/on_boarding_screen.dart';
@@ -57,6 +58,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool isAnonymous = true;
   bool isProfileComplete = false;
   Map<String, dynamic>? expensesPermission;
+  Map<String, bool>? chequePermission;
+  Map<String, bool>? dispatchPermission;
   EffectiveSubscriptionState _subscriptionState =
       EffectiveSubscriptionState.empty;
   bool _loadingSubscription = true;
@@ -185,7 +188,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
         setState(() {
           role = userData["role"] ?? "";
-          isCheque = userData["isCheque"] ?? false;
+          final resolvedCheque = resolveChequePermission(userData);
+          final resolvedDispatch = resolveDispatchPermission(userData);
+          chequePermission = resolvedCheque;
+          dispatchPermission = resolvedDispatch;
+          isCheque = resolvedCheque['view'] == true ||
+              resolvedCheque['edit'] == true ||
+              resolvedCheque['add'] == true;
           isTeamMember = userData["isTeamMember"] ?? false;
           isAnonymous = userData["isAnonymous"] ?? true;
           isProfileComplete = userData["isProfileComplete"] ?? false;
@@ -327,12 +336,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     if (role == "Owner" ||
                         expensesPermission?['view'] == true) ...[
                       buildListTile(
-                          "assets/other_expenses.png", "Other Expenses", () {
+                          "assets/other_expenses.png", "Income/Expenses", () {
                         if (isAnonymous == true || isProfileComplete == false) {
                           Get.to(() => const RegistrationScreen());
                         } else {
                           _guardFeature(
-                            "Other Expenses",
+                            "Income/Expenses",
                             () => Get.to(() => const OtherExpensesScreen()),
                           );
                         }

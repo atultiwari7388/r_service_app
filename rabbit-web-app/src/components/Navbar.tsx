@@ -22,6 +22,10 @@ import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
 import { HashLoader } from "react-spinners";
 import { IoMdNotificationsOutline } from "react-icons/io";
+import {
+  resolveDispatchPermission,
+  hasAnyCrudPermission,
+} from "@/lib/teamRoles";
 
 interface UserData {
   profilePicture: string;
@@ -32,6 +36,12 @@ interface UserData {
   role: string; // Add role field
   createdBy?: string; // Add createdBy field for SubOwner
   isGuest?: boolean;
+  isDispatch?: boolean;
+  dispatchPermission?: {
+    view?: boolean;
+    edit?: boolean;
+    add?: boolean;
+  };
 }
 
 interface Notification {
@@ -376,38 +386,47 @@ export default function NavBar() {
                       ↳ My Companies
                     </MobileNavLink>
 
-                    {(userData?.role === "Owner" ||
-                      userData?.role === "SubOwner") && (
-                      <>
-                        <div className="pl-3 py-2 text-base font-medium text-gray-900 font-semibold">
-                          Dispatch
-                        </div>
-                        <MobileNavLink
-                          href="/create-new-load"
-                          onClick={toggleMenu}
-                        >
-                          ↳ Create Load
-                        </MobileNavLink>
-                        <MobileNavLink
-                          href="/truck-dispatch"
-                          onClick={toggleMenu}
-                        >
-                          ↳ View Load
-                        </MobileNavLink>
-                        <MobileNavLink
-                          href="/dispatch-reports"
-                          onClick={toggleMenu}
-                        >
-                          ↳ Reports
-                        </MobileNavLink>
-                        <MobileNavLink
-                          href="/dispatch/settings"
-                          onClick={toggleMenu}
-                        >
-                          ↳ Settings
-                        </MobileNavLink>
-                      </>
-                    )}
+                    {(() => {
+                      const dispatchPerm = resolveDispatchPermission(userData);
+                      if (!hasAnyCrudPermission(dispatchPerm)) return null;
+                      return (
+                        <>
+                          <div className="pl-3 py-2 text-base font-medium text-gray-900 font-semibold">
+                            Dispatch
+                          </div>
+                          {dispatchPerm.add && (
+                            <MobileNavLink
+                              href="/create-new-load"
+                              onClick={toggleMenu}
+                            >
+                              ↳ Create Load
+                            </MobileNavLink>
+                          )}
+                          {(dispatchPerm.view || dispatchPerm.edit) && (
+                            <MobileNavLink
+                              href="/truck-dispatch"
+                              onClick={toggleMenu}
+                            >
+                              ↳ View Load
+                            </MobileNavLink>
+                          )}
+                          {dispatchPerm.view && (
+                            <MobileNavLink
+                              href="/dispatch-reports"
+                              onClick={toggleMenu}
+                            >
+                              ↳ Reports
+                            </MobileNavLink>
+                          )}
+                          <MobileNavLink
+                            href="/dispatch/settings"
+                            onClick={toggleMenu}
+                          >
+                            ↳ Settings
+                          </MobileNavLink>
+                        </>
+                      );
+                    })()}
                     <MobileNavLink
                       href="/account/notifications"
                       onClick={toggleMenu}

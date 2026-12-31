@@ -39,6 +39,10 @@ import { db } from "@/lib/firebase";
 import { useAuth } from "@/contexts/AuthContexts";
 import { GlobalToastError } from "@/utils/globalErrorToast";
 import { logActivity } from "@/lib/auditLogger";
+import {
+  CrudPermissionFlags,
+  resolveDispatchPermission,
+} from "@/lib/teamRoles";
 
 interface NormalizedLoad {
   id: string;
@@ -137,6 +141,13 @@ export default function DispatchReportsPage() {
   } = useAuth() || { user: null };
   const [effectiveUserId, setEffectiveUserId] = useState<string>("");
   const [userRole, setUserRole] = useState<string>("");
+  const [dispatchPermission, setDispatchPermission] =
+    useState<CrudPermissionFlags>({
+      view: false,
+      edit: false,
+      add: false,
+    });
+  const [isResolvingUser, setIsResolvingUser] = useState<boolean>(true);
   const [assignedVehicles, setAssignedVehicles] = useState<
     Array<{ id: string; vehicleNumber?: string; vehicleType?: string }>
   >([]);
@@ -166,21 +177,28 @@ export default function DispatchReportsPage() {
 
   // Determine effectiveUserId and userRole immediately from AuthContext when available
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!user?.uid) {
+      setIsResolvingUser(false);
+      return;
+    }
 
     if (authUserData) {
       setUserRole(authUserData.role || "");
+      setDispatchPermission(resolveDispatchPermission(authUserData));
       setEffectiveUserId(authEffectiveOwnerId || user.uid);
+      setIsResolvingUser(false);
       return;
     }
 
     const resolveUser = async () => {
+      setIsResolvingUser(true);
       try {
         const userDoc = await getDoc(doc(db, "Users", user.uid));
         if (userDoc.exists()) {
           const userData = userDoc.data();
           const role = userData.role || "";
           setUserRole(role);
+          setDispatchPermission(resolveDispatchPermission(userData));
           if (role !== "Owner" && userData.createdBy) {
             setEffectiveUserId(userData.createdBy);
           } else {
@@ -191,6 +209,8 @@ export default function DispatchReportsPage() {
         }
       } catch (e) {
         setEffectiveUserId(user.uid);
+      } finally {
+        setIsResolvingUser(false);
       }
     };
 
@@ -1182,6 +1202,28 @@ export default function DispatchReportsPage() {
       });
     }
   };
+
+  if (!isResolvingUser && user && !dispatchPermission.view) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8 max-w-md w-full text-center">
+          <Shield className="w-10 h-10 text-rose-500 mx-auto mb-3" />
+          <h2 className="text-lg font-bold text-gray-900 mb-1">
+            Access Denied
+          </h2>
+          <p className="text-sm text-gray-600 mb-5">
+            You do not have Dispatch View permission to view Dispatch Reports.
+          </p>
+          <Link
+            href="/"
+            className="inline-flex px-4 py-2 bg-[#F96176] text-white rounded-md text-sm font-medium"
+          >
+            Back to Dashboard
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] pb-16 print:bg-white print:pb-0 print:p-0">

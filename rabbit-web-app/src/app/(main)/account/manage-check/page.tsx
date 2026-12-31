@@ -43,6 +43,11 @@ import {
 } from "react-icons/fi";
 import { FaFileAlt, FaBuilding } from "react-icons/fa";
 import { CompanyType } from "@/types/types";
+import {
+  CrudPermissionFlags,
+  hasAnyCrudPermission,
+  resolveChequePermission,
+} from "@/lib/teamRoles";
 
 interface ServiceDetail {
   serviceName: string;
@@ -130,6 +135,11 @@ const CHECK_TYPES = [
 function ManageCheckScreenContent() {
   const [role, setUserRole] = useState<string>("");
   const [isCheque, setIsCheque] = useState<boolean>(false);
+  const [chequePermission, setChequePermission] = useState<CrudPermissionFlags>({
+    view: false,
+    edit: false,
+    add: false,
+  });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [allMembers, setAllMembers] = useState<Member[]>([]);
   const [checks, setChecks] = useState<Check[]>([]);
@@ -248,9 +258,9 @@ function ManageCheckScreenContent() {
             setCurrentCheckNumber(userProfile.currentCheckNumber || null);
           }
 
-          setIsCheque(
-            userProfile.role === "Owner" ? true : userProfile.isCheque === true
-          );
+          const resolvedCheque = resolveChequePermission(userProfile);
+          setChequePermission(resolvedCheque);
+          setIsCheque(hasAnyCrudPermission(resolvedCheque));
           setIsAnonymous(userProfile.isAnonymous || true);
           setIsProfileComplete(userProfile.isProfileComplete || false);
         } else {
@@ -1271,6 +1281,10 @@ function ManageCheckScreenContent() {
   };
 
   const handleWriteCheck = async () => {
+    if (!chequePermission.add) {
+      toast.error("You do not have permission to write checks.");
+      return;
+    }
     if (isAnonymous && !isProfileComplete) {
       toast.error("Please create an account to write checks.");
       return;
@@ -1357,6 +1371,10 @@ function ManageCheckScreenContent() {
   };
 
   const handleEditCheck = async (checkId: string) => {
+    if (!chequePermission.edit) {
+      toast.error("You do not have permission to edit checks.");
+      return;
+    }
     try {
       const checkRef = doc(db, "Checks", checkId);
       const checkSnap = await getDoc(checkRef);
@@ -2853,31 +2871,35 @@ function ManageCheckScreenContent() {
           </div>
         ) : (
           <div className="flex flex-wrap justify-center gap-3">
-            <button
-              onClick={
-                showWriteCheck || showEditCheck
-                  ? handleCancelWriteCheck
-                  : handleWriteCheck
-              }
-              className="flex items-center px-5 sm:px-6 py-2 sm:py-2.5 bg-[#F96176] rounded-full shadow-md hover:bg-[#F96176] transition-all duration-300 text-white text-sm sm:text-base"
-            >
-              <FiPlus className="mr-2" />
-              {showWriteCheck || showEditCheck ? "Cancel" : "Write Check"}
-            </button>
+            {chequePermission.add && (
+              <>
+                <button
+                  onClick={
+                    showWriteCheck || showEditCheck
+                      ? handleCancelWriteCheck
+                      : handleWriteCheck
+                  }
+                  className="flex items-center px-5 sm:px-6 py-2 sm:py-2.5 bg-[#F96176] rounded-full shadow-md hover:bg-[#F96176] transition-all duration-300 text-white text-sm sm:text-base"
+                >
+                  <FiPlus className="mr-2" />
+                  {showWriteCheck || showEditCheck ? "Cancel" : "Write Check"}
+                </button>
 
-            <button
-              onClick={() => {
-                const defComp = companies.find((c) => c.isDefault);
-                setSelectedSeriesCompanyId(
-                  defComp?.id || (companies[0]?.id ?? "")
-                );
-                setShowAddSeries(true);
-              }}
-              className="flex items-center px-5 sm:px-6 py-2 sm:py-2.5 bg-[#58BB87] rounded-full shadow-md hover:bg-[#58BB87] transition-all duration-300 text-white text-sm sm:text-base"
-            >
-              <FiHash className="mr-2" />
-              Add Check Series
-            </button>
+                <button
+                  onClick={() => {
+                    const defComp = companies.find((c) => c.isDefault);
+                    setSelectedSeriesCompanyId(
+                      defComp?.id || (companies[0]?.id ?? "")
+                    );
+                    setShowAddSeries(true);
+                  }}
+                  className="flex items-center px-5 sm:px-6 py-2 sm:py-2.5 bg-[#58BB87] rounded-full shadow-md hover:bg-[#58BB87] transition-all duration-300 text-white text-sm sm:text-base"
+                >
+                  <FiHash className="mr-2" />
+                  Add Check Series
+                </button>
+              </>
+            )}
 
             <button
               onClick={() => setShowCheckSeries(!showCheckSeries)}
@@ -4060,6 +4082,7 @@ function ManageCheckScreenContent() {
               : "It looks like you haven't written any checks yet. Get started by creating your first check."}
           </p>
           {!(isAnonymous && !isProfileComplete) &&
+            chequePermission.add &&
             !showWriteCheck &&
             !showEditCheck && (
               <div className="space-x-4">
@@ -4077,6 +4100,15 @@ function ManageCheckScreenContent() {
                 </button>
               </div>
             )}
+        </div>
+      ) : !chequePermission.view ? (
+        <div className="bg-white rounded-xl shadow-md p-10 text-center border border-gray-100">
+          <h3 className="text-xl font-bold text-gray-800 mb-2">
+            Check History Restricted
+          </h3>
+          <p className="text-gray-600 text-sm">
+            You do not have View permission to browse written checks.
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-6">
@@ -4126,7 +4158,7 @@ function ManageCheckScreenContent() {
                     <span className="text-sm text-gray-500">
                       {format(check.date, "MMM dd, yyyy")}
                     </span>
-                    {(role === "Owner" || isCheque) && (
+                    {chequePermission.edit && (
                       <button
                         onClick={() => handleEditCheck(check.id)}
                         className="p-2 bg-yellow-100 rounded-full hover:bg-yellow-200 transition-all"

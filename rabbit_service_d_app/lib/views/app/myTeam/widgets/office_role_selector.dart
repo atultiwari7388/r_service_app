@@ -60,6 +60,53 @@ bool isOfficeRole(String? role) {
       trimmed != 'Owner';
 }
 
+Map<String, bool> resolveChequePermission(Map<String, dynamic>? userData) {
+  if (userData == null) {
+    return {'view': false, 'edit': false, 'add': false};
+  }
+  if (userData['role'] == 'Owner' || userData['isOwner'] == true) {
+    return {'view': true, 'edit': true, 'add': true};
+  }
+  final cp = userData['chequePermission'];
+  if (cp is Map) {
+    return {
+      'view': cp['view'] == true,
+      'edit': cp['edit'] == true,
+      'add': cp['add'] == true,
+    };
+  }
+  final legacyCheque = userData['isCheque'] == true;
+  return {
+    'view': legacyCheque,
+    'edit': legacyCheque,
+    'add': legacyCheque,
+  };
+}
+
+Map<String, bool> resolveDispatchPermission(Map<String, dynamic>? userData) {
+  if (userData == null) {
+    return {'view': false, 'edit': false, 'add': false};
+  }
+  if (userData['role'] == 'Owner' || userData['isOwner'] == true) {
+    return {'view': true, 'edit': true, 'add': true};
+  }
+  final dp = userData['dispatchPermission'];
+  if (dp is Map) {
+    return {
+      'view': dp['view'] == true,
+      'edit': dp['edit'] == true,
+      'add': dp['add'] == true,
+    };
+  }
+  final legacyDispatch =
+      userData['isDispatch'] == true || userData['role'] == 'SubOwner';
+  return {
+    'view': legacyDispatch,
+    'edit': legacyDispatch,
+    'add': legacyDispatch,
+  };
+}
+
 class OfficeRoleSelector extends StatelessWidget {
   final TextEditingController controller;
   final ValueChanged<String> onChanged;

@@ -448,32 +448,41 @@ class _ReportsScreenState extends State<ReportsScreen>
                                       MainAxisAlignment.spaceAround,
                                   children: [
                                     // Removed PopupMenuButton
-                                    buildCustomRowButton(
-                                        Icons.search, "Search", kPrimary, () {
-                                      FocusScope.of(context).unfocus();
-                                      if (reController.currentUser == null) {
-                                        showLoginPrompt();
-                                        return;
-                                      }
-
-                                      setState(() {
-                                        reController.showSearchFilter =
-                                            !reController.showSearchFilter;
-                                        reController.showAddRecords = false;
-                                        reController.showAddMiles = false;
-                                        if (reController.showSearchFilter) {
-                                          reController.showCombinedSearch =
-                                              false;
-                                          reController.showVehicleSearch = true;
-                                          reController.showServiceSearch = true;
-                                          reController.showDateSearch = false;
-                                          reController.showInvoiceSearch =
-                                              false;
+                                    Expanded(
+                                      child: buildCustomRowButton(
+                                          Icons.search, "Search", kPrimary, () {
+                                        FocusScope.of(context).unfocus();
+                                        if (reController.currentUser == null) {
+                                          showLoginPrompt();
+                                          return;
                                         }
-                                      });
-                                    }),
-                                    buildCustomRowButton(
-                                        Icons.add, "Records", kSecondary, () {
+
+                                        setState(() {
+                                          reController.showSearchFilter =
+                                              !reController.showSearchFilter;
+                                          reController.showAddRecords = false;
+                                          reController.showAddMiles = false;
+                                          if (reController.showSearchFilter) {
+                                            reController.showCombinedSearch =
+                                                false;
+                                            reController.showVehicleSearch =
+                                                true;
+                                            reController
+                                                    .showVehicleMakeSearch =
+                                                true;
+                                            reController.showServiceSearch =
+                                                true;
+                                            reController.showDateSearch = false;
+                                            reController.showInvoiceSearch =
+                                                false;
+                                          }
+                                        });
+                                      }),
+                                    ),
+                                    SizedBox(width: 8.w),
+                                    Expanded(
+                                      child: buildCustomRowButton(
+                                          Icons.add, "Record", kSecondary, () {
                                       FocusScope.of(context).unfocus();
                                       if (reController.currentUser == null) {
                                         showLoginPrompt();
@@ -555,9 +564,13 @@ class _ReportsScreenState extends State<ReportsScreen>
                                             "Sorry you don't have access",
                                             kPrimary);
                                       }
-                                    }),
-                                    buildCustomRowButton(
-                                        Icons.add, "Miles", kPrimary, () {
+                                      }),
+                                    ),
+                                    SizedBox(width: 8.w),
+                                    Expanded(
+                                      child: buildCustomRowButton(
+                                          Icons.add, "Miles / Hours", kPrimary,
+                                          () {
                                       FocusScope.of(context).unfocus();
                                       if (reController.currentUser == null) {
                                         showLoginPrompt();
@@ -576,7 +589,8 @@ class _ReportsScreenState extends State<ReportsScreen>
                                             "Sorry you don't have access",
                                             kPrimary);
                                       }
-                                    }),
+                                      }),
+                                    ),
                                   ],
                                 ),
 
@@ -888,7 +902,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                         controller: _tabController,
                                         tabs: [
                                           Tab(text: "My Records"),
-                                          Tab(text: "My Miles"),
+                                          Tab(text: "Miles / Hours"),
                                         ],
                                       ),
                                     )
@@ -901,7 +915,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                   20, kDark, FontWeight.w500)),
                                         ),
                                         Tab(
-                                          child: Text("My Miles",
+                                          child: Text("Miles / Hours",
                                               style: appStyleUniverse(
                                                   20, kDark, FontWeight.w500)),
                                         ),
@@ -1182,11 +1196,9 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                                                   ),
                                                                                   child: Row(
                                                                                     children: [
-                                                                                      // Icon(Icons.receipt_outlined, size: 20, color: kPrimary),
-                                                                                      // SizedBox(width: 8.w),
-                                                                                      SizedBox(
-                                                                                        width: 50.w,
-                                                                                        child: Text("#$invoiceStr", overflow: TextOverflow.ellipsis, style: appStyleUniverse(13, kDark, FontWeight.w500)),
+                                                                                      Text(
+                                                                                        "#$invoiceStr",
+                                                                                        style: appStyleUniverse(13, kDark, FontWeight.w500),
                                                                                       ),
                                                                                     ],
                                                                                   ),
@@ -1378,7 +1390,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                                                 children: [
                                                                                   Text("Invoice Amount :", style: appStyle(14, kDark, FontWeight.w500)),
                                                                                   SizedBox(width: 8.w),
-                                                                                  Text(invoiceAmountStr, style: appStyleUniverse(14, kPrimary, FontWeight.bold)),
+                                                                                  Text(_formatAmountString(invoiceAmountStr), style: appStyleUniverse(14, kPrimary, FontWeight.bold)),
                                                                                 ],
                                                                               ),
                                                                             ],
@@ -2796,12 +2808,38 @@ class _ReportsScreenState extends State<ReportsScreen>
 //MARK: - Search & Filter Method
   Widget buildSearchFilterMethod(
       BuildContext context, ReportsController reController) {
-    final sortedVehicles =
-        List<Map<String, dynamic>>.from(reController.displayVehicles)
-          ..sort((a, b) => a['vehicleNumber']
-              .toString()
-              .toLowerCase()
-              .compareTo(b['vehicleNumber'].toString().toLowerCase()));
+    final makeSeen = <String>{};
+    final vehicleMakes = <String>[];
+    for (final v in reController.displayVehicles) {
+      final make = (v['companyName'] ?? '').toString().trim();
+      if (make.isNotEmpty && makeSeen.add(make.toLowerCase())) {
+        vehicleMakes.add(make);
+      }
+    }
+    vehicleMakes.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final currentVehicleMakeValue = (reController.filterVehicleMake.isNotEmpty &&
+            vehicleMakes.any((m) =>
+                m.toLowerCase() ==
+                reController.filterVehicleMake.toLowerCase().trim()))
+        ? vehicleMakes.firstWhere((m) =>
+            m.toLowerCase() ==
+            reController.filterVehicleMake.toLowerCase().trim())
+        : null;
+
+    var sortedVehicles =
+        List<Map<String, dynamic>>.from(reController.displayVehicles);
+    if (currentVehicleMakeValue != null) {
+      final targetMakeLower = currentVehicleMakeValue.toLowerCase().trim();
+      sortedVehicles = sortedVehicles
+          .where((v) =>
+              (v['companyName'] ?? '').toString().trim().toLowerCase() ==
+              targetMakeLower)
+          .toList();
+    }
+    sortedVehicles.sort((a, b) => a['vehicleNumber']
+        .toString()
+        .toLowerCase()
+        .compareTo(b['vehicleNumber'].toString().toLowerCase()));
     final vehicleIds = sortedVehicles
         .map((v) => v['id']?.toString())
         .whereType<String>()
@@ -2835,14 +2873,14 @@ class _ReportsScreenState extends State<ReportsScreen>
                 Text('Search & Filter',
                     style: appStyleUniverse(18, kDark, FontWeight.normal)),
 
-                // Advance Search Button
+                // Advanced Search Button
                 OutlinedButton.icon(
                   onPressed: () {
                     showDialog(
                       context: context,
                       builder: (context) {
                         return AlertDialog(
-                          title: const Text('Advance Search'),
+                          title: const Text('Advanced Search'),
                           content: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -2853,6 +2891,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                   setState(() {
                                     reController.showCombinedSearch = false;
                                     reController.showVehicleSearch = true;
+                                    reController.showVehicleMakeSearch = true;
                                     reController.showServiceSearch = true;
                                     reController.showDateSearch = false;
                                     reController.showInvoiceSearch = false;
@@ -2871,9 +2910,34 @@ class _ReportsScreenState extends State<ReportsScreen>
                                   setState(() {
                                     reController.showCombinedSearch = false;
                                     reController.showVehicleSearch = true;
+                                    reController.showVehicleMakeSearch = false;
                                     reController.showServiceSearch = false;
                                     reController.showDateSearch = false;
                                     reController.showInvoiceSearch = false;
+                                    reController.filterVehicleMake = '';
+                                    reController.filterService = '';
+                                    reController.filterInvoice = '';
+                                    reController.invoiceSearchController
+                                        .clear();
+                                    reController.startDate = null;
+                                    reController.endDate = null;
+                                  });
+                                  Navigator.of(context).pop();
+                                },
+                              ),
+                              ListTile(
+                                title: const Text('Search by Vehicle Make'),
+                                onTap: () {
+                                  setState(() {
+                                    reController.showCombinedSearch = false;
+                                    reController.showVehicleSearch = false;
+                                    reController.showVehicleMakeSearch = true;
+                                    reController.showServiceSearch = false;
+                                    reController.showDateSearch = false;
+                                    reController.showInvoiceSearch = false;
+                                    reController.selectedVehicle = null;
+                                    reController.selectedVehicleData = null;
+                                    reController.filterVehicle = '';
                                     reController.filterService = '';
                                     reController.filterInvoice = '';
                                     reController.invoiceSearchController
@@ -2890,12 +2954,14 @@ class _ReportsScreenState extends State<ReportsScreen>
                                   setState(() {
                                     reController.showCombinedSearch = false;
                                     reController.showVehicleSearch = false;
+                                    reController.showVehicleMakeSearch = false;
                                     reController.showServiceSearch = true;
                                     reController.showDateSearch = false;
                                     reController.showInvoiceSearch = false;
                                     reController.selectedVehicle = null;
                                     reController.selectedVehicleData = null;
                                     reController.filterVehicle = '';
+                                    reController.filterVehicleMake = '';
                                     reController.filterInvoice = '';
                                     reController.invoiceSearchController
                                         .clear();
@@ -2911,12 +2977,14 @@ class _ReportsScreenState extends State<ReportsScreen>
                                   setState(() {
                                     reController.showCombinedSearch = false;
                                     reController.showVehicleSearch = false;
+                                    reController.showVehicleMakeSearch = false;
                                     reController.showServiceSearch = false;
                                     reController.showDateSearch = true;
                                     reController.showInvoiceSearch = false;
                                     reController.selectedVehicle = null;
                                     reController.selectedVehicleData = null;
                                     reController.filterVehicle = '';
+                                    reController.filterVehicleMake = '';
                                     reController.filterService = '';
                                     reController.filterInvoice = '';
                                     reController.invoiceSearchController
@@ -2931,12 +2999,15 @@ class _ReportsScreenState extends State<ReportsScreen>
                                     setState(() {
                                       reController.showCombinedSearch = false;
                                       reController.showVehicleSearch = false;
+                                      reController.showVehicleMakeSearch =
+                                          false;
                                       reController.showServiceSearch = false;
                                       reController.showDateSearch = false;
                                       reController.showInvoiceSearch = true;
                                       reController.selectedVehicle = null;
                                       reController.selectedVehicleData = null;
                                       reController.filterVehicle = '';
+                                      reController.filterVehicleMake = '';
                                       reController.filterService = '';
                                       reController.startDate = null;
                                       reController.endDate = null;
@@ -2949,12 +3020,15 @@ class _ReportsScreenState extends State<ReportsScreen>
                                     setState(() {
                                       reController.showCombinedSearch = true;
                                       reController.showVehicleSearch = false;
+                                      reController.showVehicleMakeSearch =
+                                          false;
                                       reController.showServiceSearch = false;
                                       reController.showDateSearch = false;
                                       reController.showInvoiceSearch = false;
                                       reController.selectedVehicle = null;
                                       reController.selectedVehicleData = null;
                                       reController.filterVehicle = '';
+                                      reController.filterVehicleMake = '';
                                       reController.filterService = '';
                                       reController.filterInvoice = '';
                                       reController.invoiceSearchController
@@ -2980,7 +3054,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                   },
                   icon: Icon(Icons.tune, size: 16.sp, color: kPrimary),
                   label: Text(
-                    'Advance Search',
+                    'Advanced Search',
                     style: appStyleUniverse(12, kPrimary, FontWeight.w600),
                   ),
                   style: OutlinedButton.styleFrom(
@@ -2997,35 +3071,59 @@ class _ReportsScreenState extends State<ReportsScreen>
               ],
             ),
             SizedBox(height: 14.h),
+            if (reController.showVehicleMakeSearch ||
+                reController.showCombinedSearch) ...[
+              _SearchablePickerField<String>(
+                labelText: 'Search by Vehicle Make',
+                hintText: 'Select Vehicle Make',
+                prefixIcon: Icons.directions_car_filled_rounded,
+                value: currentVehicleMakeValue,
+                items: vehicleMakes
+                    .map((make) => _SearchablePickerItem<String>(
+                          value: make,
+                          label: make,
+                        ))
+                    .toList(),
+                onChanged: (value) {
+                  setState(() {
+                    reController.filterVehicleMake = value ?? '';
+                    if (reController.selectedVehicle != null &&
+                        reController.filterVehicleMake.isNotEmpty) {
+                      final selectedVeh = reController.displayVehicles
+                          .firstWhere(
+                              (v) =>
+                                  v['id'].toString() ==
+                                  reController.selectedVehicle,
+                              orElse: () => <String, dynamic>{});
+                      final vMake = (selectedVeh['companyName'] ?? '')
+                          .toString()
+                          .trim()
+                          .toLowerCase();
+                      if (vMake !=
+                          reController.filterVehicleMake.toLowerCase().trim()) {
+                        reController.selectedVehicle = null;
+                        reController.selectedVehicleData = null;
+                      }
+                    }
+                  });
+                },
+              ),
+              SizedBox(height: 12.h),
+            ],
             if (reController.showVehicleSearch ||
                 reController.showCombinedSearch) ...[
-              DropdownButtonFormField<String>(
-                key:
-                    ValueKey('search_vehicle_${currentVehicleValue ?? 'none'}'),
-                isExpanded: true,
-                initialValue: currentVehicleValue,
-                decoration: InputDecoration(
-                  labelText: 'Search Vehicle',
-                  labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  prefixIcon: Icon(Icons.local_shipping, color: kPrimary),
-                ),
-                hint: const Text('Select Vehicle'),
-                items: sortedVehicles.map((vehicle) {
-                  final String displayText =
-                      '${vehicle['vehicleNumber']} (${vehicle['companyName']})';
-                  return DropdownMenuItem<String>(
-                    value: vehicle['id'],
-                    child: Text(
-                      displayText,
-                      style: appStyleUniverse(13, kDark, FontWeight.normal),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  );
-                }).toList(),
+              _SearchablePickerField<String>(
+                labelText: 'Search by Vehicle',
+                hintText: 'Select Vehicle',
+                prefixIcon: Icons.local_shipping,
+                value: currentVehicleValue,
+                items: sortedVehicles
+                    .map((vehicle) => _SearchablePickerItem<String>(
+                          value: vehicle['id'].toString(),
+                          label:
+                              '${vehicle['vehicleNumber']} (${vehicle['companyName']})',
+                        ))
+                    .toList(),
                 onChanged: (value) {
                   setState(() {
                     reController.selectedVehicle = value;
@@ -3038,39 +3136,22 @@ class _ReportsScreenState extends State<ReportsScreen>
             ],
             if (reController.showServiceSearch ||
                 reController.showCombinedSearch) ...[
-              DropdownButtonFormField<String>(
-                key:
-                    ValueKey('search_service_${currentServiceValue ?? 'none'}'),
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: 'Search by Service',
-                  labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  prefixIcon: Icon(Icons.build, color: kPrimary),
-                ),
-                items: serviceNames.map((serviceName) {
-                  return DropdownMenuItem<String>(
-                    value: serviceName,
-                    child: Text(
-                      serviceName,
-                      style: appStyleUniverse(14, kDark, FontWeight.normal),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  );
-                }).toList(),
+              _SearchablePickerField<String>(
+                labelText: 'Search by Service',
+                hintText: 'Select Service',
+                prefixIcon: Icons.build,
+                value: currentServiceValue,
+                items: serviceNames
+                    .map((serviceName) => _SearchablePickerItem<String>(
+                          value: serviceName,
+                          label: serviceName,
+                        ))
+                    .toList(),
                 onChanged: (value) {
                   setState(() {
                     reController.filterService = value ?? '';
                   });
                 },
-                initialValue: currentServiceValue,
-                hint: Text(
-                  'Select Service',
-                  style: appStyleUniverse(14, kDark, FontWeight.normal),
-                ),
               ),
               SizedBox(height: 12.h),
             ],
@@ -3266,27 +3347,54 @@ class _ReportsScreenState extends State<ReportsScreen>
     );
   }
 
+  static final NumberFormat _usdCurrencyFormat = NumberFormat.currency(
+    locale: 'en_US',
+    symbol: '\$',
+    decimalDigits: 2,
+  );
+
+  String _formatCurrency(double amount) {
+    return _usdCurrencyFormat.format(amount);
+  }
+
+  String _formatAmountString(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9.-]'), '').trim();
+    final parsed = double.tryParse(cleaned);
+    if (parsed == null) return raw;
+    return _formatCurrency(parsed);
+  }
+
   Widget _buildSummaryItem(String label, double amount) {
-    return Column(
-      children: [
-        Text(
-          label,
-          style: appStyle(
-            14,
-            kDarkGray,
-            FontWeight.w500,
-          ),
+    return Expanded(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 2.w),
+        child: Column(
+          children: [
+            Text(
+              label,
+              style: appStyle(
+                13,
+                kDarkGray,
+                FontWeight.w500,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            SizedBox(height: 4),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                _formatCurrency(amount),
+                style: appStyle(
+                  12,
+                  kPrimary,
+                  FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
         ),
-        SizedBox(height: 4),
-        Text(
-          '\$${amount.toStringAsFixed(0)}',
-          style: appStyle(
-            12,
-            kPrimary,
-            FontWeight.bold,
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -3447,6 +3555,22 @@ class _ReportsScreenState extends State<ReportsScreen>
             reController.selectedVehicle = null;
             reController.selectedVehicleData = null;
             reController.filterVehicle = '';
+            if (!reController.hasAnyFilterDraft) {
+              reController.resetFilters();
+            } else {
+              reController.update();
+            }
+          },
+        ),
+      );
+    }
+
+    if (reController.filterVehicleMake.trim().isNotEmpty) {
+      chips.add(
+        _buildFilterChip(
+          label: 'Vehicle Make: ${reController.filterVehicleMake.trim()}',
+          onRemove: () {
+            reController.filterVehicleMake = '';
             if (!reController.hasAnyFilterDraft) {
               reController.resetFilters();
             } else {
@@ -3742,15 +3866,19 @@ class _ReportsScreenState extends State<ReportsScreen>
       onTap: onTap,
       child: Container(
         height: 38.h,
-        width: 90.w,
+        padding: EdgeInsets.symmetric(horizontal: 8.w),
         decoration: BoxDecoration(
             color: boxColor, borderRadius: BorderRadius.circular(10.r)),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(iconName, color: kWhite),
-            Text(text, style: appStyleUniverse(14, kWhite, FontWeight.w500)),
-          ],
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(iconName, color: kWhite, size: 18.sp),
+              SizedBox(width: 4.w),
+              Text(text, style: appStyleUniverse(13.5, kWhite, FontWeight.w500)),
+            ],
+          ),
         ),
       ),
     );
@@ -4384,6 +4512,209 @@ class _UpdateMilesHoursDialogState extends State<_UpdateMilesHoursDialog> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchablePickerItem<T> {
+  final T value;
+  final String label;
+
+  const _SearchablePickerItem({
+    required this.value,
+    required this.label,
+  });
+}
+
+class _SearchablePickerField<T> extends StatelessWidget {
+  final String labelText;
+  final String hintText;
+  final IconData prefixIcon;
+  final T? value;
+  final List<_SearchablePickerItem<T>> items;
+  final ValueChanged<T?> onChanged;
+
+  const _SearchablePickerField({
+    required this.labelText,
+    required this.hintText,
+    required this.prefixIcon,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+  });
+
+  String? _selectedLabel() {
+    if (value == null) return null;
+    for (final item in items) {
+      if (item.value == value) return item.label;
+    }
+    return null;
+  }
+
+  Future<void> _openPickerDialog(BuildContext context) async {
+    final searchController = TextEditingController();
+    final selected = await showDialog<T?>(
+      context: context,
+      builder: (dialogContext) {
+        String query = '';
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final filtered = query.isEmpty
+                ? items
+                : items
+                    .where((item) =>
+                        item.label.toLowerCase().contains(query.toLowerCase()))
+                    .toList();
+            return Dialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14.r),
+              ),
+              insetPadding:
+                  EdgeInsets.symmetric(horizontal: 20.w, vertical: 24.h),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.65,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(16.w, 14.h, 8.w, 8.h),
+                      child: Row(
+                        children: [
+                          Icon(prefixIcon, color: kPrimary, size: 20.sp),
+                          SizedBox(width: 8.w),
+                          Expanded(
+                            child: Text(
+                              labelText,
+                              style: appStyleUniverse(
+                                  16, kDark, FontWeight.w600),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.of(dialogContext).pop(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16.w),
+                      child: TextField(
+                        controller: searchController,
+                        autofocus: true,
+                        decoration: InputDecoration(
+                          hintText: 'Type to search...',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: query.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: () {
+                                    searchController.clear();
+                                    setDialogState(() => query = '');
+                                  },
+                                )
+                              : null,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10.r),
+                          ),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12.w,
+                            vertical: 10.h,
+                          ),
+                        ),
+                        onChanged: (val) {
+                          setDialogState(() => query = val.trim());
+                        },
+                      ),
+                    ),
+                    SizedBox(height: 8.h),
+                    Flexible(
+                      child: filtered.isEmpty
+                          ? Padding(
+                              padding: EdgeInsets.all(24.h),
+                              child: Text(
+                                'No matching results',
+                                style: appStyleUniverse(
+                                    13, kGray, FontWeight.normal),
+                              ),
+                            )
+                          : ListView.separated(
+                              shrinkWrap: true,
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, __) =>
+                                  const Divider(height: 1),
+                              itemBuilder: (_, index) {
+                                final item = filtered[index];
+                                final isSelected = item.value == value;
+                                return ListTile(
+                                  dense: true,
+                                  title: Text(
+                                    item.label,
+                                    style: appStyleUniverse(
+                                      13.5,
+                                      isSelected ? kPrimary : kDark,
+                                      isSelected
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
+                                    ),
+                                  ),
+                                  trailing: isSelected
+                                      ? Icon(Icons.check,
+                                          color: kPrimary, size: 18.sp)
+                                      : null,
+                                  onTap: () =>
+                                      Navigator.of(dialogContext).pop(item.value),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    searchController.dispose();
+    if (selected != null) {
+      onChanged(selected);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedLabel = _selectedLabel();
+    return InkWell(
+      onTap: () => _openPickerDialog(context),
+      borderRadius: BorderRadius.circular(8),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: labelText,
+          labelStyle: appStyleUniverse(14, kDark, FontWeight.normal),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+          ),
+          prefixIcon: Icon(prefixIcon, color: kPrimary),
+          suffixIcon: selectedLabel != null
+              ? IconButton(
+                  icon: const Icon(Icons.clear, size: 18),
+                  onPressed: () => onChanged(null),
+                )
+              : const Icon(Icons.arrow_drop_down),
+        ),
+        child: Text(
+          selectedLabel ?? hintText,
+          style: appStyleUniverse(
+            13.5,
+            selectedLabel != null ? kDark : kGray,
+            FontWeight.normal,
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
       ),
     );

@@ -59,6 +59,16 @@ interface CreateTeamMemberForm {
   assignedVehicles: string[];
   recordAccess: string[];
   chequeAccess: string[];
+  chequePermission: {
+    view: boolean;
+    edit: boolean;
+    add: boolean;
+  };
+  dispatchPermission: {
+    view: boolean;
+    edit: boolean;
+    add: boolean;
+  };
   expensesPermission: {
     view: boolean;
     edit: boolean;
@@ -82,7 +92,6 @@ interface UserData {
 
 const payTypes = ["Per Mile", "Per Trip", "Per Hour", "Monthly"];
 const recordAccessOptions = ["View", "Edit", "Add"];
-const chequeAccessOptions = ["Cheque"];
 
 export default function CreateTeamMemberPage() {
   const [isLoading, setIsLoading] = useState(false);
@@ -119,6 +128,16 @@ export default function CreateTeamMemberPage() {
     assignedVehicles: [],
     recordAccess: [],
     chequeAccess: [],
+    chequePermission: {
+      view: false,
+      edit: false,
+      add: false,
+    },
+    dispatchPermission: {
+      view: false,
+      edit: false,
+      add: false,
+    },
     expensesPermission: {
       view: false,
       edit: false,
@@ -211,10 +230,7 @@ export default function CreateTeamMemberPage() {
     }));
   };
 
-  const handleAccessChange = (
-    type: "recordAccess" | "chequeAccess",
-    value: string
-  ) => {
+  const handleAccessChange = (type: "recordAccess", value: string) => {
     setFormData((prev) => ({
       ...prev,
       [type]: prev[type].includes(value)
@@ -354,7 +370,14 @@ export default function CreateTeamMemberPage() {
       const finalPassword = isDirectoryRole ? "" : formData.memberPassword;
 
       const finalRecordAccess = formData.recordAccess;
-      const finalChequeAccess = formData.chequeAccess;
+      const finalChequePermission = formData.chequePermission;
+      const finalDispatchPermission = formData.dispatchPermission;
+      const finalChequeAccess =
+        finalChequePermission.view ||
+        finalChequePermission.edit ||
+        finalChequePermission.add
+          ? ["Cheque"]
+          : [];
       const finalExpensesPermission = formData.expensesPermission;
 
       await createTeamMember({
@@ -381,6 +404,8 @@ export default function CreateTeamMemberPage() {
         perMileCharge: formData.perMileCharge,
         selectedRecordAccess: finalRecordAccess,
         selectedChequeAccess: finalChequeAccess,
+        chequePermission: finalChequePermission,
+        dispatchPermission: finalDispatchPermission,
         expensesPermission: finalExpensesPermission,
         licExpiryDate: formData.licExpiryDate?.toISOString(),
         recordAccess: finalRecordAccess,
@@ -657,17 +682,55 @@ export default function CreateTeamMemberPage() {
                 className="w-full p-2 border rounded"
               />
             )}
-            {/* Other Staff & Vendor: only Address (Optional); City/State/Country/Zip commented/hidden */}
+            {/* Other Staff & Vendor: optional address & location fields */}
             {(formData.role === "Other Staff" ||
               formData.role === "Vendor") && (
-              <input
-                type="text"
-                placeholder="Address (Optional)"
-                name="address"
-                value={formData.address}
-                onChange={handleInputChange}
-                className="w-full p-2 border rounded"
-              />
+              <>
+                <input
+                  type="text"
+                  placeholder="Address (Optional)"
+                  name="address"
+                  value={formData.address}
+                  onChange={handleInputChange}
+                  className="w-full p-2 border rounded"
+                />
+                <div className="grid grid-cols-2 gap-4">
+                  <input
+                    type="text"
+                    placeholder="City (Optional)"
+                    name="city"
+                    value={formData.city}
+                    onChange={handleInputChange}
+                    className="w-full p-2 border rounded"
+                  />
+                  <input
+                    type="text"
+                    placeholder="State (Optional)"
+                    name="state"
+                    value={formData.state}
+                    onChange={handleInputChange}
+                    className="w-full p-2 border rounded"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <input
+                    type="text"
+                    placeholder="Country (Optional)"
+                    name="country"
+                    value={formData.country}
+                    onChange={handleInputChange}
+                    className="w-full p-2 border rounded"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Zip Code (Optional)"
+                    name="postal"
+                    value={formData.postal}
+                    onChange={handleInputChange}
+                    className="w-full p-2 border rounded"
+                  />
+                </div>
+              </>
             )}
             {/* Fields for non-Vendor roles */}
             {formData.role !== "Vendor" && formData.role !== "Other Staff" && (
@@ -966,30 +1029,67 @@ export default function CreateTeamMemberPage() {
                   </div>
                 </div>
 
-                {/* Cheque Access - Show for Team Member roles (Co-Owner, Manager, Accountant, and custom roles) */}
+                {/* Cheque & Dispatch Permissions - Show for Team Member roles (Co-Owner, Manager, Accountant, and custom roles) */}
                 {isOfficeRole(formData.role) && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Cheque Access
-                    </label>
-                    <div className="space-y-2 border rounded p-2">
-                      {chequeAccessOptions.map((access) => (
-                        <label
-                          key={access}
-                          className="flex items-center space-x-2"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={formData.chequeAccess.includes(access)}
-                            onChange={() =>
-                              handleAccessChange("chequeAccess", access)
-                            }
-                          />
-                          <span>{access}</span>
-                        </label>
-                      ))}
+                  <>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Cheque Permission
+                      </label>
+                      <div className="space-y-2 border rounded p-2">
+                        {(["view", "edit", "add"] as const).map((perm) => (
+                          <label
+                            key={perm}
+                            className="flex items-center space-x-2"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={formData.chequePermission[perm]}
+                              onChange={(e) =>
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  chequePermission: {
+                                    ...prev.chequePermission,
+                                    [perm]: e.target.checked,
+                                  },
+                                }))
+                              }
+                            />
+                            <span className="capitalize">{perm}</span>
+                          </label>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Dispatch Permission
+                      </label>
+                      <div className="space-y-2 border rounded p-2">
+                        {(["view", "edit", "add"] as const).map((perm) => (
+                          <label
+                            key={perm}
+                            className="flex items-center space-x-2"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={formData.dispatchPermission[perm]}
+                              onChange={(e) =>
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  dispatchPermission: {
+                                    ...prev.dispatchPermission,
+                                    [perm]: e.target.checked,
+                                  },
+                                }))
+                              }
+                            />
+                            <span className="capitalize">{perm}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  </>
                 )}
               </>
             )}

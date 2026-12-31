@@ -47,6 +47,10 @@ import { sendLoadCompletionEmail } from "@/utils/sendLoadCompletionEmail";
 import toast from "react-hot-toast";
 import { logActivity } from "@/lib/auditLogger";
 import {
+  CrudPermissionFlags,
+  resolveDispatchPermission,
+} from "@/lib/teamRoles";
+import {
   addDoc,
   collection,
   doc,
@@ -228,6 +232,12 @@ export default function TruckDispatchScreen({
   const [dropdownPosition, setDropdownPosition] = useState({ x: 0, y: 0 });
   const [effectiveUserId, setEffectiveUserId] = useState("");
   const [userRole, setUserRole] = useState<string>("");
+  const [dispatchPermission, setDispatchPermission] =
+    useState<CrudPermissionFlags>({
+      view: false,
+      edit: false,
+      add: false,
+    });
   const [assignedVehicles, setAssignedVehicles] = useState<
     Array<{ id: string; vehicleNumber?: string; vehicleType?: string }>
   >([]);
@@ -273,15 +283,19 @@ export default function TruckDispatchScreen({
         createdBy?: string;
         companyName?: string;
         userName?: string;
+        isOwner?: boolean;
+        isDispatch?: boolean;
+        dispatchPermission?: Partial<CrudPermissionFlags>;
       };
 
       const role = userData.role || "";
       setUserRole(role);
+      setDispatchPermission(resolveDispatchPermission(userData));
 
       let targetUserId = userId;
       let targetName = (userData.companyName || userData.userName || "").trim();
 
-      if (role === "SubOwner" && userData.createdBy) {
+      if (role !== "Owner" && userData.createdBy) {
         targetUserId = userData.createdBy;
         const ownerDoc = await getDoc(doc(db, "Users", userData.createdBy));
         if (ownerDoc.exists()) {
@@ -587,6 +601,7 @@ export default function TruckDispatchScreen({
     if (authUserData) {
       const role = authUserData.role || "";
       setUserRole(role);
+      setDispatchPermission(resolveDispatchPermission(authUserData));
       const targetUserId = authEffectiveOwnerId || user.uid;
       setEffectiveUserId(targetUserId);
       setCompanyOrUserName(
@@ -771,6 +786,10 @@ export default function TruckDispatchScreen({
 
   // --- Action Handlers ---
   const handleEditLoad = (loadId: string) => {
+    if (!dispatchPermission.edit) {
+      toast.error("You do not have permission to edit loads.");
+      return;
+    }
     router.push(`/create-new-load?editId=${loadId}`);
   };
 
@@ -1020,6 +1039,19 @@ export default function TruckDispatchScreen({
   };
 
   const handleAction = (action: string, loadId: string) => {
+    if (
+      (action === "mark-completed" ||
+        action === "upload-bol" ||
+        action === "upload-pod") &&
+      !dispatchPermission.edit
+    ) {
+      toast.error("You do not have permission to edit loads.");
+      return;
+    }
+    if (action === "duplicate-load" && !dispatchPermission.add) {
+      toast.error("You do not have permission to create loads.");
+      return;
+    }
     switch (action) {
       case "mark-completed":
         handleMarkAsCompleted(loadId);
@@ -1065,6 +1097,28 @@ export default function TruckDispatchScreen({
     );
   }
 
+  if (!dispatchPermission.view && !dispatchPermission.edit) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
+        <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-8 max-w-md w-full text-center">
+          <AlertCircle className="w-10 h-10 text-rose-500 mx-auto mb-3" />
+          <h2 className="text-lg font-bold text-gray-900 mb-1">
+            Access Denied
+          </h2>
+          <p className="text-sm text-gray-600 mb-5">
+            You do not have Dispatch View permission to access Truck Dispatch.
+          </p>
+          <Link
+            href="/"
+            className="inline-flex px-4 py-2 bg-[#F96176] text-white rounded-md text-sm font-medium"
+          >
+            Back to Dashboard
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50">
       {/* TOP HEADER ROW - Hamburger, Title, and Action Buttons */}
@@ -1073,12 +1127,14 @@ export default function TruckDispatchScreen({
         description="Manage and track all your loads in one place"
         onMenuClick={onMenuClick}
       >
-        <Link
-          href="/create-new-load"
-          className="px-4 py-2 bg-[#F96176] text-white rounded-md flex items-center gap-2"
-        >
-          + New Load
-        </Link>
+        {dispatchPermission.add && (
+          <Link
+            href="/create-new-load"
+            className="px-4 py-2 bg-[#F96176] text-white rounded-md flex items-center gap-2"
+          >
+            + New Load
+          </Link>
+        )}
       </Header>
 
       {/* Main Content Area */}
@@ -1358,13 +1414,15 @@ export default function TruckDispatchScreen({
                             <Navigation className="w-4 h-4" />
                           </button>
                         )}
-                        <button
-                          onClick={() => handleEditLoad(load.id)}
-                          className="p-1.5 hover:bg-green-50 rounded text-green-600"
-                          title="Edit Load"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
+                        {dispatchPermission.edit && (
+                          <button
+                            onClick={() => handleEditLoad(load.id)}
+                            className="p-1.5 hover:bg-green-50 rounded text-green-600"
+                            title="Edit Load"
+                          >
+                            <Edit className="w-4 h-4" />
+                          </button>
+                        )}
                         <button
                           onClick={() => handlePrintLoad(load.id)}
                           className="p-1.5 hover:bg-gray-100 rounded text-gray-600"
@@ -1392,6 +1450,8 @@ export default function TruckDispatchScreen({
                           onClose={handleCloseDropdown}
                           position={dropdownPosition}
                           onAction={handleAction}
+                          canEdit={dispatchPermission.edit}
+                          canAdd={dispatchPermission.add}
                         />
                       </div>
                     </td>
@@ -1641,12 +1701,16 @@ export default function TruckDispatchScreen({
   );
 }
 
-const DropdownMenu: React.FC<DropdownMenuProps> = ({
+const DropdownMenu: React.FC<
+  DropdownMenuProps & { canEdit?: boolean; canAdd?: boolean }
+> = ({
   loadId,
   isOpen,
   onClose,
   position,
   onAction,
+  canEdit = true,
+  canAdd = true,
 }) => {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -1692,42 +1756,54 @@ const DropdownMenu: React.FC<DropdownMenuProps> = ({
   }, [isOpen, position]);
 
   const menuItems = [
-    {
-      id: "mark-completed",
-      label: "Mark Completed & Mail Docs",
-      icon: <CheckCircle className="w-4 h-4" />,
-      color: "text-emerald-600 hover:bg-emerald-50 font-medium",
-    },
+    ...(canEdit
+      ? [
+          {
+            id: "mark-completed",
+            label: "Mark Completed & Mail Docs",
+            icon: <CheckCircle className="w-4 h-4" />,
+            color: "text-emerald-600 hover:bg-emerald-50 font-medium",
+          },
+        ]
+      : []),
     {
       id: "send-completion-email",
       label: "Send Docs to Driver / Consignee",
       icon: <Mail className="w-4 h-4" />,
       color: "text-purple-600 hover:bg-purple-50",
     },
-    {
-      id: "upload-bol",
-      label: "Upload BOL",
-      icon: <FileUp className="w-4 h-4" />,
-      color: "text-indigo-600 hover:bg-indigo-50",
-    },
-    {
-      id: "upload-pod",
-      label: "Upload POD",
-      icon: <FileUp className="w-4 h-4" />,
-      color: "text-green-600 hover:bg-green-50",
-    },
+    ...(canEdit
+      ? [
+          {
+            id: "upload-bol",
+            label: "Upload BOL",
+            icon: <FileUp className="w-4 h-4" />,
+            color: "text-indigo-600 hover:bg-indigo-50",
+          },
+          {
+            id: "upload-pod",
+            label: "Upload POD",
+            icon: <FileUp className="w-4 h-4" />,
+            color: "text-green-600 hover:bg-green-50",
+          },
+        ]
+      : []),
     {
       id: "history",
       label: "History & Logs",
       icon: <History className="w-4 h-4" />,
       color: "text-gray-600 hover:bg-gray-50",
     },
-    {
-      id: "duplicate-load",
-      label: "Duplicate Load",
-      icon: <Copy className="w-4 h-4" />,
-      color: "text-indigo-600 hover:bg-indigo-50",
-    },
+    ...(canAdd
+      ? [
+          {
+            id: "duplicate-load",
+            label: "Duplicate Load",
+            icon: <Copy className="w-4 h-4" />,
+            color: "text-indigo-600 hover:bg-indigo-50",
+          },
+        ]
+      : []),
     {
       id: "load-notes",
       label: "Load Notes",

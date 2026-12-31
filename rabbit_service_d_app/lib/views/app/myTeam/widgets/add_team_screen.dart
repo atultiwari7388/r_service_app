@@ -61,15 +61,23 @@ class _AddTeamMemberState extends State<AddTeamMember> {
   final TextEditingController officeRoleController = TextEditingController();
   String? selectedPayType;
   List<String> selectedRecordAccess = [];
-  List<String> selectedChequeAccess = [];
+  List<String> selectedChequePermission = [];
+  List<String> selectedDispatchPermission = [];
   List<String> selectedExpensesPermission = [];
   List<String> recordAccessCheckBox = [
     "View",
     "Edit",
     "Add",
   ];
-  List<String> chequeAccessCheckBox = [
-    "Cheque",
+  List<String> chequePermissionCheckBox = [
+    "View",
+    "Edit",
+    "Add",
+  ];
+  List<String> dispatchPermissionCheckBox = [
+    "View",
+    "Edit",
+    "Add",
   ];
   List<String> expensesPermissionCheckBox = [
     "View",
@@ -485,29 +493,51 @@ class _AddTeamMemberState extends State<AddTeamMember> {
               if (isOfficeRole(selectedRole)) ...[
                 Column(
                   children: [
-                    //cheque access
+                    // Cheque Permission
                     Text(
-                      "Assign Cheque Access",
+                      "Cheque Permission",
                       style: appStyle(16, Colors.black, FontWeight.bold),
                     ),
                     SizedBox(height: 10.h),
                     Divider(),
-
                     Column(
-                      children: chequeAccessCheckBox.map((chequeAccess) {
+                      children: chequePermissionCheckBox.map((permission) {
                         return CheckboxListTile(
-                          title: Text(chequeAccess),
-                          value: selectedChequeAccess
-                              .contains(chequeAccess), // Check if selected
+                          title: Text(permission),
+                          value: selectedChequePermission.contains(permission),
                           onChanged: (bool? selected) {
                             setState(() {
                               if (selected == true) {
-                                selectedChequeAccess
-                                    .add(chequeAccess); // Add to list
-                                print(selectedRecordAccess);
+                                selectedChequePermission.add(permission);
                               } else {
-                                selectedChequeAccess
-                                    .remove(chequeAccess); // Remove from list
+                                selectedChequePermission.remove(permission);
+                              }
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+
+                    // Dispatch Permission
+                    SizedBox(height: 15.h),
+                    Text(
+                      "Dispatch Permission",
+                      style: appStyle(16, Colors.black, FontWeight.bold),
+                    ),
+                    SizedBox(height: 10.h),
+                    Divider(),
+                    Column(
+                      children: dispatchPermissionCheckBox.map((permission) {
+                        return CheckboxListTile(
+                          title: Text(permission),
+                          value:
+                              selectedDispatchPermission.contains(permission),
+                          onChanged: (bool? selected) {
+                            setState(() {
+                              if (selected == true) {
+                                selectedDispatchPermission.add(permission);
+                              } else {
+                                selectedDispatchPermission.remove(permission);
                               }
                             });
                           },
@@ -756,7 +786,24 @@ class _AddTeamMemberState extends State<AddTeamMember> {
                             selectedVehicles: selectedVehicles,
                             perMileCharge: perMileChargeController.text,
                             selectedRecordAccess: selectedRecordAccess,
-                            selectedChequeAccess: selectedChequeAccess,
+                            selectedChequeAccess:
+                                selectedChequePermission.isNotEmpty
+                                    ? ['Cheque']
+                                    : [],
+                            chequePermission: {
+                              'view':
+                                  selectedChequePermission.contains('View'),
+                              'edit':
+                                  selectedChequePermission.contains('Edit'),
+                              'add': selectedChequePermission.contains('Add'),
+                            },
+                            dispatchPermission: {
+                              'view':
+                                  selectedDispatchPermission.contains('View'),
+                              'edit':
+                                  selectedDispatchPermission.contains('Edit'),
+                              'add': selectedDispatchPermission.contains('Add'),
+                            },
                             expensesPermission: {
                               'view':
                                   selectedExpensesPermission.contains('View'),
@@ -810,8 +857,34 @@ class _AddTeamMemberState extends State<AddTeamMember> {
           MaterialCommunityIcons.home,
         ),
         SizedBox(height: 15.h),
-        // Other fields intentionally commented out for Other Staff & Vendor:
-        // Telephone, Email 2, City, State, Country, Postal/Zip
+        buildTextFieldInputWidget(
+          "City (Optional)",
+          TextInputType.text,
+          cityController,
+          MaterialCommunityIcons.city,
+        ),
+        SizedBox(height: 15.h),
+        buildTextFieldInputWidget(
+          "State (Optional)",
+          TextInputType.text,
+          stateController,
+          Icons.map,
+        ),
+        SizedBox(height: 15.h),
+        buildTextFieldInputWidget(
+          "Country (Optional)",
+          TextInputType.text,
+          countryController,
+          Icons.public,
+        ),
+        SizedBox(height: 15.h),
+        buildTextFieldInputWidget(
+          "Zip Code (Optional)",
+          TextInputType.number,
+          postalController,
+          Icons.local_post_office,
+        ),
+        SizedBox(height: 15.h),
       ],
     );
   }
@@ -909,6 +982,8 @@ class _AddTeamMemberState extends State<AddTeamMember> {
     required String perMileCharge,
     required List<String> selectedRecordAccess,
     required List<String> selectedChequeAccess,
+    required Map<String, dynamic> chequePermission,
+    required Map<String, dynamic> dispatchPermission,
     required Map<String, dynamic> expensesPermission,
   }) async {
     setState(() {
@@ -941,6 +1016,8 @@ class _AddTeamMemberState extends State<AddTeamMember> {
         'perMileCharge': perMileCharge,
         'selectedRecordAccess': selectedRecordAccess,
         'selectedChequeAccess': selectedChequeAccess,
+        'chequePermission': chequePermission,
+        'dispatchPermission': dispatchPermission,
         'expensesPermission': expensesPermission,
         'licExpiryDate': licExpiryDate?.toIso8601String(),
         'dob': dob?.toIso8601String(),

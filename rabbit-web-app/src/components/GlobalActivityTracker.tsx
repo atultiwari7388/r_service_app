@@ -8,7 +8,7 @@ import { logActivity, AuditCategory } from "@/lib/auditLogger";
 const routeNameToCategory: Record<string, { title: string; category: AuditCategory }> = {
   "/": { title: "Home / Find Mechanic", category: "Mechanic" },
   "/records": { title: "Service Records", category: "Records" },
-  "/other-expenses": { title: "Other Expenses", category: "Expenses" },
+  "/other-expenses": { title: "Income/Expenses", category: "Expenses" },
   "/account/manage-check": { title: "Manage Checks", category: "Checks" },
   "/account/my-vehicles": { title: "My Vehicles", category: "Vehicles" },
   "/my-companies": { title: "My Companies", category: "Companies" },

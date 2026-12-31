@@ -51,6 +51,7 @@ class ReportsController extends GetxController {
   bool showSearchFilter = false;
   bool showAddMiles = false;
   bool showVehicleSearch = false;
+  bool showVehicleMakeSearch = false;
   bool showServiceSearch = false;
   bool showDateSearch = false;
   bool showCombinedSearch = false;
@@ -472,6 +473,7 @@ class ReportsController extends GetxController {
 
   // Search and filter variables
   String filterVehicle = '';
+  String filterVehicleMake = '';
   String filterService = '';
   String filterMiles = '';
   String filterInvoice = '';
@@ -490,12 +492,14 @@ class ReportsController extends GetxController {
 
   bool get hasActiveRecordFilters =>
       selectedVehicle != null ||
+      filterVehicleMake.trim().isNotEmpty ||
       filterService.trim().isNotEmpty ||
       filterInvoice.trim().isNotEmpty ||
       (startDate != null && endDate != null);
 
   bool get hasAnyFilterDraft =>
       selectedVehicle != null ||
+      filterVehicleMake.trim().isNotEmpty ||
       filterService.trim().isNotEmpty ||
       filterInvoice.trim().isNotEmpty ||
       startDate != null ||
@@ -909,6 +913,16 @@ class ReportsController extends GetxController {
       final vehicleMatch =
           selectedVehicle == null || record['vehicleId'] == selectedVehicle;
 
+      // Vehicle Make filter
+      final recMake = (record['vehicleDetails']?['companyName'] ??
+              record['companyName'] ??
+              '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      final vehicleMakeMatch = filterVehicleMake.trim().isEmpty ||
+          recMake == filterVehicleMake.trim().toLowerCase();
+
       // Service filter
       final serviceMatch = filterService.isEmpty ||
           (record['services'] as List).any((service) =>
@@ -932,7 +946,11 @@ class ReportsController extends GetxController {
           (record['invoice']?.toString().toLowerCase() ?? '')
               .contains(filterInvoice.toLowerCase());
 
-      return vehicleMatch && serviceMatch && dateMatch && invoiceMatch;
+      return vehicleMatch &&
+          vehicleMakeMatch &&
+          serviceMatch &&
+          dateMatch &&
+          invoiceMatch;
     }).toList()
       ..sort((a, b) {
         DateTime? dateA = parseDateSafe(a['date']);
@@ -1513,13 +1531,18 @@ class ReportsController extends GetxController {
       final enteredHours =
           isDryVan ? null : int.tryParse(hoursController.text.trim());
 
-      // Get vehicle document to check for service-specific defaults
-      final vehicleDoc = await FirebaseFirestore.instance
-          .collection('Users')
-          .doc(effectiveUserId) // Use effectiveUserId for vehicle data
-          .collection('Vehicles')
-          .doc(selectedVehicle)
-          .get();
+      // Fetch vehicle doc and current user doc in parallel
+      final initialDocs = await Future.wait([
+        FirebaseFirestore.instance
+            .collection('Users')
+            .doc(effectiveUserId)
+            .collection('Vehicles')
+            .doc(selectedVehicle)
+            .get(),
+        FirebaseFirestore.instance.collection('Users').doc(currentUId).get(),
+      ]);
+      final vehicleDoc = initialDocs[0];
+      final currentUserDoc = initialDocs[1];
 
       final vData = vehicleDoc.data() ?? {};
       final rawMiles = vData['currentMiles'] ?? vData['miles'] ?? '0';
@@ -1819,16 +1842,10 @@ class ReportsController extends GetxController {
         }
       }
 
-      // Get current user data to determine the actual owner
-      final currentUserDoc = await FirebaseFirestore.instance
-          .collection('Users')
-          .doc(currentUId) // Use currentUId to check team membership
-          .get();
-
       final isTeamMember = currentUserDoc.data()?['isTeamMember'] == true;
       final ownerUid =
           (isTeamMember == true && currentUserDoc.data()?['createdBy'] != null)
-              ? currentUserDoc.data()!['createdBy']
+              ? currentUserDoc.data()!['createdBy'].toString()
               : currentUId; // Use currentUId for non-team members
 
       final batch = FirebaseFirestore.instance.batch();
@@ -1847,17 +1864,39 @@ class ReportsController extends GetxController {
           .where('isTeamMember', isEqualTo: true)
           .get();
 
-      // Save to all team members who have this vehicle
+      // Fetch all candidate Users/{uid}/Vehicles/{selectedVehicle} docs in parallel (single round-trip)
+      final List<String> candidateUids = <String>{
+        ownerUid,
+        if (isTeamMember && currentUId != ownerUid) currentUId,
+        for (final doc in teamMembersSnapshot.docs) doc.id,
+      }.toList();
+
+      final vehicleSnapshots = await Future.wait(
+        candidateUids.map((uid) {
+          if (uid == effectiveUserId) {
+            return Future.value(vehicleDoc);
+          }
+          return FirebaseFirestore.instance
+              .collection('Users')
+              .doc(uid)
+              .collection('Vehicles')
+              .doc(selectedVehicle)
+              .get();
+        }),
+      );
+
+      final Map<String, DocumentSnapshot<Map<String, dynamic>>>
+          vehicleSnapshotByUid = {};
+      for (int i = 0; i < candidateUids.length; i++) {
+        vehicleSnapshotByUid[candidateUids[i]] = vehicleSnapshots[i];
+      }
+
+      // Save DataServices to all team members who have this vehicle
       for (final doc in teamMembersSnapshot.docs) {
         final teamMemberUid = doc.id;
-        final vehicleSnapshot = await FirebaseFirestore.instance
-            .collection('Users')
-            .doc(teamMemberUid)
-            .collection('Vehicles')
-            .doc(selectedVehicle)
-            .get();
+        final vehicleSnapshot = vehicleSnapshotByUid[teamMemberUid];
 
-        if (vehicleSnapshot.exists) {
+        if (vehicleSnapshot != null && vehicleSnapshot.exists) {
           final teamMemberDataServicesRef = FirebaseFirestore.instance
               .collection('Users')
               .doc(teamMemberUid)
@@ -1875,40 +1914,16 @@ class ReportsController extends GetxController {
         batch.set(currentUserDataServicesRef.doc(docId), recordData);
       }
 
-      // Prepare list of user IDs whose vehicles need updating
-      List<String> userIdsToUpdate = [ownerUid];
-
-      // Add current user if they're a team member
-      if (isTeamMember && currentUId != ownerUid) {
-        userIdsToUpdate.add(currentUId);
-      }
-
-      // Add all team members who have this vehicle
-      for (final doc in teamMembersSnapshot.docs) {
-        final teamMemberUid = doc.id;
-        if (teamMemberUid != currentUId) {
-          final vehicleSnapshot = await FirebaseFirestore.instance
-              .collection('Users')
-              .doc(teamMemberUid)
-              .collection('Vehicles')
-              .doc(selectedVehicle)
-              .get();
-          if (vehicleSnapshot.exists) {
-            userIdsToUpdate.add(teamMemberUid);
-          }
-        }
-      }
-
-      // Update vehicles for all relevant users
-      for (final userId in userIdsToUpdate) {
+      // Update vehicles for all relevant users using already-fetched snapshots
+      for (final userId in candidateUids) {
         final userVehicleRef = FirebaseFirestore.instance
             .collection('Users')
             .doc(userId)
             .collection('Vehicles')
             .doc(selectedVehicle);
 
-        final vehicleSnapshot = await userVehicleRef.get();
-        if (vehicleSnapshot.exists) {
+        final vehicleSnapshot = vehicleSnapshotByUid[userId];
+        if (vehicleSnapshot != null && vehicleSnapshot.exists) {
           Map<String, dynamic> vehicleData = vehicleSnapshot.data() ?? {};
           List<dynamic> updatedVehicleServices =
               List.from(vehicleData['services'] ?? []);
@@ -2036,8 +2051,6 @@ class ReportsController extends GetxController {
               ? "Record updated successfully"
               : "Record saved successfully",
           kSecondary);
-
-      refreshPage(mounted, context);
     } catch (e, stackTrace) {
       debugPrint('Error Saving records: ${e.toString()}');
       debugPrint(stackTrace.toString());
@@ -2673,10 +2686,12 @@ class ReportsController extends GetxController {
     showAddMiles = false;
     if (!showCombinedSearch) {
       if (selectedVehicle != null) showVehicleSearch = true;
+      if (filterVehicleMake.trim().isNotEmpty) showVehicleMakeSearch = true;
       if (filterService.trim().isNotEmpty) showServiceSearch = true;
       if (filterInvoice.trim().isNotEmpty) showInvoiceSearch = true;
       if (startDate != null || endDate != null) showDateSearch = true;
       if (!showVehicleSearch &&
+          !showVehicleMakeSearch &&
           !showServiceSearch &&
           !showInvoiceSearch &&
           !showDateSearch) {
@@ -2693,6 +2708,7 @@ class ReportsController extends GetxController {
     selectedVehicle = null;
     selectedVehicleData = null;
     filterVehicle = '';
+    filterVehicleMake = '';
     filterService = '';
     filterInvoice = '';
     invoiceSearchController.clear();
@@ -2700,6 +2716,7 @@ class ReportsController extends GetxController {
     endDate = null;
     showSearchFilter = false;
     showVehicleSearch = false;
+    showVehicleMakeSearch = false;
     showServiceSearch = false;
     showDateSearch = false;
     showInvoiceSearch = false;

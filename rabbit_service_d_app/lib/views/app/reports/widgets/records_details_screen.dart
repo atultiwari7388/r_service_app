@@ -24,6 +24,17 @@ class RecordsDetailsScreen extends StatelessWidget {
     this.highlightedService = '',
   }) : super(key: key);
 
+  String _formatInvoiceAmount(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9.-]'), '').trim();
+    final parsed = double.tryParse(cleaned);
+    if (parsed == null) return '\$$raw';
+    return NumberFormat.currency(
+      locale: 'en_US',
+      symbol: '\$',
+      decimalDigits: 2,
+    ).format(parsed);
+  }
+
   Future<void> _printDocumentOrImage(
       BuildContext context, String url, bool isPdf) async {
     try {
@@ -196,7 +207,8 @@ class RecordsDetailsScreen extends StatelessWidget {
     }
     if (record['invoiceAmount'] != null &&
         record['invoiceAmount'].toString().trim().isNotEmpty) {
-      buffer.writeln("• *Invoice Amount:* \$${record['invoiceAmount']}");
+      buffer.writeln(
+          "• *Invoice Amount:* ${_formatInvoiceAmount(record['invoiceAmount'].toString())}");
     }
 
     if (services.isNotEmpty) {
@@ -338,7 +350,7 @@ class RecordsDetailsScreen extends StatelessWidget {
                     Divider(height: 24.h),
                     buildInfoRow(
                       Icons.attach_money_outlined,
-                      '\$${record['invoiceAmount']}',
+                      _formatInvoiceAmount(record['invoiceAmount'].toString()),
                     ),
                   ],
                   Divider(height: 24.h),

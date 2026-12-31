@@ -64,6 +64,17 @@ interface TeamMember {
   isEdit: boolean;
   isAdd: boolean;
   isCheque: boolean;
+  chequePermission?: {
+    view: boolean;
+    edit: boolean;
+    add: boolean;
+  };
+  isDispatch?: boolean;
+  dispatchPermission?: {
+    view: boolean;
+    edit: boolean;
+    add: boolean;
+  };
   expensesPermission?: {
     view: boolean;
     edit: boolean;
@@ -80,7 +91,6 @@ interface TeamMember {
 
 const payTypes = ["Per Mile", "Per Trip", "Per Hour", "Per Month", "Monthly"];
 const recordAccessOptions = ["View", "Edit", "Add"];
-const chequeAccessOptions = ["Cheque"];
 
 export default function EditTeamMemberPage() {
   const params = useParams();
@@ -126,9 +136,16 @@ export default function EditTeamMemberPage() {
   const [selectedRecordAccess, setSelectedRecordAccess] = useState<string[]>(
     []
   );
-  const [selectedChequeAccess, setSelectedChequeAccess] = useState<string[]>(
-    []
-  );
+  const [chequePermission, setChequePermission] = useState({
+    view: false,
+    edit: false,
+    add: false,
+  });
+  const [dispatchPermission, setDispatchPermission] = useState({
+    view: false,
+    edit: false,
+    add: false,
+  });
   const [expensesPermission, setExpensesPermission] = useState({
     view: false,
     edit: false,
@@ -218,9 +235,38 @@ export default function EditTeamMemberPage() {
         if (data.isAdd) recordAccess.push("Add");
         setSelectedRecordAccess(recordAccess);
 
-        const chequeAccess = [];
-        if (data.isCheque) chequeAccess.push("Cheque");
-        setSelectedChequeAccess(chequeAccess);
+        if (data.chequePermission) {
+          const cp = data.chequePermission as any;
+          setChequePermission({
+            view: !!cp.view,
+            edit: !!cp.edit,
+            add: !!cp.add,
+          });
+        } else {
+          const legacyCheque = !!data.isCheque;
+          setChequePermission({
+            view: legacyCheque,
+            edit: legacyCheque,
+            add: legacyCheque,
+          });
+        }
+
+        if (data.dispatchPermission) {
+          const dp = data.dispatchPermission as any;
+          setDispatchPermission({
+            view: !!dp.view,
+            edit: !!dp.edit,
+            add: !!dp.add,
+          });
+        } else {
+          const legacyDispatch =
+            !!data.isDispatch || data.role === "SubOwner";
+          setDispatchPermission({
+            view: legacyDispatch,
+            edit: legacyDispatch,
+            add: legacyDispatch,
+          });
+        }
 
         if (data.expensesPermission) {
           const expPerm = data.expensesPermission as any;
@@ -355,18 +401,9 @@ export default function EditTeamMemberPage() {
     );
   };
 
-  const handleAccessChange = (
-    type: "recordAccess" | "chequeAccess",
-    value: string
-  ) => {
+  const handleAccessChange = (type: "recordAccess", value: string) => {
     if (type === "recordAccess") {
       setSelectedRecordAccess((prev) =>
-        prev.includes(value)
-          ? prev.filter((item) => item !== value)
-          : [...prev, value]
-      );
-    } else {
-      setSelectedChequeAccess((prev) =>
         prev.includes(value)
           ? prev.filter((item) => item !== value)
           : [...prev, value]
@@ -435,7 +472,16 @@ export default function EditTeamMemberPage() {
 
       const isSubOwner = formData.role === "SubOwner";
       const finalRecordAccess = selectedRecordAccess;
-      const finalChequeAccess = selectedChequeAccess;
+      const finalChequePermission = {
+        view: chequePermission.view,
+        edit: chequePermission.edit,
+        add: chequePermission.add,
+      };
+      const finalDispatchPermission = {
+        view: dispatchPermission.view,
+        edit: dispatchPermission.edit,
+        add: dispatchPermission.add,
+      };
       const finalExpensesPermission = {
         view: expensesPermission.view,
         edit: expensesPermission.edit,
@@ -474,7 +520,16 @@ export default function EditTeamMemberPage() {
         isView: finalRecordAccess.includes("View"),
         isEdit: finalRecordAccess.includes("Edit"),
         isAdd: finalRecordAccess.includes("Add"),
-        isCheque: finalChequeAccess.includes("Cheque"),
+        chequePermission: finalChequePermission,
+        isCheque:
+          finalChequePermission.view ||
+          finalChequePermission.edit ||
+          finalChequePermission.add,
+        dispatchPermission: finalDispatchPermission,
+        isDispatch:
+          finalDispatchPermission.view ||
+          finalDispatchPermission.edit ||
+          finalDispatchPermission.add,
         expensesPermission: finalExpensesPermission,
         licenseExpiryDate: formData.licenseExpiryDate || null,
         dateOfBirth: formData.dateOfBirth || null,
@@ -730,17 +785,55 @@ export default function EditTeamMemberPage() {
               />
             )}
 
-            {/* Other Staff & Vendor Specific Fields: only Address (Optional) */}
+            {/* Other Staff & Vendor Specific Fields: optional address & location fields */}
             {(formData.role === "Other Staff" ||
               formData.role === "Vendor") && (
-              <input
-                type="text"
-                placeholder="Address (Optional)"
-                name="address"
-                value={formData.address || ""}
-                onChange={handleInputChange}
-                className="w-full p-2 border rounded"
-              />
+              <>
+                <input
+                  type="text"
+                  placeholder="Address (Optional)"
+                  name="address"
+                  value={formData.address || ""}
+                  onChange={handleInputChange}
+                  className="w-full p-2 border rounded"
+                />
+                <div className="grid grid-cols-2 gap-4">
+                  <input
+                    type="text"
+                    placeholder="City (Optional)"
+                    name="city"
+                    value={formData.city || ""}
+                    onChange={handleInputChange}
+                    className="w-full p-2 border rounded"
+                  />
+                  <input
+                    type="text"
+                    placeholder="State (Optional)"
+                    name="state"
+                    value={formData.state || ""}
+                    onChange={handleInputChange}
+                    className="w-full p-2 border rounded"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <input
+                    type="text"
+                    placeholder="Country (Optional)"
+                    name="country"
+                    value={formData.country || ""}
+                    onChange={handleInputChange}
+                    className="w-full p-2 border rounded"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Zip Code (Optional)"
+                    name="postalCode"
+                    value={formData.postalCode || ""}
+                    onChange={handleInputChange}
+                    className="w-full p-2 border rounded"
+                  />
+                </div>
+              </>
             )}
 
             {/* Fields for non-Vendor and non-Other Staff roles */}
@@ -1048,30 +1141,61 @@ export default function EditTeamMemberPage() {
                   </div>
                 </div>
 
-                {/* Cheque Access - Show for Team Member roles */}
+                {/* Cheque & Dispatch Permissions - Show for Team Member roles */}
                 {isOfficeRole(formData.role) && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Cheque Access
-                    </label>
-                    <div className="space-y-2 border rounded p-2">
-                      {chequeAccessOptions.map((access) => (
-                        <label
-                          key={access}
-                          className="flex items-center space-x-2"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selectedChequeAccess.includes(access)}
-                            onChange={() =>
-                              handleAccessChange("chequeAccess", access)
-                            }
-                          />
-                          <span>{access}</span>
-                        </label>
-                      ))}
+                  <>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Cheque Permission
+                      </label>
+                      <div className="space-y-2 border rounded p-2">
+                        {(["view", "edit", "add"] as const).map((perm) => (
+                          <label
+                            key={perm}
+                            className="flex items-center space-x-2"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={chequePermission[perm]}
+                              onChange={(e) =>
+                                setChequePermission((prev) => ({
+                                  ...prev,
+                                  [perm]: e.target.checked,
+                                }))
+                              }
+                            />
+                            <span className="capitalize">{perm}</span>
+                          </label>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Dispatch Permission
+                      </label>
+                      <div className="space-y-2 border rounded p-2">
+                        {(["view", "edit", "add"] as const).map((perm) => (
+                          <label
+                            key={perm}
+                            className="flex items-center space-x-2"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={dispatchPermission[perm]}
+                              onChange={(e) =>
+                                setDispatchPermission((prev) => ({
+                                  ...prev,
+                                  [perm]: e.target.checked,
+                                }))
+                              }
+                            />
+                            <span className="capitalize">{perm}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  </>
                 )}
               </>
             )}

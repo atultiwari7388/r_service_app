@@ -74,6 +74,23 @@ export interface ProfileValues {
   isEdit: boolean;
   isView: boolean;
   isOwner: boolean;
+  isCheque?: boolean;
+  chequePermission?: {
+    view?: boolean;
+    edit?: boolean;
+    add?: boolean;
+  };
+  isDispatch?: boolean;
+  dispatchPermission?: {
+    view?: boolean;
+    edit?: boolean;
+    add?: boolean;
+  };
+  expensesPermission?: {
+    view?: boolean;
+    edit?: boolean;
+    add?: boolean;
+  };
   isGuest?: boolean;
   isAnonymous?: boolean;
   isSubscriptionPurchase?: boolean;

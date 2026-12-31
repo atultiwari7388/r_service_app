@@ -39,6 +39,10 @@ import { GlobalToastError } from "@/utils/globalErrorToast";
 import { sendLoadCompletionEmail } from "@/utils/sendLoadCompletionEmail";
 import { logActivity } from "@/lib/auditLogger";
 import {
+  CrudPermissionFlags,
+  resolveDispatchPermission,
+} from "@/lib/teamRoles";
+import {
   collection,
   deleteField,
   doc,
@@ -882,7 +886,11 @@ function CreateNewLoadPageContent() {
   const searchParams = useSearchParams();
   const editId = searchParams.get("editId");
   const duplicateId = searchParams.get("duplicateId");
-  const { user, isLoading } = useAuth() || { user: null, isLoading: false };
+  const { user, userData: authUserData, isLoading } = useAuth() || {
+    user: null,
+    userData: null,
+    isLoading: false,
+  };
   const [isCancelled, setIsCancelled] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [showAdvancedFields, setShowAdvancedFields] = useState(false);
@@ -890,6 +898,12 @@ function CreateNewLoadPageContent() {
   const [effectiveUserId, setEffectiveUserId] = useState("");
   const [isResolvingUser, setIsResolvingUser] = useState(true);
   const [userRole, setUserRole] = useState("");
+  const [dispatchPermission, setDispatchPermission] =
+    useState<CrudPermissionFlags>({
+      view: false,
+      edit: false,
+      add: false,
+    });
   const [subOwnerAssignedVehicles, setSubOwnerAssignedVehicles] = useState<
     Array<{
       id: string;
@@ -1561,15 +1575,19 @@ function CreateNewLoadPageContent() {
         createdBy?: string;
         companyName?: string;
         userName?: string;
+        isOwner?: boolean;
+        isDispatch?: boolean;
+        dispatchPermission?: Partial<CrudPermissionFlags>;
       };
 
       const role = userData.role || "";
       setUserRole(role);
+      setDispatchPermission(resolveDispatchPermission(userData));
 
       let targetUserId = userId;
       let targetName = (userData.companyName || userData.userName || "").trim();
 
-      if (role === "SubOwner" && userData.createdBy) {
+      if (role !== "Owner" && userData.createdBy) {
         targetUserId = userData.createdBy;
         const ownerDoc = await getDoc(doc(db, "Users", userData.createdBy));
         if (ownerDoc.exists()) {
@@ -2321,6 +2339,40 @@ function CreateNewLoadPageContent() {
       });
     };
   }, [formData.documents]);
+
+  useEffect(() => {
+    if (authUserData) {
+      setDispatchPermission(resolveDispatchPermission(authUserData));
+    }
+  }, [authUserData]);
+
+  const canAccessCreateOrEdit = Boolean(
+    editId ? dispatchPermission.edit : dispatchPermission.add
+  );
+
+  if (!isLoading && !isResolvingUser && user && !canAccessCreateOrEdit) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-6">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8 max-w-md w-full text-center">
+          <Shield className="w-10 h-10 text-rose-500 mx-auto mb-3" />
+          <h2 className="text-lg font-bold text-gray-900 mb-1">
+            Access Denied
+          </h2>
+          <p className="text-sm text-gray-600 mb-5">
+            {editId
+              ? "You do not have Dispatch Edit permission to modify loads."
+              : "You do not have Dispatch Add permission to create new loads."}
+          </p>
+          <Link
+            href="/truck-dispatch"
+            className="inline-flex px-4 py-2 bg-[#F96176] text-white rounded-md text-sm font-medium"
+          >
+            Go Back
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (isCancelled) {
     return (

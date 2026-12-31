@@ -85,6 +85,9 @@ import ExportDataDialog from "@/components/records/ExportDataDialog";
 import AddOtherExpenseModal, {
   OtherExpenseRecord,
 } from "@/components/records/AddOtherExpenseModal";
+import AddRecordModeModal from "@/components/records/AddRecordModeModal";
+import AiRecordUploadModal from "@/components/records/AiRecordUploadModal";
+import type { ExtractedRecordPayload } from "@/app/api/records/extract-from-document/route";
 import { logActivity } from "@/lib/auditLogger";
 import { utils, writeFile } from "xlsx";
 import html2canvas from "html2canvas";
@@ -759,6 +762,27 @@ const getVehicleDisplayReading = (
   return isTruck ? `${num.toLocaleString()} mi` : `${num.toLocaleString()} hrs`;
 };
 
+const usdCurrencyFormatter = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const formatCurrency = (
+  value: number | string | null | undefined
+): string => {
+  if (value === null || value === undefined || value === "") {
+    return usdCurrencyFormatter.format(0);
+  }
+  const numeric =
+    typeof value === "number"
+      ? value
+      : parseFloat(String(value).replace(/[^0-9.-]+/g, ""));
+  if (isNaN(numeric)) return usdCurrencyFormatter.format(0);
+  return usdCurrencyFormatter.format(numeric);
+};
+
 const MilesTab = ({
   filteredVehicles,
   records,
@@ -1077,6 +1101,8 @@ export default function RecordsPage() {
 
   // Quick / Short Filter States
   const [quickCompanyFilter, setQuickCompanyFilter] = useState<string>("all");
+  const [quickVehicleMakeFilter, setQuickVehicleMakeFilter] =
+    useState<string>("all");
   const [quickVehicleFilter, setQuickVehicleFilter] = useState<string>("all");
   const [quickPaymentFilter, setQuickPaymentFilter] = useState<
     "all" | "paid" | "unpaid" | "partial"
@@ -1100,6 +1126,7 @@ export default function RecordsPage() {
 
   const isQuickFilterActive =
     quickCompanyFilter !== "all" ||
+    quickVehicleMakeFilter !== "all" ||
     quickVehicleFilter !== "all" ||
     quickPaymentFilter !== "all" ||
     quickWorkshopFilter !== "all" ||
@@ -1110,6 +1137,7 @@ export default function RecordsPage() {
 
   const clearQuickFilters = () => {
     setQuickCompanyFilter("all");
+    setQuickVehicleMakeFilter("all");
     setQuickVehicleFilter("all");
     setQuickPaymentFilter("all");
     setQuickWorkshopFilter("all");
@@ -1123,6 +1151,7 @@ export default function RecordsPage() {
   const searchStateRef = useRef({
     quickSearchText,
     quickCompanyFilter,
+    quickVehicleMakeFilter,
     quickVehicleFilter,
     quickPaymentFilter,
     quickWorkshopFilter,
@@ -1145,6 +1174,7 @@ export default function RecordsPage() {
     searchStateRef.current = {
       quickSearchText,
       quickCompanyFilter,
+      quickVehicleMakeFilter,
       quickVehicleFilter,
       quickPaymentFilter,
       quickWorkshopFilter,
@@ -1165,6 +1195,7 @@ export default function RecordsPage() {
   }, [
     quickSearchText,
     quickCompanyFilter,
+    quickVehicleMakeFilter,
     quickVehicleFilter,
     quickPaymentFilter,
     quickWorkshopFilter,
@@ -1196,6 +1227,9 @@ export default function RecordsPage() {
         }
         if (typeof saved.quickCompanyFilter === "string") {
           setQuickCompanyFilter(saved.quickCompanyFilter);
+        }
+        if (typeof saved.quickVehicleMakeFilter === "string") {
+          setQuickVehicleMakeFilter(saved.quickVehicleMakeFilter);
         }
         if (typeof saved.quickVehicleFilter === "string") {
           setQuickVehicleFilter(saved.quickVehicleFilter);
@@ -1316,6 +1350,17 @@ export default function RecordsPage() {
     OtherExpenseRecord[]
   >([]);
   const [isOtherExpenseModalOpen, setIsOtherExpenseModalOpen] = useState(false);
+  const [showAddModeChooser, setShowAddModeChooser] = useState(false);
+  const [showAiUploadModal, setShowAiUploadModal] = useState(false);
+  const [aiExtractedPreview, setAiExtractedPreview] = useState<{
+    warnings: string[];
+    confidence: "high" | "medium" | "low";
+    extractedVehicleNumber?: string;
+    fileName: string;
+    fileType: "pdf" | "image";
+    previewUrl: string;
+    showSourceDoc: boolean;
+  } | null>(null);
 
   const isOwnerAccount =
     role === "Owner" ||
@@ -2534,9 +2579,36 @@ export default function RecordsPage() {
     return Array.from(map.values()).sort(alphanumericSort);
   }, [isSubOwner, displayVehicles, companies, vehicles, records]);
 
-  // Derived available vehicles based on quickCompanyFilter & quickTypeFilter
+  // Derived available Vehicle Makes (same `companyName` field shown in Add Vehicle)
+  const availableVehicleMakes = useMemo(() => {
+    const map = new Map<string, string>();
+    displayVehicles.forEach((v) => {
+      const make = (v.companyName || "").trim();
+      if (make) {
+        const key = make.toLowerCase();
+        if (!map.has(key)) map.set(key, make);
+      }
+    });
+    records.forEach((r) => {
+      const make = (r?.vehicleDetails?.companyName || "").trim();
+      if (make) {
+        const key = make.toLowerCase();
+        if (!map.has(key)) map.set(key, make);
+      }
+    });
+    return Array.from(map.values()).sort(alphanumericSort);
+  }, [displayVehicles, records]);
+
+  // Derived available vehicles based on quickCompanyFilter, quickVehicleMakeFilter & quickTypeFilter
   const availableVehiclesForQuickFilter = useMemo(() => {
     let list = displayVehicles;
+
+    if (quickVehicleMakeFilter !== "all") {
+      const targetMake = quickVehicleMakeFilter.toLowerCase().trim();
+      list = list.filter(
+        (v) => (v.companyName || "").toLowerCase().trim() === targetMake
+      );
+    }
 
     if (quickTypeFilter === "truck") {
       list = list.filter((v) => v.vehicleType === "Truck");
@@ -2560,9 +2632,27 @@ export default function RecordsPage() {
   }, [
     displayVehicles,
     quickCompanyFilter,
+    quickVehicleMakeFilter,
     quickTypeFilter,
     matchesFleetCompany,
   ]);
+
+  const handleQuickVehicleMakeFilterChange = (selectedMake: string) => {
+    setQuickVehicleMakeFilter(selectedMake);
+    if (selectedMake !== "all" && quickVehicleFilter !== "all") {
+      const targetMake = selectedMake.toLowerCase().trim();
+      const matched = displayVehicles.find(
+        (v) =>
+          v.vehicleNumber === quickVehicleFilter || v.id === quickVehicleFilter
+      );
+      if (
+        !matched ||
+        (matched.companyName || "").toLowerCase().trim() !== targetMake
+      ) {
+        setQuickVehicleFilter("all");
+      }
+    }
+  };
 
   // Handle Quick Company filter change with smart vehicle reset
   const handleQuickCompanyFilterChange = (selectedCompany: string) => {
@@ -2659,6 +2749,14 @@ export default function RecordsPage() {
             if (!matchesFleetCompany(v, quickCompanyFilter)) return false;
           }
 
+          // Quick Vehicle Make filter
+          if (quickVehicleMakeFilter !== "all") {
+            const targetMake = quickVehicleMakeFilter.toLowerCase().trim();
+            if ((v.companyName || "").toLowerCase().trim() !== targetMake) {
+              return false;
+            }
+          }
+
           // Quick Vehicle filter
           if (quickVehicleFilter !== "all") {
             const target = quickVehicleFilter.toLowerCase().trim();
@@ -2686,6 +2784,7 @@ export default function RecordsPage() {
       records,
       quickTypeFilter,
       quickCompanyFilter,
+      quickVehicleMakeFilter,
       quickVehicleFilter,
       quickSearchText,
       matchesFleetCompany,
@@ -2914,6 +3013,17 @@ export default function RecordsPage() {
             }
           }
 
+          // Quick Vehicle Make Filter
+          if (quickVehicleMakeFilter !== "all") {
+            const targetMake = quickVehicleMakeFilter.toLowerCase().trim();
+            const recMake = (record.vehicleDetails?.companyName || "")
+              .toLowerCase()
+              .trim();
+            if (recMake !== targetMake) {
+              return false;
+            }
+          }
+
           // Quick Vehicle Filter
           if (quickVehicleFilter !== "all") {
             const target = quickVehicleFilter.toLowerCase().trim();
@@ -3052,6 +3162,7 @@ export default function RecordsPage() {
       quickPaymentFilter,
       quickWorkshopFilter,
       quickCompanyFilter,
+      quickVehicleMakeFilter,
       quickVehicleFilter,
       quickTypeFilter,
       quickSearchText,
@@ -4016,7 +4127,7 @@ export default function RecordsPage() {
           ? Number(hours) || 0
           : 0;
 
-      // Get current vehicle services
+      // Fetch vehicle doc, current user doc, and team members concurrently
       const vehicleRef = doc(
         db,
         "Users",
@@ -4024,10 +4135,24 @@ export default function RecordsPage() {
         "Vehicles",
         selectedVehicle
       );
-      const vehicleDoc = await getDoc(vehicleRef);
+      const currentUserDocRef = doc(db, "Users", effectiveUserId);
+      const [vehicleDoc, currentUserDoc] = await Promise.all([
+        getDoc(vehicleRef),
+        getDoc(currentUserDocRef),
+      ]);
       const currentVehicleServices = vehicleDoc.exists()
         ? vehicleDoc.data()?.services || []
         : [];
+      const isTeamMemberUser = currentUserDoc.data()?.isTeamMember;
+      const ownerId = isTeamMemberUser
+        ? currentUserDoc.data()?.createdBy
+        : effectiveUserId;
+      const teamMembersQuery = query(
+        collection(db, "Users"),
+        where("createdBy", "==", ownerId),
+        where("isTeamMember", "==", true)
+      );
+      const teamMembersSnapPromise = getDocs(teamMembersQuery);
 
       // Prepare services data
       const servicesData = [];
@@ -4242,13 +4367,6 @@ export default function RecordsPage() {
 
       const batch = writeBatch(db);
 
-      // Determine owner and if current user is team member
-      const currentUserDoc = await getDoc(doc(db, "Users", effectiveUserId));
-      const isTeamMember = currentUserDoc.data()?.isTeamMember;
-      const ownerId = isTeamMember
-        ? currentUserDoc.data()?.createdBy
-        : effectiveUserId;
-
       // 1. Handle record in owner's collection
       const recordId =
         isEditing && editingRecordId
@@ -4268,32 +4386,30 @@ export default function RecordsPage() {
         batch.set(ownerRecordRef, recordData);
       }
 
-      // Save Workshop Name to recordWorkshopName collection if new
+      // Save Workshop Name to recordWorkshopName collection non-blocking if new
       const trimmedWorkshop = (workshopName || "").trim();
       if (trimmedWorkshop) {
-        try {
-          const alreadyExists = workshopList.some(
-            (w) => w.toLowerCase() === trimmedWorkshop.toLowerCase()
+        const alreadyExists = workshopList.some(
+          (w) => w.toLowerCase() === trimmedWorkshop.toLowerCase()
+        );
+        if (!alreadyExists) {
+          const wsColRef = collection(
+            db,
+            "Users",
+            effectiveUserId,
+            "recordWorkshopName"
           );
-          if (!alreadyExists) {
-            const wsColRef = collection(
-              db,
-              "Users",
-              effectiveUserId,
-              "recordWorkshopName"
-            );
-            await addDoc(wsColRef, {
-              workshopName: trimmedWorkshop,
-              createdAt: serverTimestamp(),
-            });
-            setWorkshopList((prev) => {
-              const updated = [...prev, trimmedWorkshop];
-              updated.sort((a, b) => a.localeCompare(b));
-              return updated;
-            });
-          }
-        } catch (wsError) {
-          console.error("Error adding workshop name:", wsError);
+          addDoc(wsColRef, {
+            workshopName: trimmedWorkshop,
+            createdAt: serverTimestamp(),
+          }).catch((wsError) => {
+            console.error("Error adding workshop name:", wsError);
+          });
+          setWorkshopList((prev) => {
+            const updated = [...prev, trimmedWorkshop];
+            updated.sort((a, b) => a.localeCompare(b));
+            return updated;
+          });
         }
       }
 
@@ -4333,32 +4449,29 @@ export default function RecordsPage() {
       };
       batch.update(ownerVehicleRef, vehicleHistoryUpdate);
 
-      // 4. Handle all team members
-      const teamMembersQuery = query(
-        collection(db, "Users"),
-        where("createdBy", "==", ownerId),
-        where("isTeamMember", "==", true)
+      // 4. Fetch all team member vehicle refs concurrently instead of sequential loop
+      const teamMembersSnapshot = await teamMembersSnapPromise;
+      const memberIds = teamMembersSnapshot.docs
+        .map((d) => d.id)
+        .filter((id) => id !== ownerId);
+
+      const memberVehicleSnaps = await Promise.all(
+        memberIds.map((memberId) =>
+          getDoc(doc(db, "Users", memberId, "Vehicles", selectedVehicle))
+        )
       );
-      const teamMembersSnapshot = await getDocs(teamMembersQuery);
 
-      for (const memberDoc of teamMembersSnapshot.docs) {
-        const memberId = memberDoc.id;
-        if (memberId === ownerId) continue;
-
-        const memberVehicleRef = doc(
-          db,
-          "Users",
-          memberId,
-          "Vehicles",
-          selectedVehicle
-        );
-        const memberVehicleSnap = await getDoc(memberVehicleRef);
-
-        if (memberVehicleSnap.exists()) {
-          // Update vehicle
+      memberIds.forEach((memberId, idx) => {
+        if (memberVehicleSnaps[idx]?.exists()) {
+          const memberVehicleRef = doc(
+            db,
+            "Users",
+            memberId,
+            "Vehicles",
+            selectedVehicle
+          );
           batch.update(memberVehicleRef, vehicleHistoryUpdate);
 
-          // Update or create record
           const memberRecordRef = doc(
             db,
             "Users",
@@ -4368,10 +4481,10 @@ export default function RecordsPage() {
           );
           batch.set(memberRecordRef, recordData);
         }
-      }
+      });
 
       // 5. If current user is team member, ensure their record exists
-      if (isTeamMember && effectiveUserId !== ownerId) {
+      if (isTeamMemberUser && effectiveUserId !== ownerId) {
         const currentUserRecordRef = doc(
           db,
           "Users",
@@ -5093,7 +5206,9 @@ export default function RecordsPage() {
       }
     });
 
-    return credit - debit;
+    // Clamp negative balances (e.g., -0.01 or expenses > income) to 0.00
+    const rawNet = Math.round((credit - debit) * 100) / 100;
+    return rawNet <= 0 ? 0 : rawNet;
   }, [
     otherExpensesRecords,
     summaryStartDate,
@@ -5130,6 +5245,7 @@ export default function RecordsPage() {
     setServiceSearchText("");
     setIsEditing(false);
     setEditingRecordId(null);
+    setAiExtractedPreview(null);
     setShowAddRecords(false);
   };
 
@@ -5138,6 +5254,11 @@ export default function RecordsPage() {
       toast.error("You don't have permission to add records.");
       return;
     }
+    setShowAddModeChooser(true);
+  };
+
+  const handleOpenManualAddRecord = () => {
+    setShowAddModeChooser(false);
     resetForm();
     // Auto-fill current date (editable)
     const todayFormatted = format(new Date(), "MM-dd-yyyy");
@@ -5146,6 +5267,121 @@ export default function RecordsPage() {
     // Default editable miles/hours (cleared until a non-Dry Van vehicle is chosen)
     setMiles("");
     setHours("");
+
+    setShowAddRecords(true);
+  };
+
+  const handleApplyAiExtractedRecord = (
+    extracted: ExtractedRecordPayload,
+    uploadedFile: File,
+    previewUrl: string
+  ) => {
+    setShowAiUploadModal(false);
+    resetForm();
+
+    const matchedVehicleObj = extracted.matchedVehicleId
+      ? selectableVehicles.find((v) => v.id === extracted.matchedVehicleId) ||
+        vehicles.find((v) => v.id === extracted.matchedVehicleId) ||
+        null
+      : null;
+
+    if (matchedVehicleObj) {
+      setSelectedVehicle(matchedVehicleObj.id);
+      setSelectedVehicleData(matchedVehicleObj);
+      if (matchedVehicleObj.vehicleType) {
+        setSelectedVehicleType(matchedVehicleObj.vehicleType);
+      }
+
+      if (isDryVanVehicle(matchedVehicleObj)) {
+        setMiles("");
+        setHours("");
+      } else if (matchedVehicleObj.vehicleType === "Truck") {
+        setMiles(
+          extracted.miles ||
+            (matchedVehicleObj.currentMiles &&
+            String(matchedVehicleObj.currentMiles) !== "0"
+              ? String(matchedVehicleObj.currentMiles)
+              : "")
+        );
+      } else if (matchedVehicleObj.vehicleType === "Trailer") {
+        setHours(
+          extracted.hours ||
+            (matchedVehicleObj.hoursReading &&
+            String(matchedVehicleObj.hoursReading) !== "0"
+              ? String(matchedVehicleObj.hoursReading)
+              : "")
+        );
+      }
+    } else {
+      if (extracted.miles) setMiles(extracted.miles);
+      if (extracted.hours) setHours(extracted.hours);
+    }
+
+    const isDryVan = matchedVehicleObj ? isDryVanVehicle(matchedVehicleObj) : false;
+    const nextServiceIds = new Set<string>();
+    const nextSubServices: { [key: string]: string[] } = {};
+
+    extracted.matchedServices.forEach((m) => {
+      const catalogService = services.find((s) => s.sId === m.sId);
+      if (!catalogService) return;
+      if (
+        matchedVehicleObj &&
+        catalogService.vType &&
+        catalogService.vType.toLowerCase() !==
+          (matchedVehicleObj.vehicleType || "").toLowerCase()
+      ) {
+        return;
+      }
+      if (isDryVan && DRY_VAN_EXCLUDED_SERVICES.includes(catalogService.sName)) {
+        return;
+      }
+
+      nextServiceIds.add(catalogService.sId);
+      if (Array.isArray(m.subServices) && m.subServices.length > 0) {
+        nextSubServices[catalogService.sId] = m.subServices;
+      }
+    });
+
+    setSelectedServices(nextServiceIds);
+    setSelectedSubServices(nextSubServices);
+
+    if (extracted.otherServiceName) {
+      setIsOtherServiceSelected(true);
+      setOtherServiceName(extracted.otherServiceName);
+    }
+
+    setDate(extracted.date || format(new Date(), "MM-dd-yyyy"));
+    setWorkshopName(extracted.workshopName || "");
+    setInvoice((extracted.invoice || "").slice(0, 10));
+    setInvoiceAmount(extracted.invoiceAmount || "");
+    setDescription(extracted.description || "");
+
+    const isPdf =
+      uploadedFile.type.toLowerCase().includes("pdf") ||
+      uploadedFile.name.toLowerCase().endsWith(".pdf");
+
+    setRecordDocuments([
+      {
+        id: `ai_doc_${Date.now()}`,
+        file: uploadedFile,
+        previewUrl,
+        customText: extracted.invoice
+          ? `Invoice #${extracted.invoice}`
+          : uploadedFile.name.replace(/\.[^/.]+$/, "") || "AI Invoice",
+        fileType: isPdf ? "pdf" : "image",
+        isExisting: false,
+      },
+    ]);
+
+    setAiExtractedPreview({
+      warnings: extracted.warnings || [],
+      confidence: extracted.confidence || "medium",
+      extractedVehicleNumber: extracted.extractedVehicleNumber,
+      fileName: uploadedFile.name,
+      fileType: isPdf ? "pdf" : "image",
+      previewUrl,
+      showSourceDoc: true,
+    });
 
     setShowAddRecords(true);
   };
@@ -5175,10 +5411,14 @@ export default function RecordsPage() {
       {
         accessorKey: "invoice",
         header: "Invoice",
-        size: 85,
+        size: 130,
         Cell: ({ cell }) => {
           const val = cell.getValue<string>();
-          return <span>{val && val.trim() !== "" ? val : "-"}</span>;
+          return (
+            <span className="whitespace-nowrap font-medium text-gray-800">
+              {val && val.trim() !== "" ? val : "-"}
+            </span>
+          );
         },
       },
       {
@@ -5208,17 +5448,17 @@ export default function RecordsPage() {
         },
         id: "invoiceAmount",
         header: "Inv. Amount",
-        size: 95,
+        size: 115,
         Cell: ({ row }) => {
           const rawAmt = row.original.invoiceAmount;
-          const num = Number(rawAmt);
+          const num = Number(String(rawAmt || "").replace(/[^0-9.-]+/g, ""));
           return (
-            <span className="font-semibold text-gray-900">
+            <span className="font-semibold text-gray-900 whitespace-nowrap">
               {rawAmt &&
               String(rawAmt).trim() !== "" &&
               !isNaN(num) &&
               num !== 0
-                ? `$${rawAmt}`
+                ? formatCurrency(num)
                 : "-"}
             </span>
           );
@@ -5243,7 +5483,7 @@ export default function RecordsPage() {
                 </span>
               ) : record.paymentStatus === "Partially Paid" ? (
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700">
-                  Partial (${record.paidAmount || 0})
+                  Partial ({formatCurrency(record.paidAmount || 0)})
                 </span>
               ) : /* Unpaid badge commented out as requested */
               /* <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">
@@ -5619,7 +5859,7 @@ export default function RecordsPage() {
             onClick={() => handleSearchFilterOpen()}
             className="bg-[#58BB87] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#48a374] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap"
           >
-            Search <BiFilter className="text-base" />
+            Advanced Search <BiFilter className="text-base" />
           </button>
 
           {/** Print pdf - temporarily commented out
@@ -5733,6 +5973,26 @@ export default function RecordsPage() {
             </div>
           </div>
 
+          {/* Vehicle Make Filter Dropdown */}
+          <select
+            value={quickVehicleMakeFilter}
+            onChange={(e: any) =>
+              handleQuickVehicleMakeFilterChange(e.target.value)
+            }
+            className={`w-full sm:w-auto sm:max-w-[170px] truncate px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+              quickVehicleMakeFilter !== "all"
+                ? "bg-rose-50 border-[#F96176] text-[#F96176]"
+                : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
+            }`}
+          >
+            <option value="all">All Vehicle Makes</option>
+            {availableVehicleMakes.map((make) => (
+              <option key={make} value={make}>
+                {make}
+              </option>
+            ))}
+          </select>
+
           {/* Vehicle Filter Dropdown */}
           {showVehicleFilter && (
             <div className="mb-4 p-3 sm:p-4 border border-gray-200 rounded-xl bg-gray-50/70">
@@ -5819,7 +6079,7 @@ export default function RecordsPage() {
                 Total Invoice Amount
               </h3>
               <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
-                ${totalInvoiceAmount.toFixed(0)}
+                {formatCurrency(totalInvoiceAmount)}
               </p>
             </div>
 
@@ -5828,7 +6088,7 @@ export default function RecordsPage() {
                 Truck Services
               </h3>
               <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
-                ${truckTotal.toFixed(0)}
+                {formatCurrency(truckTotal)}
               </p>
             </div>
 
@@ -5837,7 +6097,7 @@ export default function RecordsPage() {
                 Trailer Services
               </h3>
               <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
-                ${trailerTotal.toFixed(0)}
+                {formatCurrency(trailerTotal)}
               </p>
             </div>
 
@@ -5845,12 +6105,10 @@ export default function RecordsPage() {
               <div className="bg-rose-50/70 border border-rose-100 p-3.5 sm:p-4 rounded-xl flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
                 <div>
                   <h3 className="text-xs sm:text-sm font-medium text-rose-700">
-                    Other Expenses
+                    Income/Expenses
                   </h3>
                   <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
-                    {otherExpensesNetBalance < 0
-                      ? `-$${Math.abs(otherExpensesNetBalance).toFixed(0)}`
-                      : `$${otherExpensesNetBalance.toFixed(0)}`}
+                    {formatCurrency(otherExpensesNetBalance)}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
@@ -5859,7 +6117,7 @@ export default function RecordsPage() {
                       type="button"
                       onClick={() => setIsOtherExpenseModalOpen(true)}
                       className="px-2.5 py-1.5 bg-[#F96176] hover:bg-[#e04f63] text-white text-xs font-semibold rounded-lg shadow-2xs transition flex items-center gap-1 cursor-pointer active:scale-95"
-                      title="Add Other Expense"
+                      title="Add Income/Expense"
                     >
                       <IoMdAdd className="text-sm" /> Add
                     </button>
@@ -5867,7 +6125,7 @@ export default function RecordsPage() {
                   <Link
                     href="/other-expenses"
                     className="px-2.5 py-1.5 bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 text-xs font-semibold rounded-lg shadow-2xs transition flex items-center gap-1"
-                    title="View Other Expenses"
+                    title="View Income/Expenses"
                   >
                     <FaEye className="text-xs text-gray-500" /> View
                   </Link>
@@ -5910,7 +6168,7 @@ export default function RecordsPage() {
                   : "text-gray-600 hover:text-gray-900 hover:bg-gray-200/60"
               }`}
             >
-              <span>Miles/Hours</span>
+              <span>Miles / Hours</span>
               <span
                 className={`text-2xs sm:text-xs px-2 py-0.5 rounded-full font-bold ${
                   activeTab === "miles"
@@ -5961,6 +6219,26 @@ export default function RecordsPage() {
             {availableCompanies.map((compName) => (
               <option key={compName} value={compName}>
                 🏢 {compName}
+              </option>
+            ))}
+          </select>
+
+          {/* Vehicle Make Filter Dropdown */}
+          <select
+            value={quickVehicleMakeFilter}
+            onChange={(e: any) =>
+              handleQuickVehicleMakeFilterChange(e.target.value)
+            }
+            className={`w-full sm:w-auto sm:max-w-[170px] truncate px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm border rounded-lg font-medium focus:outline-none focus:ring-2 focus:ring-[#F96176] transition cursor-pointer ${
+              quickVehicleMakeFilter !== "all"
+                ? "bg-rose-50 border-[#F96176] text-[#F96176]"
+                : "bg-gray-50 border-gray-300 text-gray-700 hover:bg-gray-100"
+            }`}
+          >
+            <option value="all">All Vehicle Makes</option>
+            {availableVehicleMakes.map((make) => (
+              <option key={make} value={make}>
+                {make}
               </option>
             ))}
           </select>
@@ -6119,7 +6397,7 @@ export default function RecordsPage() {
       >
         <DialogTitle>
           <div className="flex justify-between items-center">
-            <span>Search & Filter</span>
+            <span>Advanced Search</span>
             <IconButton onClick={handleSearchFilterClose}>
               <CiTurnL1 />
             </IconButton>
@@ -6158,44 +6436,71 @@ export default function RecordsPage() {
               </Select>
             </FormControl>
 
-            {(searchType === "vehicle" || searchType === "all") && (
-              <FormControl fullWidth>
-                <InputLabel>Vehicle</InputLabel>
-                <Select
-                  value={filterVehicle}
-                  onChange={(e: any) =>
-                    setFilterVehicle(e.target.value as string)
-                  }
-                  label="Vehicle"
-                >
-                  {displayVehicles.map((vehicle) => (
-                    <MenuItem key={vehicle.id} value={vehicle.vehicleNumber}>
-                      {vehicle.vehicleNumber} ({vehicle.companyName})
-                      {/* {vehicle.myCompany ? ` (${vehicle.myCompany})` : ""} */}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            )}
+            {(searchType === "vehicle" || searchType === "all") &&
+              (() => {
+                const SearchAutocomplete: any = Autocomplete;
+                return (
+                  <SearchAutocomplete
+                    sx={{ width: "100%" }}
+                    options={displayVehicles}
+                    value={
+                      displayVehicles.find(
+                        (v) => v.vehicleNumber === filterVehicle
+                      ) || null
+                    }
+                    onChange={(_event: any, newValue: VehicleTypes | null) =>
+                      setFilterVehicle(newValue ? newValue.vehicleNumber : "")
+                    }
+                    getOptionLabel={(vehicle: VehicleTypes) =>
+                      `${vehicle.vehicleNumber} (${vehicle.companyName})`
+                    }
+                    isOptionEqualToValue={(
+                      option: VehicleTypes,
+                      value: VehicleTypes
+                    ) => option.id === value.id}
+                    renderInput={(params: any) => (
+                      <TextField
+                        {...params}
+                        fullWidth
+                        label="Search by Vehicle"
+                        placeholder="Type vehicle number or make..."
+                      />
+                    )}
+                  />
+                );
+              })()}
 
-            {(searchType === "service" || searchType === "all") && (
-              <FormControl fullWidth>
-                <InputLabel>Service</InputLabel>
-                <Select
-                  value={filterService}
-                  onChange={(e: any) =>
-                    setFilterService(e.target.value as string)
-                  }
-                  label="Service"
-                >
-                  {services.map((service) => (
-                    <MenuItem key={service.sId} value={service.sName}>
-                      {service.sName}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            )}
+            {(searchType === "service" || searchType === "all") &&
+              (() => {
+                const SearchAutocomplete: any = Autocomplete;
+                return (
+                  <SearchAutocomplete
+                    sx={{ width: "100%" }}
+                    options={services}
+                    value={
+                      services.find((s) => s.sName === filterService) || null
+                    }
+                    onChange={(_event: any, newValue: ServiceData | null) =>
+                      setFilterService(newValue ? newValue.sName : "")
+                    }
+                    getOptionLabel={(service: ServiceData) =>
+                      service.sName || ""
+                    }
+                    isOptionEqualToValue={(
+                      option: ServiceData,
+                      value: ServiceData
+                    ) => option.sId === value.sId}
+                    renderInput={(params: any) => (
+                      <TextField
+                        {...params}
+                        fullWidth
+                        label="Search by Service"
+                        placeholder="Type service name..."
+                      />
+                    )}
+                  />
+                );
+              })()}
 
             {(searchType === "other_service" || searchType === "all") && (
               <TextField
@@ -6616,6 +6921,61 @@ export default function RecordsPage() {
           {isEditing ? "Edit Service Record" : "Add Service Record"}
         </DialogTitle>
         <DialogContent>
+          {aiExtractedPreview && (
+            <div className="mt-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] uppercase">
+                    AI Preview
+                  </span>
+                  <span>
+                    Auto-filled from {aiExtractedPreview.fileName} — please verify fields before saving
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAiExtractedPreview((prev) =>
+                      prev
+                        ? { ...prev, showSourceDoc: !prev.showSourceDoc }
+                        : null
+                    )
+                  }
+                  className="text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
+                >
+                  {aiExtractedPreview.showSourceDoc
+                    ? "Hide Document Preview"
+                    : "Show Document Preview"}
+                </button>
+              </div>
+
+              {aiExtractedPreview.warnings.length > 0 && (
+                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-0.5">
+                  {aiExtractedPreview.warnings.map((w, idx) => (
+                    <div key={idx}>• {w}</div>
+                  ))}
+                </div>
+              )}
+
+              {aiExtractedPreview.showSourceDoc && (
+                <div className="rounded-lg overflow-hidden border border-emerald-200 bg-white">
+                  {aiExtractedPreview.fileType === "pdf" ? (
+                    <iframe
+                      src={aiExtractedPreview.previewUrl}
+                      title="AI Extracted PDF Preview"
+                      className="w-full h-64 border-0"
+                    />
+                  ) : (
+                    <img
+                      src={aiExtractedPreview.previewUrl}
+                      alt="AI Extracted Invoice Preview"
+                      className="max-h-64 w-auto mx-auto object-contain"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <Card className="mt-4 shadow-lg rounded-lg">
             <CardContent>
               <div className="mb-4 flex justify-center">
@@ -7545,6 +7905,39 @@ export default function RecordsPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* Choose Manual vs AI Record Creation */}
+      <AddRecordModeModal
+        isOpen={showAddModeChooser}
+        onClose={() => setShowAddModeChooser(false)}
+        onSelectManual={handleOpenManualAddRecord}
+        onSelectAi={() => {
+          setShowAddModeChooser(false);
+          setShowAiUploadModal(true);
+        }}
+      />
+
+      {/* AI Photo / PDF Upload & Extraction Modal */}
+      <AiRecordUploadModal
+        isOpen={showAiUploadModal}
+        onClose={() => setShowAiUploadModal(false)}
+        getIdToken={async () => (user ? await user.getIdToken() : null)}
+        vehicles={selectableVehicles.map((v) => ({
+          id: v.id,
+          vehicleNumber: v.vehicleNumber || "",
+          vehicleType: v.vehicleType || "",
+          companyName: v.companyName || "",
+          engineName: v.engineName || "",
+        }))}
+        services={services.map((s) => ({
+          sId: s.sId,
+          sName: s.sName,
+          vType: s.vType,
+          subServices: extractSubServices(s.subServices),
+        }))}
+        workshops={workshopList}
+        onContinueToReview={handleApplyAiExtractedRecord}
+      />
 
       {/* Add Other Expense Modal */}
       <AddOtherExpenseModal

@@ -14,6 +14,7 @@ import 'package:regal_service_d_app/utils/app_styles.dart';
 import 'package:regal_service_d_app/utils/constants.dart';
 import 'package:regal_service_d_app/views/app/manageCheck/widgets/manage_check_numder_screen.dart';
 import 'package:regal_service_d_app/views/app/myTeam/widgets/add_team_screen.dart';
+import 'package:regal_service_d_app/views/app/myTeam/widgets/office_role_selector.dart';
 import 'package:regal_service_d_app/widgets/custom_button.dart';
 
 class ManageCheckScreen extends StatefulWidget {
@@ -73,6 +74,9 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
   bool isAnonymous = true;
   bool isProfileComplete = false;
   bool _isCheque = false;
+  bool _canViewCheck = false;
+  bool _canEditCheck = false;
+  bool _canAddCheck = false;
 
   // Companies & Check Series state
   List<Map<String, dynamic>> _companies = [];
@@ -2113,7 +2117,7 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
                   DateFormat('MMM dd, yyyy').format(check['date']),
                   style: appStyle(14, kGray, FontWeight.normal),
                 ),
-                if (role == "Owner" || _isCheque) ...[
+                if (role == "Owner" || _canEditCheck) ...[
                   SizedBox(width: 8),
                   IconButton(
                     icon: Icon(Icons.edit, color: Colors.orange, size: 20),
@@ -2446,7 +2450,12 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
           isAnonymous = userData["isAnonymous"] ?? true;
           isProfileComplete = userData["isProfileComplete"] ?? false;
           _ownerId = userData["createdBy"]?.toString() ?? currentUId;
-          _isCheque = role == "Owner" ? true : (userData["isCheque"] == true);
+          final resolvedCheque = resolveChequePermission(userData);
+          _canViewCheck = role == "Owner" || resolvedCheque['view'] == true;
+          _canEditCheck = role == "Owner" || resolvedCheque['edit'] == true;
+          _canAddCheck = role == "Owner" || resolvedCheque['add'] == true;
+          _isCheque =
+              role == "Owner" || _canViewCheck || _canEditCheck || _canAddCheck;
         });
       } else {
         setState(() {
@@ -3472,7 +3481,8 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
           'Manage Checks',
           style: appStyle(18, kWhite, FontWeight.normal),
         ),
-        actions: (isAnonymous == true && isProfileComplete == false)
+        actions: (isAnonymous == true && isProfileComplete == false) ||
+                (role != "Owner" && !_canAddCheck)
             ? []
             : [
                 IconButton(
@@ -3521,7 +3531,7 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (role == "Owner" || _isCheque) ...[
+                  if (role == "Owner" || _canAddCheck) ...[
                     CustomButton(
                       text: "Write Check",
                       onPress: _showAddCheckDialog,
@@ -3529,6 +3539,18 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
                     ),
                   ],
                   const SizedBox(height: 16),
+                  if (role != "Owner" && !_canViewCheck)
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24.h),
+                      child: Center(
+                        child: Text(
+                          "You do not have View permission to browse checks.",
+                          textAlign: TextAlign.center,
+                          style: appStyle(13, kGray, FontWeight.normal),
+                        ),
+                      ),
+                    )
+                  else ...[
                   _buildFilterRow(),
                   if (_dateRange != null)
                     Padding(
@@ -3553,6 +3575,7 @@ class _ManageCheckScreenState extends State<ManageCheckScreen> {
                           .map((check) => _buildCheckCard(check))
                           .toList(),
                     ),
+                  ],
                 ],
               ),
             ),

@@ -169,6 +169,8 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
     selectedVehicles,
     selectedRecordAccess,
     selectedChequeAccess,
+    chequePermission,
+    dispatchPermission,
     expensesPermission,
     licExpiryDate,
     dob,
@@ -288,9 +290,60 @@ exports.createTeamMember = functions.https.onCall(async (data, context) => {
       isAdd: Array.isArray(selectedRecordAccess)
         ? selectedRecordAccess.includes("Add")
         : false,
-      isCheque: Array.isArray(selectedChequeAccess)
-        ? selectedChequeAccess.includes("Cheque")
-        : false,
+      chequePermission: {
+        view:
+          chequePermission && typeof chequePermission.view === "boolean"
+            ? chequePermission.view
+            : Array.isArray(selectedChequeAccess) &&
+              (selectedChequeAccess.includes("View") ||
+                selectedChequeAccess.includes("Cheque")),
+        edit:
+          chequePermission && typeof chequePermission.edit === "boolean"
+            ? chequePermission.edit
+            : Array.isArray(selectedChequeAccess) &&
+              (selectedChequeAccess.includes("Edit") ||
+                selectedChequeAccess.includes("Cheque")),
+        add:
+          chequePermission && typeof chequePermission.add === "boolean"
+            ? chequePermission.add
+            : Array.isArray(selectedChequeAccess) &&
+              (selectedChequeAccess.includes("Add") ||
+                selectedChequeAccess.includes("Cheque")),
+      },
+      isCheque:
+        chequePermission && typeof chequePermission === "object"
+          ? Boolean(
+              chequePermission.view ||
+                chequePermission.edit ||
+                chequePermission.add
+            )
+          : Array.isArray(selectedChequeAccess) &&
+            (selectedChequeAccess.includes("View") ||
+              selectedChequeAccess.includes("Edit") ||
+              selectedChequeAccess.includes("Add") ||
+              selectedChequeAccess.includes("Cheque")),
+      dispatchPermission: {
+        view:
+          dispatchPermission && typeof dispatchPermission.view === "boolean"
+            ? dispatchPermission.view
+            : false,
+        edit:
+          dispatchPermission && typeof dispatchPermission.edit === "boolean"
+            ? dispatchPermission.edit
+            : false,
+        add:
+          dispatchPermission && typeof dispatchPermission.add === "boolean"
+            ? dispatchPermission.add
+            : false,
+      },
+      isDispatch:
+        dispatchPermission && typeof dispatchPermission === "object"
+          ? Boolean(
+              dispatchPermission.view ||
+                dispatchPermission.edit ||
+                dispatchPermission.add
+            )
+          : false,
       expensesPermission: {
         view:
           expensesPermission && typeof expensesPermission.view === "boolean"
@@ -3270,6 +3323,17 @@ exports.createWorkshopCustomer = functions.https.onCall(
         isVendor: false,
         isView: true,
         isCheque: true,
+        chequePermission: {
+          view: true,
+          edit: true,
+          add: true,
+        },
+        isDispatch: true,
+        dispatchPermission: {
+          view: true,
+          edit: true,
+          add: true,
+        },
         payMode: "",
         isEdit: true,
         isDelete: true,
