@@ -868,23 +868,35 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                 builder: (_) {
                                                   final totals = reController
                                                       .calculateInvoiceTotals();
-                                                  return Row(
-                                                    mainAxisAlignment:
-                                                        MainAxisAlignment
-                                                            .spaceBetween,
+                                                  return Column(
                                                     children: [
-                                                      _buildSummaryItem('Total',
-                                                          totals['total'] ?? 0),
-                                                      _buildSummaryItem(
-                                                          'Trucks',
-                                                          totals['truck'] ?? 0),
-                                                      _buildSummaryItem(
-                                                          'Trailers',
-                                                          totals['trailer'] ??
-                                                              0),
-                                                      _buildSummaryItem(
-                                                          'Others',
-                                                          totals['other'] ?? 0),
+                                                      Row(
+                                                        children: [
+                                                          _buildSummaryItem(
+                                                              'Total',
+                                                              totals['total'] ??
+                                                                  0),
+                                                          SizedBox(width: 8.w),
+                                                          _buildSummaryItem(
+                                                              'Trucks',
+                                                              totals['truck'] ??
+                                                                  0),
+                                                        ],
+                                                      ),
+                                                      SizedBox(height: 6.h),
+                                                      Row(
+                                                        children: [
+                                                          _buildSummaryItem(
+                                                              'Trailers',
+                                                              totals['trailer'] ??
+                                                                  0),
+                                                          SizedBox(width: 8.w),
+                                                          _buildSummaryItem(
+                                                              'Others',
+                                                              totals['other'] ??
+                                                                  0),
+                                                        ],
+                                                      ),
                                                     ],
                                                   );
                                                 },
@@ -1114,7 +1126,17 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                           final invoiceStr =
                                                               (record['invoice'] ??
                                                                       '')
-                                                                  .toString();
+                                                                  .toString()
+                                                                  .trim();
+                                                          final shortInvoiceStr =
+                                                              invoiceStr.length >
+                                                                      4
+                                                                  ? invoiceStr
+                                                                      .substring(
+                                                                          invoiceStr
+                                                                                  .length -
+                                                                              4)
+                                                                  : invoiceStr;
                                                           final vehicleDetails =
                                                               record['vehicleDetails']
                                                                   as Map<String,
@@ -1174,175 +1196,172 @@ class _ReportsScreenState extends State<ReportsScreen>
                                                                           CrossAxisAlignment
                                                                               .start,
                                                                       children: [
-                                                                        SingleChildScrollView(
-                                                                          physics:
-                                                                              BouncingScrollPhysics(),
-                                                                          scrollDirection:
-                                                                              Axis.horizontal,
-                                                                          child:
-                                                                              Row(
-                                                                            mainAxisAlignment:
-                                                                                MainAxisAlignment.spaceBetween,
-                                                                            children: [
-                                                                              if (invoiceStr.isNotEmpty)
-                                                                                Container(
-                                                                                  padding: EdgeInsets.symmetric(
-                                                                                    horizontal: 12.w,
-                                                                                    vertical: 6.h,
-                                                                                  ),
-                                                                                  decoration: BoxDecoration(
-                                                                                    color: kPrimary.withOpacity(0.1),
-                                                                                    borderRadius: BorderRadius.circular(20.r),
-                                                                                  ),
-                                                                                  child: Row(
-                                                                                    children: [
-                                                                                      Text(
-                                                                                        "#$invoiceStr",
-                                                                                        style: appStyleUniverse(13, kDark, FontWeight.w500),
+                                                                        Row(
+                                                                          crossAxisAlignment:
+                                                                              CrossAxisAlignment.center,
+                                                                          children: [
+                                                                            Expanded(
+                                                                              child: Wrap(
+                                                                                spacing: 6.w,
+                                                                                runSpacing: 4.h,
+                                                                                crossAxisAlignment: WrapCrossAlignment.center,
+                                                                                children: [
+                                                                                  if (shortInvoiceStr.isNotEmpty)
+                                                                                    Container(
+                                                                                      padding: EdgeInsets.symmetric(
+                                                                                        horizontal: 9.w,
+                                                                                        vertical: 5.h,
                                                                                       ),
-                                                                                    ],
+                                                                                      decoration: BoxDecoration(
+                                                                                        color: kPrimary.withOpacity(0.1),
+                                                                                        borderRadius: BorderRadius.circular(20.r),
+                                                                                      ),
+                                                                                      child: Text(
+                                                                                        "#$shortInvoiceStr",
+                                                                                        style: appStyleUniverse(12, kDark, FontWeight.w500),
+                                                                                      ),
+                                                                                    ),
+                                                                                  Container(
+                                                                                    padding: EdgeInsets.symmetric(
+                                                                                      horizontal: 9.w,
+                                                                                      vertical: 5.h,
+                                                                                    ),
+                                                                                    decoration: BoxDecoration(
+                                                                                      color: kSecondary.withOpacity(0.1),
+                                                                                      borderRadius: BorderRadius.circular(20.r),
+                                                                                    ),
+                                                                                    child: Text(
+                                                                                      date,
+                                                                                      style: appStyleUniverse(12, kDark, FontWeight.w500),
+                                                                                    ),
                                                                                   ),
-                                                                                ),
-                                                                              SizedBox(width: 8.w),
-
-                                                                              Container(
-                                                                                padding: EdgeInsets.symmetric(
-                                                                                  horizontal: 12.w,
-                                                                                  vertical: 6.h,
-                                                                                ),
-                                                                                decoration: BoxDecoration(
-                                                                                  color: kSecondary.withOpacity(0.1),
-                                                                                  borderRadius: BorderRadius.circular(20.r),
-                                                                                ),
-                                                                                child: Row(
-                                                                                  children: [
-                                                                                    // Icon(Icons.calendar_today, size: 18, color: kSecondary),
-                                                                                    // SizedBox(width: 8.w),
-                                                                                    Text(date, style: appStyleUniverse(13, kDark, FontWeight.w500)),
-                                                                                  ],
-                                                                                ),
+                                                                                ],
                                                                               ),
-                                                                              SizedBox(width: 8.w),
-
-                                                                              // Duplicate Icon
-                                                                              GestureDetector(
-                                                                                onTap: () {
-                                                                                  if (reController.isEdit == true) {
-                                                                                    showDialog(
-                                                                                        context: context,
-                                                                                        builder: (_) {
-                                                                                          return AlertDialog(
-                                                                                            title: const Text("Duplicate Record"),
-                                                                                            content: const Text("Do you want to duplicate this record to create a new one?"),
-                                                                                            actions: [
-                                                                                              TextButton(
-                                                                                                onPressed: () {
-                                                                                                  Navigator.pop(context);
-                                                                                                  reController.handleDuplicateRecord(record);
-                                                                                                  if (_scrollController.hasClients) {
-                                                                                                    _scrollController.animateTo(
-                                                                                                      0,
-                                                                                                      duration: const Duration(milliseconds: 350),
-                                                                                                      curve: Curves.easeOut,
-                                                                                                    );
-                                                                                                  }
-                                                                                                },
-                                                                                                child: Text(
-                                                                                                  "Yes",
-                                                                                                  style: appStyle(15, kSecondary, FontWeight.bold),
+                                                                            ),
+                                                                            SizedBox(width: 6.w),
+                                                                            Row(
+                                                                              mainAxisSize: MainAxisSize.min,
+                                                                              children: [
+                                                                                // Duplicate Icon
+                                                                                GestureDetector(
+                                                                                  onTap: () {
+                                                                                    if (reController.isEdit == true) {
+                                                                                      showDialog(
+                                                                                          context: context,
+                                                                                          builder: (_) {
+                                                                                            return AlertDialog(
+                                                                                              title: const Text("Duplicate Record"),
+                                                                                              content: const Text("Do you want to duplicate this record to create a new one?"),
+                                                                                              actions: [
+                                                                                                TextButton(
+                                                                                                  onPressed: () {
+                                                                                                    Navigator.pop(context);
+                                                                                                    reController.handleDuplicateRecord(record);
+                                                                                                    if (_scrollController.hasClients) {
+                                                                                                      _scrollController.animateTo(
+                                                                                                        0,
+                                                                                                        duration: const Duration(milliseconds: 350),
+                                                                                                        curve: Curves.easeOut,
+                                                                                                      );
+                                                                                                    }
+                                                                                                  },
+                                                                                                  child: Text(
+                                                                                                    "Yes",
+                                                                                                    style: appStyle(15, kSecondary, FontWeight.bold),
+                                                                                                  ),
                                                                                                 ),
-                                                                                              ),
-                                                                                              TextButton(
-                                                                                                onPressed: () {
-                                                                                                  Navigator.pop(context);
-                                                                                                },
-                                                                                                child: Text(
-                                                                                                  "No",
-                                                                                                  style: appStyle(15, kPrimary, FontWeight.bold),
+                                                                                                TextButton(
+                                                                                                  onPressed: () {
+                                                                                                    Navigator.pop(context);
+                                                                                                  },
+                                                                                                  child: Text(
+                                                                                                    "No",
+                                                                                                    style: appStyle(15, kPrimary, FontWeight.bold),
+                                                                                                  ),
                                                                                                 ),
-                                                                                              ),
-                                                                                            ],
-                                                                                          );
-                                                                                        });
-                                                                                  } else {
-                                                                                    showToastMessage("Sorry", "You don't have permission to duplicate record", kPrimary);
-                                                                                  }
-                                                                                },
-                                                                                child: Container(
-                                                                                  padding: EdgeInsets.symmetric(
-                                                                                    horizontal: 10.w,
-                                                                                    vertical: 6.h,
-                                                                                  ),
-                                                                                  decoration: BoxDecoration(
-                                                                                    color: kSecondary,
-                                                                                    borderRadius: BorderRadius.circular(20.r),
-                                                                                  ),
-                                                                                  child: Row(
-                                                                                    mainAxisSize: MainAxisSize.min,
-                                                                                    children: [
-                                                                                      const Icon(Icons.copy, color: kWhite, size: 13),
-                                                                                      SizedBox(width: 4.w),
-                                                                                      Text("Clone", style: appStyle(12, kWhite, FontWeight.w500)),
-                                                                                    ],
+                                                                                              ],
+                                                                                            );
+                                                                                          });
+                                                                                    } else {
+                                                                                      showToastMessage("Sorry", "You don't have permission to duplicate record", kPrimary);
+                                                                                    }
+                                                                                  },
+                                                                                  child: Container(
+                                                                                    padding: EdgeInsets.symmetric(
+                                                                                      horizontal: 9.w,
+                                                                                      vertical: 5.h,
+                                                                                    ),
+                                                                                    decoration: BoxDecoration(
+                                                                                      color: kSecondary,
+                                                                                      borderRadius: BorderRadius.circular(20.r),
+                                                                                    ),
+                                                                                    child: Row(
+                                                                                      mainAxisSize: MainAxisSize.min,
+                                                                                      children: [
+                                                                                        const Icon(Icons.copy, color: kWhite, size: 12),
+                                                                                        SizedBox(width: 4.w),
+                                                                                        Text("Clone", style: appStyle(11.5, kWhite, FontWeight.w500)),
+                                                                                      ],
+                                                                                    ),
                                                                                   ),
                                                                                 ),
-                                                                              ),
-                                                                              SizedBox(width: 8.w),
+                                                                                SizedBox(width: 6.w),
 
-                                                                              //Edit Icon
-                                                                              GestureDetector(
-                                                                                onTap: () {
-                                                                                  if (reController.isEdit!) {
-                                                                                    showDialog(
-                                                                                        context: context,
-                                                                                        builder: (_) {
-                                                                                          return AlertDialog(
-                                                                                            title: Text("Edit Record"),
-                                                                                            content: Text("Are you sure you want to edit this record?"),
-                                                                                            actions: [
-                                                                                              TextButton(
-                                                                                                onPressed: () {
-                                                                                                  reController.handleEditRecord(record);
-                                                                                                  Navigator.pop(context);
-                                                                                                },
-                                                                                                child: Text(
-                                                                                                  "Yes",
-                                                                                                  style: appStyle(15, kSecondary, FontWeight.bold),
+                                                                                // Edit Icon
+                                                                                GestureDetector(
+                                                                                  onTap: () {
+                                                                                    if (reController.isEdit == true) {
+                                                                                      showDialog(
+                                                                                          context: context,
+                                                                                          builder: (_) {
+                                                                                            return AlertDialog(
+                                                                                              title: Text("Edit Record"),
+                                                                                              content: Text("Are you sure you want to edit this record?"),
+                                                                                              actions: [
+                                                                                                TextButton(
+                                                                                                  onPressed: () {
+                                                                                                    reController.handleEditRecord(record);
+                                                                                                    Navigator.pop(context);
+                                                                                                  },
+                                                                                                  child: Text(
+                                                                                                    "Yes",
+                                                                                                    style: appStyle(15, kSecondary, FontWeight.bold),
+                                                                                                  ),
                                                                                                 ),
-                                                                                              ),
-                                                                                              TextButton(
-                                                                                                onPressed: () {
-                                                                                                  Navigator.pop(context);
-                                                                                                },
-                                                                                                child: Text(
-                                                                                                  "No",
-                                                                                                  style: appStyle(15, kPrimary, FontWeight.bold),
+                                                                                                TextButton(
+                                                                                                  onPressed: () {
+                                                                                                    Navigator.pop(context);
+                                                                                                  },
+                                                                                                  child: Text(
+                                                                                                    "No",
+                                                                                                    style: appStyle(15, kPrimary, FontWeight.bold),
+                                                                                                  ),
                                                                                                 ),
-                                                                                              ),
-                                                                                            ],
-                                                                                          );
-                                                                                        });
-                                                                                  } else {
-                                                                                    showToastMessage("Sorry", "You don't have permission to edit record", kPrimary);
-                                                                                  }
-                                                                                },
-                                                                                child: Container(
-                                                                                  padding: EdgeInsets.symmetric(
-                                                                                    horizontal: 12.w,
-                                                                                    vertical: 6.h,
-                                                                                  ),
-                                                                                  decoration: BoxDecoration(
-                                                                                    color: kPrimary,
-                                                                                    borderRadius: BorderRadius.circular(20.r),
-                                                                                  ),
-                                                                                  child: Text(
-                                                                                    "Edit",
-                                                                                    style: appStyle(12, kWhite, FontWeight.w500),
+                                                                                              ],
+                                                                                            );
+                                                                                          });
+                                                                                    } else {
+                                                                                      showToastMessage("Sorry", "You don't have permission to edit record", kPrimary);
+                                                                                    }
+                                                                                  },
+                                                                                  child: Container(
+                                                                                    padding: EdgeInsets.symmetric(
+                                                                                      horizontal: 10.w,
+                                                                                      vertical: 5.h,
+                                                                                    ),
+                                                                                    decoration: BoxDecoration(
+                                                                                      color: kPrimary,
+                                                                                      borderRadius: BorderRadius.circular(20.r),
+                                                                                    ),
+                                                                                    child: Text(
+                                                                                      "Edit",
+                                                                                      style: appStyle(11.5, kWhite, FontWeight.w500),
+                                                                                    ),
                                                                                   ),
                                                                                 ),
-                                                                              ),
-                                                                            ],
-                                                                          ),
+                                                                              ],
+                                                                            ),
+                                                                          ],
                                                                         ),
                                                                         SizedBox(
                                                                             height:
@@ -3366,29 +3385,39 @@ class _ReportsScreenState extends State<ReportsScreen>
 
   Widget _buildSummaryItem(String label, double amount) {
     return Expanded(
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 2.w),
-        child: Column(
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 6.h),
+        decoration: BoxDecoration(
+          color: kLightWhite,
+          borderRadius: BorderRadius.circular(8.r),
+          border: Border.all(color: kGrayLight.withOpacity(0.5)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
               label,
               style: appStyle(
-                13,
+                11,
                 kDarkGray,
                 FontWeight.w500,
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            SizedBox(height: 4),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                _formatCurrency(amount),
-                style: appStyle(
-                  12,
-                  kPrimary,
-                  FontWeight.bold,
+            SizedBox(width: 6.w),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  _formatCurrency(amount),
+                  style: appStyle(
+                    11.5,
+                    kPrimary,
+                    FontWeight.bold,
+                  ),
+                  maxLines: 1,
                 ),
               ),
             ),

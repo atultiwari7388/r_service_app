@@ -5913,15 +5913,15 @@ export default function RecordsPage() {
 
       {/* Summary Box */}
       {(isOwnerAccount || canViewRecords || canViewOtherExpenses) && (
-        <div className="w-full bg-white p-3.5 sm:p-5 rounded-xl shadow-xs border border-gray-200 mb-6">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
-            <h2 className="text-base sm:text-lg font-bold text-gray-800">
+        <div className="w-full bg-white p-3 sm:p-3.5 rounded-xl shadow-xs border border-gray-200 mb-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-2.5">
+            <h2 className="text-sm sm:text-base font-bold text-gray-800">
               Invoice Summary
             </h2>
-            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto">
               <button
                 onClick={() => setShowVehicleFilter(!showVehicleFilter)}
-                className="bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg border border-gray-200 transition"
+                className="bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-medium px-2.5 py-1 rounded-lg border border-gray-200 transition"
               >
                 {selectedVehicleTypeFilter === "all"
                   ? "All Vehicles"
@@ -5938,7 +5938,7 @@ export default function RecordsPage() {
                   startDate={summaryStartDate}
                   endDate={summaryEndDate}
                   placeholderText="Start Date"
-                  className="w-full sm:w-32 md:w-36 px-2.5 py-1.5 text-xs sm:text-sm border border-gray-300 rounded-lg bg-gray-50 focus:bg-white focus:ring-2 focus:ring-[#F96176] focus:outline-none"
+                  className="w-full sm:w-28 md:w-32 px-2 py-1 text-xs border border-gray-300 rounded-lg bg-gray-50 focus:bg-white focus:ring-2 focus:ring-[#F96176] focus:outline-none"
                   popperPlacement="bottom-start"
                   popperClassName="!z-[9999]"
                 />
@@ -5953,7 +5953,7 @@ export default function RecordsPage() {
                   endDate={summaryEndDate}
                   minDate={summaryStartDate ?? undefined}
                   placeholderText="End Date"
-                  className="w-full sm:w-32 md:w-36 px-2.5 py-1.5 text-xs sm:text-sm border border-gray-300 rounded-lg bg-gray-50 focus:bg-white focus:ring-2 focus:ring-[#F96176] focus:outline-none"
+                  className="w-full sm:w-28 md:w-32 px-2 py-1 text-xs border border-gray-300 rounded-lg bg-gray-50 focus:bg-white focus:ring-2 focus:ring-[#F96176] focus:outline-none"
                   popperPlacement="bottom-start"
                   popperClassName="!z-[9999]"
                 />
@@ -5966,7 +5966,7 @@ export default function RecordsPage() {
                   setSelectedVehicleTypeFilter("all");
                   setSelectedVehiclesForFilter(new Set());
                 }}
-                className="bg-gray-100 hover:bg-gray-200 text-gray-600 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-lg border border-gray-200 transition"
+                className="bg-gray-100 hover:bg-gray-200 text-gray-600 text-xs font-medium px-2.5 py-1 rounded-lg border border-gray-200 transition"
               >
                 Clear
               </button>
@@ -5975,11 +5975,11 @@ export default function RecordsPage() {
 
           {/* Vehicle Filter Dropdown */}
           {showVehicleFilter && (
-            <div className="mb-4 p-3 sm:p-4 border border-gray-200 rounded-xl bg-gray-50/70">
-              <div className="flex flex-wrap gap-2 mb-3">
+            <div className="mb-3 p-2.5 sm:p-3 border border-gray-200 rounded-xl bg-gray-50/70">
+              <div className="flex flex-wrap gap-2 mb-2.5">
                 <button
                   onClick={() => setSelectedVehicleTypeFilter("all")}
-                  className={`px-3 py-1 text-xs sm:text-sm font-medium rounded-lg transition ${
+                  className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
                     selectedVehicleTypeFilter === "all"
                       ? "bg-[#F96176] text-white shadow-xs"
                       : "bg-white text-gray-700 border border-gray-200 hover:bg-gray-100"
@@ -5989,7 +5989,7 @@ export default function RecordsPage() {
                 </button>
                 <button
                   onClick={() => setSelectedVehicleTypeFilter("truck")}
-                  className={`px-3 py-1 text-xs sm:text-sm font-medium rounded-lg transition ${
+                  className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
                     selectedVehicleTypeFilter === "truck"
                       ? "bg-[#F96176] text-white shadow-xs"
                       : "bg-white text-gray-700 border border-gray-200 hover:bg-gray-100"
@@ -5999,7 +5999,7 @@ export default function RecordsPage() {
                 </button>
                 <button
                   onClick={() => setSelectedVehicleTypeFilter("trailer")}
-                  className={`px-3 py-1 text-xs sm:text-sm font-medium rounded-lg transition ${
+                  className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
                     selectedVehicleTypeFilter === "trailer"
                       ? "bg-[#F96176] text-white shadow-xs"
                       : "bg-white text-gray-700 border border-gray-200 hover:bg-gray-100"
@@ -6053,61 +6053,61 @@ export default function RecordsPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <div className="bg-blue-50/70 border border-blue-100 p-3.5 sm:p-4 rounded-xl">
-              <h3 className="text-xs sm:text-sm font-medium text-blue-700">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
+            <div className="bg-blue-50/70 border border-blue-100 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-lg flex flex-col justify-center">
+              <h3 className="text-[11px] sm:text-xs font-medium text-blue-700 leading-tight">
                 Total Invoice Amount
               </h3>
-              <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
+              <p className="text-base sm:text-lg font-bold text-gray-900 mt-0.5 tabular-nums truncate">
                 {formatCurrency(totalInvoiceAmount)}
               </p>
             </div>
 
-            <div className="bg-green-50/70 border border-green-100 p-3.5 sm:p-4 rounded-xl">
-              <h3 className="text-xs sm:text-sm font-medium text-green-700">
+            <div className="bg-green-50/70 border border-green-100 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-lg flex flex-col justify-center">
+              <h3 className="text-[11px] sm:text-xs font-medium text-green-700 leading-tight">
                 Truck Services
               </h3>
-              <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
+              <p className="text-base sm:text-lg font-bold text-gray-900 mt-0.5 tabular-nums truncate">
                 {formatCurrency(truckTotal)}
               </p>
             </div>
 
-            <div className="bg-amber-50/70 border border-amber-100 p-3.5 sm:p-4 rounded-xl">
-              <h3 className="text-xs sm:text-sm font-medium text-amber-700">
+            <div className="bg-amber-50/70 border border-amber-100 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-lg flex flex-col justify-center">
+              <h3 className="text-[11px] sm:text-xs font-medium text-amber-700 leading-tight">
                 Trailer Services
               </h3>
-              <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
+              <p className="text-base sm:text-lg font-bold text-gray-900 mt-0.5 tabular-nums truncate">
                 {formatCurrency(trailerTotal)}
               </p>
             </div>
 
             {canViewOtherExpenses && (
-              <div className="bg-rose-50/70 border border-rose-100 p-3.5 sm:p-4 rounded-xl flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-                <div>
-                  <h3 className="text-xs sm:text-sm font-medium text-rose-700">
+              <div className="bg-rose-50/70 border border-rose-100 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-lg flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-[11px] sm:text-xs font-medium text-rose-700 leading-tight">
                     Income/Expenses
                   </h3>
-                  <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
+                  <p className="text-base sm:text-lg font-bold text-gray-900 mt-0.5 tabular-nums truncate">
                     {formatCurrency(otherExpensesNetBalance)}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
+                <div className="flex items-center gap-1 shrink-0">
                   {canAddOtherExpenses && (
                     <button
                       type="button"
                       onClick={() => setIsOtherExpenseModalOpen(true)}
-                      className="px-2.5 py-1.5 bg-[#F96176] hover:bg-[#e04f63] text-white text-xs font-semibold rounded-lg shadow-2xs transition flex items-center gap-1 cursor-pointer active:scale-95"
+                      className="px-2 py-1 bg-[#F96176] hover:bg-[#e04f63] text-white text-[11px] font-semibold rounded-md shadow-2xs transition flex items-center gap-0.5 cursor-pointer active:scale-95"
                       title="Add Income/Expense"
                     >
-                      <IoMdAdd className="text-sm" /> Add
+                      <IoMdAdd className="text-xs" /> Add
                     </button>
                   )}
                   <Link
                     href="/other-expenses"
-                    className="px-2.5 py-1.5 bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 text-xs font-semibold rounded-lg shadow-2xs transition flex items-center gap-1"
+                    className="px-2 py-1 bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 text-[11px] font-semibold rounded-md shadow-2xs transition flex items-center gap-1"
                     title="View Income/Expenses"
                   >
-                    <FaEye className="text-xs text-gray-500" /> View
+                    <FaEye className="text-[10px] text-gray-500" /> View
                   </Link>
                 </div>
               </div>
