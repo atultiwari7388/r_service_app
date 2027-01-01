@@ -3,7 +3,7 @@
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { db } from "@/lib/firebase";
-import { collection, onSnapshot, query, doc, getDoc } from "firebase/firestore";
+import { onSnapshot, doc, getDoc } from "firebase/firestore";
 import { useAuth } from "@/contexts/AuthContexts";
 import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
@@ -83,7 +83,8 @@ export default function RecordsDetailsPage({
     user,
     userData: authUserData,
     effectiveOwnerId: authEffectiveOwnerId,
-  } = useAuth() || { user: null };
+    isLoading: authLoading,
+  } = useAuth() || { user: null, isLoading: false };
   const printRef = useRef<HTMLDivElement>(null);
   const [isImageModalOpen, setIsImageModalOpen] = useState(false);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
@@ -102,7 +103,13 @@ export default function RecordsDetailsPage({
 
   // Resolve effectiveUserId immediately from AuthContext when available
   useEffect(() => {
-    if (!user?.uid) return;
+    if (authLoading) return;
+
+    if (!user?.uid) {
+      setEffectiveUserId("");
+      setLoading(false);
+      return;
+    }
 
     if (authUserData) {
       setUserRole(authUserData.role || "");
@@ -110,9 +117,11 @@ export default function RecordsDetailsPage({
       return;
     }
 
+    let cancelled = false;
     const fetchUserData = async () => {
       try {
         const userDoc = await getDoc(doc(db, "Users", user.uid));
+        if (cancelled) return;
         if (userDoc.exists()) {
           const userData = userDoc.data();
           setUserRole(userData.role || "");
@@ -122,38 +131,52 @@ export default function RecordsDetailsPage({
           } else {
             setEffectiveUserId(user.uid);
           }
+        } else {
+          setEffectiveUserId(user.uid);
         }
       } catch (error) {
         console.error("Error fetching user data:", error);
-      } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchUserData();
-  }, [user?.uid, authUserData, authEffectiveOwnerId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user?.uid, authUserData, authEffectiveOwnerId]);
 
-  // Update the records useEffect to use effectiveUserId
+  // Listen directly to the selected record document and clear loading state when snapshot arrives
   useEffect(() => {
     if (!effectiveUserId || !id) return;
 
-    const recordsQuery = query(
-      collection(db, "Users", effectiveUserId, "DataServices") // Use effectiveUserId
+    setLoading(true);
+    const recordDocRef = doc(db, "Users", effectiveUserId, "DataServices", id);
+
+    const unsubscribe = onSnapshot(
+      recordDocRef,
+      (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          setRecord({
+            ...data,
+            id: docSnap.id,
+            vehicle: data?.vehicleDetails?.companyName || "",
+          } as RecordData);
+        } else {
+          setRecord(null);
+        }
+        setLoading(false);
+      },
+      (error) => {
+        console.error("Error loading record details:", error);
+        setRecord(null);
+        setLoading(false);
+      }
     );
 
-    const unsubscribe = onSnapshot(recordsQuery, (snapshot) => {
-      const recordsData: RecordData[] = snapshot.docs.map((doc) => ({
-        ...doc.data(),
-        id: doc.id,
-        vehicle: doc.data().vehicleDetails.companyName,
-      })) as RecordData[];
-
-      const matchedRecord = recordsData.find((record) => record.id === id);
-      setRecord(matchedRecord || null);
-    });
-
     return () => unsubscribe();
-  }, [effectiveUserId, id]); // Change dependency to effectiveUserId
+  }, [effectiveUserId, id]);
 
   const handlePrint = async () => {
     if (!printRef.current) return;
@@ -337,20 +360,19 @@ export default function RecordsDetailsPage({
     printWindow.document.close();
   };
 
-  // Update loading checks
-  if (!user) {
+  // Wait for auth and record data before showing unauthenticated or missing states
+  if (authLoading || loading) {
     return (
-      <div className="p-6 text-red-500">
-        Please log in to view record details.
+      <div className="flex justify-center items-center min-h-screen">
+        <div className="text-gray-500">Loading record details...</div>
       </div>
     );
   }
 
-  // Add loading check for effectiveUserId
-  if (loading) {
+  if (!user) {
     return (
-      <div className="flex justify-center items-center min-h-screen">
-        <div className="text-gray-500">Loading record details...</div>
+      <div className="p-6 text-red-500">
+        Please log in to view record details.
       </div>
     );
   }
