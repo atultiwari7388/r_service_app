@@ -9,6 +9,7 @@ interface VehicleHint {
   vehicleType?: string;
   companyName?: string;
   engineName?: string;
+  vin?: string;
 }
 
 interface ServiceHint {
@@ -27,12 +28,16 @@ export interface ExtractedServiceMatch {
 export interface ExtractedRecordPayload {
   matchedVehicleId: string;
   extractedVehicleNumber: string;
+  extractedVin: string;
   date: string;
   miles: string;
   hours: string;
   workshopName: string;
   invoice: string;
   invoiceAmount: string;
+  paymentStatus: "Unpaid" | "Partially Paid" | "Paid";
+  paidAmount: string;
+  paymentMethod: string;
   matchedServices: ExtractedServiceMatch[];
   otherServiceName: string;
   description: string;
@@ -247,15 +252,20 @@ export async function POST(req: NextRequest) {
     const systemPrompt = [
       "You are an expert commercial trucking fleet maintenance invoice parser.",
       "Extract maintenance / repair service record fields accurately from the uploaded invoice image or PDF.",
-      "Always call the submit_extracted_service_record tool with structured values.",
+      "You MUST call the submit_extracted_service_record tool once with structured values.",
       "Rules:",
-      "- Match vehicleNumber / unit # / VIN against the user's fleet vehicles list when possible.",
-      "- Match services performed against the provided catalog service names (sName) and sub-services.",
-      "- If an invoice contains repairs not listed in the catalog, put a concise label in otherServiceName.",
+      "- Unit & Checkbox Selection: When a form shows both Tractor # and Trailer # (e.g., Love's / Speedco), prioritize whichever row has a ticked/checked box (✓, ☑, [x]) and cross-check against VIN and complaint text. Never pick an unchecked tractor unit when trailer is checked.",
+      "- Match vehicleNumber / unit # OR VIN (extractedVin) against fleetVehicles when possible.",
+      "- Vehicle Type Service Matching: Pick services from serviceCatalog whose vType aligns with the detected vehicle's vehicleType ('Truck' vs 'Trailer').",
+      "- Sub-services: Include subServices ONLY when explicitly clear from invoice line items or service comments. If a matched service has subServices in catalog but the document does NOT specify which sub-service applies, return subServices: [] and NEVER guess.",
+      "- If repairs are not listed in serviceCatalog, put a concise label in otherServiceName.",
+      "- Payment Detection: Set paymentStatus to 'Paid' if the invoice shows payment completed (e.g. 'PAID', 'CREDIT CARD CUSTOMER', 'PAY TYPE: Credit Card / Debit / Cash / Check', 'Balance Due: $0.00', or amount paid equals total); 'Partially Paid' if partial payment was made with remaining balance > 0; otherwise 'Unpaid'. Set paidAmount (equals invoiceAmount when Paid) and paymentMethod concisely.",
+      "- Workshop Name: Match knownWorkshops when possible; otherwise extract a concise shop name (e.g. \"Love's Truck Care - Cedar City, UT\") without corporate legal D/B/A boilerplate.",
+      "- Exclude generic warranty disclaimers from description; keep only line items, labor/parts summary, and technician notes.",
       "- Output date strictly as MM-DD-YYYY.",
-      "- Output invoiceAmount as plain numeric decimal string without currency symbols or commas (e.g. '425.75').",
-      "- Output miles or hours as plain integer/numeric strings without commas or units.",
-      "- Never guess values that are completely missing; leave blank string '' and explain in warnings.",
+      "- Output invoiceAmount and paidAmount as plain numeric decimal strings without currency symbols or commas (e.g. '425.75').",
+      "- Output miles or hours as plain integer strings without commas or units.",
+      "- Never guess missing values; leave blank string '' and explain in warnings.",
     ].join("\n");
 
     const userPromptText = JSON.stringify(
@@ -299,7 +309,12 @@ export async function POST(req: NextRequest) {
                 extractedVehicleNumber: {
                   type: "string",
                   description:
-                    "Vehicle / Truck / Trailer / Unit number printed on the invoice.",
+                    "Vehicle / Truck / Trailer / Unit number printed on the active/checked section of the invoice.",
+                },
+                extractedVin: {
+                  type: "string",
+                  description:
+                    "17-character VIN for the serviced unit if printed, otherwise empty string.",
                 },
                 date: {
                   type: "string",
@@ -318,7 +333,7 @@ export async function POST(req: NextRequest) {
                 workshopName: {
                   type: "string",
                   description:
-                    "Repair shop, vendor, or service provider name.",
+                    "Concise repair shop, vendor, or service provider name.",
                 },
                 invoice: {
                   type: "string",
@@ -328,6 +343,22 @@ export async function POST(req: NextRequest) {
                   type: "string",
                   description:
                     "Grand total / invoice amount as a plain decimal number without $ or commas.",
+                },
+                paymentStatus: {
+                  type: "string",
+                  enum: ["Paid", "Partially Paid", "Unpaid"],
+                  description:
+                    "Payment status inferred from PAID stamp, PAY TYPE, BILL TO, Balance Due, or receipt details.",
+                },
+                paidAmount: {
+                  type: "string",
+                  description:
+                    "Amount already paid as plain decimal number (equals invoiceAmount when Paid, empty when Unpaid).",
+                },
+                paymentMethod: {
+                  type: "string",
+                  description:
+                    "Payment method if shown (e.g. 'Credit Card', 'Cash', 'Check', 'Comdata', 'EFS'), otherwise empty string.",
                 },
                 matchedServices: {
                   type: "array",
@@ -368,12 +399,16 @@ export async function POST(req: NextRequest) {
               required: [
                 "matchedVehicleId",
                 "extractedVehicleNumber",
+                "extractedVin",
                 "date",
                 "miles",
                 "hours",
                 "workshopName",
                 "invoice",
                 "invoiceAmount",
+                "paymentStatus",
+                "paidAmount",
+                "paymentMethod",
                 "matchedServices",
                 "otherServiceName",
                 "description",
@@ -464,11 +499,12 @@ export async function POST(req: NextRequest) {
       ? rawInput.warnings.map((w) => String(w || "").trim()).filter(Boolean)
       : [];
 
-    // Post-process & verify vehicle match
+    // Post-process & verify vehicle match (ID -> Vehicle # -> VIN fallback)
     let matchedVehicleId = String(rawInput.matchedVehicleId || "").trim();
     const extractedVehicleNumber = String(
       rawInput.extractedVehicleNumber || ""
     ).trim();
+    const extractedVin = String(rawInput.extractedVin || "").trim();
 
     if (
       matchedVehicleId &&
@@ -485,6 +521,20 @@ export async function POST(req: NextRequest) {
       if (found) matchedVehicleId = found.id;
     }
 
+    if (!matchedVehicleId && extractedVin) {
+      const targetVin = normalizeToken(extractedVin);
+      if (targetVin.length >= 6) {
+        const foundByVin = vehicles.find(
+          (v) => v.vin && normalizeToken(v.vin) === targetVin
+        );
+        if (foundByVin) matchedVehicleId = foundByVin.id;
+      }
+    }
+
+    const matchedVehicle = matchedVehicleId
+      ? vehicles.find((v) => v.id === matchedVehicleId)
+      : undefined;
+
     if (!matchedVehicleId) {
       warnings.push(
         extractedVehicleNumber
@@ -493,54 +543,98 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Post-process & verify catalog service matches
+    // Post-process & verify catalog service matches (prefer matching vehicleType when available)
     const matchedServices: ExtractedServiceMatch[] = [];
     const rawMatches = Array.isArray(rawInput.matchedServices)
       ? rawInput.matchedServices
       : [];
+    const resolvedVehicleTypeLower = (matchedVehicle?.vehicleType || "")
+      .trim()
+      .toLowerCase();
 
     rawMatches.forEach((m) => {
       const byId = m?.sId
         ? services.find((s) => s.sId === m.sId)
         : undefined;
-      const byName = m?.sName
+      const matchingNameSameType =
+        m?.sName && resolvedVehicleTypeLower
+          ? services.find(
+              (s) =>
+                s.sName.trim().toLowerCase() === m.sName.trim().toLowerCase() &&
+                (s.vType || "").trim().toLowerCase() === resolvedVehicleTypeLower
+            )
+          : undefined;
+      const byNameAnyType = m?.sName
         ? services.find(
             (s) =>
               s.sName.trim().toLowerCase() === m.sName.trim().toLowerCase()
           )
         : undefined;
-      const catalogItem = byId || byName;
-      if (!catalogItem) return;
 
-      const allowedSubs = catalogItem.subServices || [];
+      const candidate =
+        byId &&
+        (!resolvedVehicleTypeLower ||
+          !byId.vType ||
+          byId.vType.trim().toLowerCase() === resolvedVehicleTypeLower)
+          ? byId
+          : matchingNameSameType || byId || byNameAnyType;
+
+      if (!candidate) return;
+
+      const allowedSubs = candidate.subServices || [];
       const matchedSubs = Array.isArray(m.subServices)
         ? m.subServices
             .map((sub) =>
               allowedSubs.find(
-                (a) => a.trim().toLowerCase() === String(sub).trim().toLowerCase()
+                (a) =>
+                  a.trim().toLowerCase() === String(sub).trim().toLowerCase()
               )
             )
             .filter((s): s is string => Boolean(s))
         : [];
 
-      if (!matchedServices.some((x) => x.sId === catalogItem.sId)) {
+      if (!matchedServices.some((x) => x.sId === candidate.sId)) {
         matchedServices.push({
-          sId: catalogItem.sId,
-          sName: catalogItem.sName,
+          sId: candidate.sId,
+          sName: candidate.sName,
           subServices: matchedSubs,
         });
       }
     });
 
+    const sanitizedInvoiceAmount = sanitizeNumericString(
+      rawInput.invoiceAmount
+    );
+    const rawPayStatus = String(rawInput.paymentStatus || "")
+      .trim()
+      .toLowerCase();
+    const paymentStatus: "Unpaid" | "Partially Paid" | "Paid" =
+      rawPayStatus === "paid"
+        ? "Paid"
+        : rawPayStatus.includes("partial")
+        ? "Partially Paid"
+        : "Unpaid";
+
+    let sanitizedPaidAmount = sanitizeNumericString(rawInput.paidAmount);
+    if (paymentStatus === "Paid" && !sanitizedPaidAmount) {
+      sanitizedPaidAmount = sanitizedInvoiceAmount;
+    } else if (paymentStatus === "Unpaid") {
+      sanitizedPaidAmount = "";
+    }
+
     const sanitizedPayload: ExtractedRecordPayload = {
       matchedVehicleId,
       extractedVehicleNumber,
+      extractedVin,
       date: normalizeDateToMmDdYyyy(String(rawInput.date || "")),
       miles: sanitizeNumericString(rawInput.miles).split(".")[0] || "",
       hours: sanitizeNumericString(rawInput.hours).split(".")[0] || "",
       workshopName: String(rawInput.workshopName || "").trim(),
-      invoice: String(rawInput.invoice || "").trim().slice(0, 10),
-      invoiceAmount: sanitizeNumericString(rawInput.invoiceAmount),
+      invoice: String(rawInput.invoice || "").trim().slice(0, 15),
+      invoiceAmount: sanitizedInvoiceAmount,
+      paymentStatus,
+      paidAmount: sanitizedPaidAmount,
+      paymentMethod: String(rawInput.paymentMethod || "").trim(),
       matchedServices,
       otherServiceName: String(rawInput.otherServiceName || "").trim(),
       description: String(rawInput.description || "").trim(),

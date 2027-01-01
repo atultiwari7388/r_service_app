@@ -86,8 +86,9 @@ import AddOtherExpenseModal, {
   OtherExpenseRecord,
 } from "@/components/records/AddOtherExpenseModal";
 import AddRecordModeModal from "@/components/records/AddRecordModeModal";
-import AiRecordUploadModal from "@/components/records/AiRecordUploadModal";
-import type { ExtractedRecordPayload } from "@/app/api/records/extract-from-document/route";
+import AiRecordUploadModal, {
+  type AiReviewedRecordDraft,
+} from "@/components/records/AiRecordUploadModal";
 import { logActivity } from "@/lib/auditLogger";
 import { utils, writeFile } from "xlsx";
 import html2canvas from "html2canvas";
@@ -1352,6 +1353,8 @@ export default function RecordsPage() {
   const [isOtherExpenseModalOpen, setIsOtherExpenseModalOpen] = useState(false);
   const [showAddModeChooser, setShowAddModeChooser] = useState(false);
   const [showAiUploadModal, setShowAiUploadModal] = useState(false);
+  const [isAiBulkSaving, setIsAiBulkSaving] = useState(false);
+  const [aiBulkSaveProgress, setAiBulkSaveProgress] = useState("");
   const [aiExtractedPreview, setAiExtractedPreview] = useState<{
     warnings: string[];
     confidence: "high" | "medium" | "low";
@@ -2318,6 +2321,51 @@ export default function RecordsPage() {
     handleRecordFilesChange(e);
   };
 
+  const uploadSingleRecordFile = async (
+    file: File,
+    customText: string,
+    onProgressPercent?: (pct: number) => void
+  ): Promise<{ imageUrl: string; text: string; fileType: string }> => {
+    const isPdf =
+      file.type.toLowerCase().includes("pdf") ||
+      file.name.toLowerCase().endsWith(".pdf");
+    const storageRef = ref(
+      storage,
+      `service-records/${effectiveUserId}/${Date.now()}_${file.name}`
+    );
+    const uploadTask = uploadBytesResumable(storageRef, file, {
+      contentType: file.type || (isPdf ? "application/pdf" : "image/jpeg"),
+    });
+
+    const downloadURL = await new Promise<string>((resolve, reject) => {
+      uploadTask.on(
+        "state_changed",
+        (snapshot) => {
+          if (onProgressPercent && snapshot.totalBytes > 0) {
+            onProgressPercent(
+              (snapshot.bytesTransferred / snapshot.totalBytes) * 100
+            );
+          }
+        },
+        (err) => reject(err),
+        async () => {
+          try {
+            const url = await getDownloadURL(uploadTask.snapshot.ref);
+            resolve(url);
+          } catch (urlErr) {
+            reject(urlErr);
+          }
+        }
+      );
+    });
+
+    return {
+      imageUrl: downloadURL,
+      text: customText.trim() || file.name.replace(/\.[^/.]+$/, ""),
+      fileType: isPdf ? "pdf" : "image",
+    };
+  };
+
   const uploadAllRecordDocuments = async (): Promise<
     Array<{ imageUrl: string; text: string; fileType: string }>
   > => {
@@ -2352,49 +2400,16 @@ export default function RecordsPage() {
         }
 
         if (docItem.file) {
-          const isPdf =
-            docItem.file.type.toLowerCase().includes("pdf") ||
-            docItem.file.name.toLowerCase().endsWith(".pdf");
-          const storageRef = ref(
-            storage,
-            `service-records/${effectiveUserId}/${Date.now()}_${
-              docItem.file.name
-            }`
+          const uploaded = await uploadSingleRecordFile(
+            docItem.file,
+            docItem.customText,
+            (pct) => {
+              setUploadProgress(
+                (completed / totalDocs) * 100 + pct / totalDocs
+              );
+            }
           );
-          const uploadTask = uploadBytesResumable(storageRef, docItem.file, {
-            contentType:
-              docItem.file.type || (isPdf ? "application/pdf" : "image/jpeg"),
-          });
-
-          const downloadURL = await new Promise<string>((resolve, reject) => {
-            uploadTask.on(
-              "state_changed",
-              (snapshot) => {
-                const subProgress =
-                  (snapshot.bytesTransferred / snapshot.totalBytes) *
-                  (1 / totalDocs) *
-                  100;
-                setUploadProgress((completed / totalDocs) * 100 + subProgress);
-              },
-              (err) => reject(err),
-              async () => {
-                try {
-                  const url = await getDownloadURL(uploadTask.snapshot.ref);
-                  resolve(url);
-                } catch (urlErr) {
-                  reject(urlErr);
-                }
-              }
-            );
-          });
-
-          results.push({
-            imageUrl: downloadURL,
-            text:
-              docItem.customText.trim() ||
-              docItem.file.name.replace(/\.[^/.]+$/, ""),
-            fileType: isPdf ? "pdf" : "image",
-          });
+          results.push(uploaded);
           completed++;
           setUploadProgress((completed / totalDocs) * 100);
         }
@@ -3938,6 +3953,577 @@ export default function RecordsPage() {
     return Object.keys(errors).length === 0;
   };
 
+  interface PersistRecordParams {
+    targetVehicleId: string;
+    selectedServiceIds: Set<string>;
+    subServicesMap: Record<string, string[]>;
+    defaultValuesMap: Record<string, number>;
+    customServiceName: string;
+    milesValue: string;
+    hoursValue: string;
+    dateValue: string;
+    workshopValue: string;
+    invoiceValue: string;
+    invoiceAmountValue: string;
+    descriptionValue: string;
+    uploadedDocsList: Array<{ imageUrl: string; text: string; fileType: string }>;
+    fallbackImageUrl?: string;
+    editRecordId?: string | null;
+    paymentOverride?: {
+      paymentStatus: "Unpaid" | "Partially Paid" | "Paid";
+      paidAmount: number;
+      paymentMethod?: string;
+    };
+    teamContext?: {
+      ownerId: string;
+      isTeamMemberUser: boolean;
+      memberIds: string[];
+    };
+    knownWorkshops?: Set<string>;
+  }
+
+  const persistServiceRecordEntry = async ({
+    targetVehicleId,
+    selectedServiceIds,
+    subServicesMap,
+    defaultValuesMap,
+    customServiceName,
+    milesValue,
+    hoursValue,
+    dateValue,
+    workshopValue,
+    invoiceValue,
+    invoiceAmountValue,
+    descriptionValue,
+    uploadedDocsList,
+    fallbackImageUrl = "",
+    editRecordId = null,
+    paymentOverride,
+    teamContext,
+    knownWorkshops,
+  }: PersistRecordParams): Promise<{ isCarrierLender?: boolean }> => {
+    const trimmedCustomService = customServiceName.trim();
+    const hasCustomService = trimmedCustomService.length > 0;
+    const isEditMode = Boolean(editRecordId);
+
+    const primaryImageUrl =
+      uploadedDocsList.length > 0
+        ? uploadedDocsList[0].imageUrl
+        : fallbackImageUrl || "";
+    const primaryDocName =
+      uploadedDocsList.length > 0 ? uploadedDocsList[0].text : "";
+    const primaryFileType =
+      uploadedDocsList.length > 0 ? uploadedDocsList[0].fileType : "";
+
+    // Carrier Fleet Mode Submission
+    if (vehicleScope === "carrier") {
+      const cv = carrierVehicles.find(
+        (c) => c.vehicleId === targetVehicleId || c.id === targetVehicleId
+      );
+      if (!cv) {
+        throw new Error("Carrier vehicle data not found");
+      }
+
+      const isLender = cv.fromId === effectiveUserId;
+      const parsedCost = invoiceAmountValue
+        ? parseFloat(invoiceAmountValue.replace(/[^0-9.-]+/g, "")) || 0
+        : 0;
+
+      const allSelectedServiceNames = Array.from(selectedServiceIds);
+      if (hasCustomService) {
+        allSelectedServiceNames.push(trimmedCustomService);
+      }
+
+      const carrierMilesNum = Number(milesValue) || 0;
+      const carrierHoursNum = Number(hoursValue) || 0;
+      const parsedCarrierDate =
+        parseCustomDate(dateValue) || (dateValue ? new Date(dateValue) : new Date());
+      const safeCarrierDate = isNaN(parsedCarrierDate.getTime())
+        ? new Date()
+        : parsedCarrierDate;
+
+      const carrierRecordData: Record<string, unknown> = {
+        carrierVehicleDocId: cv.id,
+        vehicleId: cv.vehicleId,
+        vehicleNumber: cv.vehicleNumber,
+        vehicleType: cv.vehicleType,
+        companyName: cv.companyName,
+        vin: cv.vin || "",
+        fromId: cv.fromId,
+        toId: cv.toId,
+        createdById: effectiveUserId,
+        createdByEmail: user?.email || "",
+        createdByRole: isLender ? "Lender" : "Carrier",
+        serviceName:
+          allSelectedServiceNames.join(", ") || "Maintenance Service",
+        services: allSelectedServiceNames,
+        workshopName: workshopValue.trim(),
+        cost: parsedCost,
+        invoiceAmount: invoiceAmountValue || "0",
+        invoice: invoiceValue || "",
+        miles: carrierMilesNum,
+        hours: carrierHoursNum,
+        description: descriptionValue.trim(),
+        date: format(safeCarrierDate, "MM-dd-yyyy"),
+        formattedDate: format(safeCarrierDate, "MM-dd-yyyy"),
+        paymentStatus: paymentOverride?.paymentStatus || "Paid",
+        imageUrl: primaryImageUrl || "",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      await addDoc(collection(db, "carriersRecords"), carrierRecordData);
+
+      if (carrierMilesNum && carrierMilesNum > (cv.currentMiles || 0)) {
+        await updateDoc(doc(db, "carriersVehicles", cv.id), {
+          currentMiles: carrierMilesNum,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      return { isCarrierLender: isLender };
+    }
+
+    const vehicleData = vehicles.find((v) => v.id === targetVehicleId);
+    if (!vehicleData) {
+      throw new Error("Vehicle data not found");
+    }
+
+    const isDryVan = isDryVanVehicle(vehicleData);
+    const currentMiles =
+      !isDryVan && vehicleData.vehicleType === "Truck"
+        ? Number(milesValue) || 0
+        : 0;
+    const currentHours =
+      !isDryVan && vehicleData.vehicleType === "Trailer"
+        ? Number(hoursValue) || 0
+        : 0;
+
+    // Fetch vehicle doc + team context concurrently
+    const vehicleRef = doc(
+      db,
+      "Users",
+      effectiveUserId,
+      "Vehicles",
+      targetVehicleId
+    );
+
+    let ownerId = teamContext?.ownerId || "";
+    let isTeamMemberUser = teamContext?.isTeamMemberUser || false;
+    let memberIds = teamContext?.memberIds || [];
+
+    const vehicleDoc = await (async () => {
+      if (teamContext) {
+        return getDoc(vehicleRef);
+      }
+      const [vDoc, cUserDoc] = await Promise.all([
+        getDoc(vehicleRef),
+        getDoc(doc(db, "Users", effectiveUserId)),
+      ]);
+      isTeamMemberUser = Boolean(cUserDoc.data()?.isTeamMember);
+      ownerId = isTeamMemberUser
+        ? cUserDoc.data()?.createdBy
+        : effectiveUserId;
+      const teamSnap = await getDocs(
+        query(
+          collection(db, "Users"),
+          where("createdBy", "==", ownerId),
+          where("isTeamMember", "==", true)
+        )
+      );
+      memberIds = teamSnap.docs
+        .map((d) => d.id)
+        .filter((memberId) => memberId !== ownerId);
+      return vDoc;
+    })();
+
+    const currentVehicleServices = vehicleDoc.exists()
+      ? vehicleDoc.data()?.services || []
+      : [];
+
+    const servicesData = [];
+    const notificationData = [];
+    const updatedVehicleServices = [...currentVehicleServices];
+
+    for (const serviceId of selectedServiceIds) {
+      const service = services.find((s) => s.sId === serviceId);
+      if (!service) continue;
+
+      const existingServiceIndex = updatedVehicleServices.findIndex(
+        (s) => s.serviceId === serviceId
+      );
+
+      const engineName = (
+        vehicleData.engineNumber ||
+        vehicleData.engineName ||
+        ""
+      )
+        ?.toString()
+        .toUpperCase();
+      const vehType = (vehicleData.vehicleType || "").toUpperCase();
+      const dValues = service.dValues || [];
+
+      let matchingDValue = dValues.find(
+        (dv) =>
+          dv.brand &&
+          engineName &&
+          dv.brand.toString().toUpperCase() === engineName
+      );
+
+      if (!matchingDValue) {
+        matchingDValue =
+          dValues.find(
+            (dv) =>
+              dv.brand &&
+              (dv.brand.toString().toUpperCase() === "ALL" ||
+                dv.brand.toString().toUpperCase() === "TRAILER" ||
+                (vehType && dv.brand.toString().toUpperCase() === vehType))
+          ) || dValues[0];
+      }
+
+      let metaType = (matchingDValue?.type || "").toLowerCase();
+      if (metaType === "day" || metaType === "date" || metaType === "time") {
+        metaType = "day";
+      } else if (metaType === "hours" || metaType === "hour") {
+        metaType = "hours";
+      } else if (
+        metaType === "reading" ||
+        metaType === "miles" ||
+        metaType === "mile"
+      ) {
+        metaType = "reading";
+      } else if ((service.vType || "").toLowerCase() === "trailer") {
+        metaType = "day";
+      } else {
+        metaType = "reading";
+      }
+
+      let defaultValue = defaultValuesMap[serviceId] || 0;
+      let type = metaType;
+
+      if (existingServiceIndex >= 0) {
+        const existingType =
+          updatedVehicleServices[existingServiceIndex].type;
+        type =
+          existingType && existingType !== "reading"
+            ? existingType
+            : metaType;
+        defaultValue =
+          updatedVehicleServices[existingServiceIndex]
+            .defaultNotificationValue || defaultValue;
+      }
+
+      let nextNotificationValue = 0;
+      let formattedNextDate = "";
+      let numericValue = 0;
+
+      if (defaultValue > 0) {
+        if (type === "reading") {
+          nextNotificationValue = currentMiles + defaultValue;
+          numericValue = nextNotificationValue;
+        } else if (type === "day") {
+          const baseDt = parseCustomDate(dateValue) || new Date();
+          const nextDate = new Date(baseDt);
+          nextDate.setDate(baseDt.getDate() + Number(defaultValue));
+          formattedNextDate = format(nextDate, "yyyy-MM-dd");
+          numericValue = nextDate.getTime();
+          nextNotificationValue = numericValue;
+        } else if (type === "hours") {
+          nextNotificationValue = currentHours + defaultValue;
+          numericValue = nextNotificationValue;
+        }
+      }
+
+      const serviceData = {
+        serviceId,
+        serviceName: service.sName || "",
+        type,
+        defaultNotificationValue: defaultValue,
+        nextNotificationValue:
+          type === "day" ? formattedNextDate : nextNotificationValue,
+        subServices: (subServicesMap[serviceId] || []).map(
+          (subService, index) => ({
+            name: subService,
+            id: `${serviceId}_${subService.replace(/\s+/g, "_")}_${index}`,
+          })
+        ),
+      };
+      servicesData.push(serviceData);
+
+      notificationData.push({
+        serviceName: service.sName || "",
+        type,
+        nextNotificationValue:
+          type === "day" ? formattedNextDate : nextNotificationValue,
+        subServices: subServicesMap[serviceId] || [],
+      });
+
+      if (existingServiceIndex >= 0) {
+        updatedVehicleServices[existingServiceIndex] = {
+          ...updatedVehicleServices[existingServiceIndex],
+          nextNotificationValue:
+            type === "day" ? formattedNextDate : nextNotificationValue,
+        };
+      } else {
+        updatedVehicleServices.push({
+          ...serviceData,
+          nextNotificationValue:
+            type === "day" ? formattedNextDate : nextNotificationValue,
+        });
+      }
+    }
+
+    if (hasCustomService) {
+      const customId = `custom_${trimmedCustomService
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "_")}`;
+      const otherServiceData = {
+        serviceId: customId,
+        serviceName: trimmedCustomService,
+        type: "reading",
+        defaultNotificationValue: 0,
+        nextNotificationValue: 0,
+        subServices: [],
+      };
+      servicesData.push(otherServiceData);
+      notificationData.push({
+        serviceName: trimmedCustomService,
+        type: "reading",
+        nextNotificationValue: 0,
+        subServices: [],
+      });
+    }
+
+    const baseDate = parseCustomDate(dateValue) || new Date();
+    const formattedDate = format(baseDate, "yyyy-MM-dd");
+
+    const selectedVehicleObj = vehicles.find((v) => v.id === targetVehicleId);
+    const myCompany =
+      selectedVehicleObj?.myCompany || vehicleData?.myCompany || "";
+    const mycomId = selectedVehicleObj?.mycomId || vehicleData?.mycomId || "";
+
+    const totalNum =
+      parseFloat(String(invoiceAmountValue || "0").replace(/[^0-9.-]+/g, "")) ||
+      0;
+
+    const paidAmtNum = paymentOverride
+      ? paymentOverride.paymentStatus === "Paid"
+        ? paymentOverride.paidAmount > 0
+          ? paymentOverride.paidAmount
+          : totalNum
+        : paymentOverride.paymentStatus === "Partially Paid"
+        ? Math.max(0, paymentOverride.paidAmount)
+        : 0
+      : 0;
+    const balanceAmt = Math.max(0, totalNum - paidAmtNum);
+
+    const recordData = {
+      userId: effectiveUserId,
+      vehicleId: targetVehicleId,
+      imageUrl: primaryImageUrl,
+      documentName: primaryDocName,
+      fileType: primaryFileType,
+      uploadedDocuments: uploadedDocsList,
+      myCompany,
+      mycomId,
+      vehicleDetails: {
+        ...vehicleData,
+        myCompany,
+        mycomId,
+        currentMiles: currentMiles.toString(),
+        nextNotificationMiles: notificationData,
+      },
+      services: servicesData,
+      currentMilesArray:
+        vehicleData.vehicleType === "Truck" && currentMiles > 0
+          ? [{ miles: currentMiles, date: formattedDate }]
+          : [],
+      miles: vehicleData.vehicleType === "Truck" ? currentMiles : 0,
+      hours: vehicleData.vehicleType === "Trailer" ? currentHours : 0,
+      totalMiles: currentMiles,
+      date: formattedDate,
+      workshopName: workshopValue,
+      invoice: invoiceValue,
+      invoiceAmount: invoiceAmountValue,
+      description: descriptionValue,
+      createdAt:
+        isEditMode && editRecordId
+          ? records.find((r) => r.id === editRecordId)?.createdAt ||
+            new Date().toISOString()
+          : new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      active: true,
+      addedFrom: "Web",
+      ...(paymentOverride
+        ? {
+            paymentStatus: paymentOverride.paymentStatus,
+            paidAmount: paidAmtNum,
+            balanceAmount: balanceAmt,
+            ...(paidAmtNum > 0
+              ? {
+                  paymentHistory: [
+                    {
+                      paymentId: `ai_pay_${Date.now()}_${Math.random()
+                        .toString(36)
+                        .slice(2, 7)}`,
+                      paymentMethod:
+                        paymentOverride.paymentMethod || "Invoice Payment",
+                      amountPaid: paidAmtNum,
+                      description: "Auto-recorded from uploaded invoice via AI",
+                      paidAt: new Date().toISOString(),
+                      paidBy: user?.email || user?.uid || "AI Import",
+                    },
+                  ],
+                }
+              : {}),
+          }
+        : {}),
+    };
+
+    const batch = writeBatch(db);
+    const recordId =
+      isEditMode && editRecordId
+        ? editRecordId
+        : doc(collection(db, "temp")).id;
+
+    const ownerRecordRef = doc(db, "Users", ownerId, "DataServices", recordId);
+    if (isEditMode && editRecordId) {
+      batch.update(ownerRecordRef, recordData);
+    } else {
+      batch.set(ownerRecordRef, recordData);
+    }
+
+    // Save Workshop Name non-blocking if new
+    const trimmedWorkshop = (workshopValue || "").trim();
+    if (trimmedWorkshop) {
+      const wsSet = knownWorkshops;
+      const alreadyExists = wsSet
+        ? wsSet.has(trimmedWorkshop.toLowerCase())
+        : workshopList.some(
+            (w) => w.toLowerCase() === trimmedWorkshop.toLowerCase()
+          );
+      if (!alreadyExists) {
+        if (wsSet) wsSet.add(trimmedWorkshop.toLowerCase());
+        const wsColRef = collection(
+          db,
+          "Users",
+          effectiveUserId,
+          "recordWorkshopName"
+        );
+        addDoc(wsColRef, {
+          workshopName: trimmedWorkshop,
+          createdAt: serverTimestamp(),
+        }).catch((wsError) => {
+          console.error("Error adding workshop name:", wsError);
+        });
+        setWorkshopList((prev) => {
+          if (
+            prev.some((w) => w.toLowerCase() === trimmedWorkshop.toLowerCase())
+          ) {
+            return prev;
+          }
+          const updated = [...prev, trimmedWorkshop];
+          updated.sort((a, b) => a.localeCompare(b));
+          return updated;
+        });
+      }
+    }
+
+    const globalRecordRef = doc(db, "DataServicesRecords", recordId);
+    batch.set(globalRecordRef, { ...recordData, id: recordId });
+
+    const ownerVehicleRef = doc(
+      db,
+      "Users",
+      ownerId,
+      "Vehicles",
+      targetVehicleId
+    );
+    const vehicleHistoryUpdate = {
+      services: updatedVehicleServices,
+      nextNotificationMiles: notificationData,
+      ...(!isDryVan && vehicleData.vehicleType === "Truck" && currentMiles > 0
+        ? {
+            currentMiles: currentMiles.toString(),
+            currentMilesArray: arrayUnion({
+              miles: currentMiles,
+              date: formattedDate,
+            }),
+          }
+        : {}),
+      ...(!isDryVan && vehicleData.vehicleType === "Trailer" && currentHours > 0
+        ? {
+            hoursReading: currentHours.toString(),
+            hoursReadingArray: arrayUnion({
+              hours: currentHours,
+              date: formattedDate,
+            }),
+          }
+        : {}),
+    };
+    batch.update(ownerVehicleRef, vehicleHistoryUpdate);
+
+    // Sync to team members that have this vehicle
+    const memberVehicleSnaps = await Promise.all(
+      memberIds.map((memberId) =>
+        getDoc(doc(db, "Users", memberId, "Vehicles", targetVehicleId))
+      )
+    );
+
+    memberIds.forEach((memberId, idx) => {
+      if (memberVehicleSnaps[idx]?.exists()) {
+        batch.update(
+          doc(db, "Users", memberId, "Vehicles", targetVehicleId),
+          vehicleHistoryUpdate
+        );
+        batch.set(
+          doc(db, "Users", memberId, "DataServices", recordId),
+          recordData
+        );
+      }
+    });
+
+    if (isTeamMemberUser && effectiveUserId !== ownerId) {
+      batch.set(
+        doc(db, "Users", effectiveUserId, "DataServices", recordId),
+        recordData
+      );
+    }
+
+    await batch.commit();
+
+    if (user?.uid) {
+      const vNum =
+        vehicleData.vehicleNumber ||
+        selectedVehicleObj?.vehicleNumber ||
+        "Vehicle";
+      logActivity({
+        ownerId: ownerId || effectiveUserId,
+        userId: user.uid,
+        action: isEditMode ? "RECORD_UPDATE" : "RECORD_CREATE",
+        category: "Records",
+        title: isEditMode ? "Updated Service Record" : "Created Service Record",
+        description: `${vNum} - ${
+          workshopValue || "Service"
+        } ($${invoiceAmountValue})`,
+        targetId: recordId,
+        targetName: `${vNum} (${workshopValue || "Service"})`,
+        metadata: {
+          vehicleNumber: vNum,
+          workshopName: workshopValue,
+          invoiceAmount: invoiceAmountValue,
+          date: formattedDate,
+          ...(paymentOverride
+            ? { paymentStatus: paymentOverride.paymentStatus }
+            : {}),
+        },
+        path: "/records",
+      });
+    }
+
+    return {};
+  };
+
   const handleSaveRecords = async (bypassDuplicateCheck = false) => {
     if (isRecordSaving) return;
     try {
@@ -3946,7 +4532,6 @@ export default function RecordsPage() {
         return;
       }
 
-      // Check for duplicate invoice number if provided
       const trimmedInvoice = invoice.trim();
       if (trimmedInvoice && !bypassDuplicateCheck) {
         const existingMatch = records.find(
@@ -3968,7 +4553,6 @@ export default function RecordsPage() {
       const hasOtherService =
         isOtherServiceSelected && otherServiceName.trim() !== "";
 
-      // Validate inputs
       if (
         !effectiveUserId ||
         !selectedVehicle ||
@@ -3979,117 +4563,6 @@ export default function RecordsPage() {
         return;
       }
 
-      // Handle Carrier Fleet Mode Submission
-      if (vehicleScope === "carrier") {
-        const cv = carrierVehicles.find(
-          (c) => c.vehicleId === selectedVehicle || c.id === selectedVehicle
-        );
-        if (!cv) {
-          toast.error("Carrier vehicle data not found");
-          setIsRecordSaving(false);
-          return;
-        }
-
-        const isLender = cv.fromId === effectiveUserId;
-        const parsedCost = invoiceAmount
-          ? parseFloat(invoiceAmount.replace(/[^0-9.-]+/g, "")) || 0
-          : 0;
-
-        const allSelectedServiceNames = Array.from(selectedServices);
-        if (hasOtherService) {
-          allSelectedServiceNames.push(otherServiceName.trim());
-        }
-
-        // Upload documents if any
-        let uploadedDocsList: Array<{
-          imageUrl: string;
-          text: string;
-          fileType: string;
-        }> = [];
-
-        if (recordDocuments.length > 0) {
-          try {
-            uploadedDocsList = await uploadAllRecordDocuments();
-          } catch (error) {
-            toast.error("Failed to upload service documents");
-            setIsRecordSaving(false);
-            return;
-          }
-        }
-
-        const primaryImageUrl =
-          uploadedDocsList.length > 0
-            ? uploadedDocsList[0].imageUrl
-            : existingImageUrl || "";
-
-        const carrierMilesNum = Number(miles) || 0;
-        const carrierHoursNum = Number(hours) || 0;
-
-        const carrierRecordData: any = {
-          carrierVehicleDocId: cv.id,
-          vehicleId: cv.vehicleId,
-          vehicleNumber: cv.vehicleNumber,
-          vehicleType: cv.vehicleType,
-          companyName: cv.companyName,
-          vin: cv.vin || "",
-          fromId: cv.fromId,
-          toId: cv.toId,
-          createdById: effectiveUserId,
-          createdByEmail: user?.email || "",
-          createdByRole: isLender ? "Lender" : "Carrier",
-          serviceName:
-            allSelectedServiceNames.join(", ") || "Maintenance Service",
-          services: allSelectedServiceNames,
-          workshopName: workshopName.trim(),
-          cost: parsedCost,
-          invoiceAmount: invoiceAmount || "0",
-          invoice: invoice || "",
-          miles: carrierMilesNum,
-          hours: carrierHoursNum,
-          description: description.trim(),
-          date: date
-            ? format(new Date(date), "MM-dd-yyyy")
-            : format(new Date(), "MM-dd-yyyy"),
-          formattedDate: date
-            ? format(new Date(date), "MM-dd-yyyy")
-            : format(new Date(), "MM-dd-yyyy"),
-          paymentStatus: "Paid",
-          imageUrl: primaryImageUrl || "",
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-
-        await addDoc(collection(db, "carriersRecords"), carrierRecordData);
-
-        // Update carriersVehicles currentMiles if higher
-        if (carrierMilesNum && carrierMilesNum > (cv.currentMiles || 0)) {
-          await updateDoc(doc(db, "carriersVehicles", cv.id), {
-            currentMiles: carrierMilesNum,
-            updatedAt: serverTimestamp(),
-          });
-        }
-
-        if (isLender) {
-          toast.success(
-            "Carrier service record logged! Notification skipped as vehicle is currently assigned out."
-          );
-        } else {
-          toast.success("Carrier service record logged! Owner notified.");
-        }
-
-        resetForm();
-        setIsRecordSaving(false);
-        return;
-      }
-
-      const vehicleData = vehicles.find((v) => v.id === selectedVehicle);
-      if (!vehicleData) {
-        toast.error("Vehicle data not found");
-        setIsRecordSaving(false);
-        return;
-      }
-
-      // Upload documents if any
       let uploadedDocsList: Array<{
         imageUrl: string;
         text: string;
@@ -4099,474 +4572,44 @@ export default function RecordsPage() {
       if (recordDocuments.length > 0) {
         try {
           uploadedDocsList = await uploadAllRecordDocuments();
-        } catch (error) {
+        } catch {
           toast.error("Failed to upload service documents");
           setIsRecordSaving(false);
           return;
         }
       }
 
-      const primaryImageUrl =
-        uploadedDocsList.length > 0
-          ? uploadedDocsList[0].imageUrl
-          : existingImageUrl || "";
-      const primaryDocName =
-        uploadedDocsList.length > 0 ? uploadedDocsList[0].text : "";
-      const primaryFileType =
-        uploadedDocsList.length > 0 ? uploadedDocsList[0].fileType : "";
-
-      const isDryVan = isDryVanVehicle(vehicleData);
-
-      // Get numeric values (always 0 for Dry Van trailers)
-      const currentMiles =
-        !isDryVan && vehicleData.vehicleType === "Truck"
-          ? Number(miles) || 0
-          : 0;
-      const currentHours =
-        !isDryVan && vehicleData.vehicleType === "Trailer"
-          ? Number(hours) || 0
-          : 0;
-
-      // Fetch vehicle doc, current user doc, and team members concurrently
-      const vehicleRef = doc(
-        db,
-        "Users",
-        effectiveUserId,
-        "Vehicles",
-        selectedVehicle
-      );
-      const currentUserDocRef = doc(db, "Users", effectiveUserId);
-      const [vehicleDoc, currentUserDoc] = await Promise.all([
-        getDoc(vehicleRef),
-        getDoc(currentUserDocRef),
-      ]);
-      const currentVehicleServices = vehicleDoc.exists()
-        ? vehicleDoc.data()?.services || []
-        : [];
-      const isTeamMemberUser = currentUserDoc.data()?.isTeamMember;
-      const ownerId = isTeamMemberUser
-        ? currentUserDoc.data()?.createdBy
-        : effectiveUserId;
-      const teamMembersQuery = query(
-        collection(db, "Users"),
-        where("createdBy", "==", ownerId),
-        where("isTeamMember", "==", true)
-      );
-      const teamMembersSnapPromise = getDocs(teamMembersQuery);
-
-      // Prepare services data
-      const servicesData = [];
-      const notificationData = [];
-      const updatedVehicleServices = [...currentVehicleServices];
-
-      // Process each selected predefined service
-      for (const serviceId of selectedServices) {
-        const service = services.find((s) => s.sId === serviceId);
-        if (!service) continue;
-
-        // Find existing service or initialize new one
-        const existingServiceIndex = updatedVehicleServices.findIndex(
-          (s) => s.serviceId === serviceId
-        );
-
-        // Determine service type and default value
-        const engineName = (
-          vehicleData.engineNumber ||
-          vehicleData.engineName ||
-          ""
-        )
-          ?.toString()
-          .toUpperCase();
-        const vehType = (vehicleData.vehicleType || "").toUpperCase();
-        const dValues = service.dValues || [];
-
-        let matchingDValue = dValues.find(
-          (dv) =>
-            dv.brand &&
-            engineName &&
-            dv.brand.toString().toUpperCase() === engineName
-        );
-
-        if (!matchingDValue) {
-          matchingDValue =
-            dValues.find(
-              (dv) =>
-                dv.brand &&
-                (dv.brand.toString().toUpperCase() === "ALL" ||
-                  dv.brand.toString().toUpperCase() === "TRAILER" ||
-                  (vehType && dv.brand.toString().toUpperCase() === vehType))
-            ) || dValues[0];
-        }
-
-        let metaType = (matchingDValue?.type || "").toLowerCase();
-        if (metaType === "day" || metaType === "date" || metaType === "time") {
-          metaType = "day";
-        } else if (metaType === "hours" || metaType === "hour") {
-          metaType = "hours";
-        } else if (
-          metaType === "reading" ||
-          metaType === "miles" ||
-          metaType === "mile"
-        ) {
-          metaType = "reading";
-        } else if ((service.vType || "").toLowerCase() === "trailer") {
-          metaType = "day";
-        } else {
-          metaType = "reading";
-        }
-
-        let defaultValue = serviceDefaultValues[serviceId] || 0;
-        let type = metaType;
-
-        if (existingServiceIndex >= 0) {
-          const existingType =
-            updatedVehicleServices[existingServiceIndex].type;
-          type =
-            existingType && existingType !== "reading"
-              ? existingType
-              : metaType;
-          defaultValue =
-            updatedVehicleServices[existingServiceIndex]
-              .defaultNotificationValue || defaultValue;
-        }
-
-        // Calculate next notification
-        let nextNotificationValue = 0;
-        let formattedDate = "";
-        let numericValue = 0;
-
-        if (defaultValue > 0) {
-          if (type === "reading") {
-            nextNotificationValue = currentMiles + defaultValue;
-            numericValue = nextNotificationValue;
-          } else if (type === "day") {
-            const baseDate = parseCustomDate(date) || new Date();
-            const nextDate = new Date(baseDate);
-            nextDate.setDate(baseDate.getDate() + Number(defaultValue));
-            formattedDate = format(nextDate, "yyyy-MM-dd");
-            numericValue = nextDate.getTime();
-            nextNotificationValue = numericValue;
-          } else if (type === "hours") {
-            nextNotificationValue = currentHours + defaultValue;
-            numericValue = nextNotificationValue;
-          }
-        }
-
-        // Prepare service data
-        const serviceData = {
-          serviceId,
-          serviceName: service.sName || "",
-          type,
-          defaultNotificationValue: defaultValue,
-          nextNotificationValue:
-            type === "day" ? formattedDate : nextNotificationValue,
-          subServices: (selectedSubServices[serviceId] || []).map(
-            (subService, index) => ({
-              name: subService,
-              id: `${serviceId}_${subService.replace(/\s+/g, "_")}_${index}`,
-            })
-          ),
-        };
-        servicesData.push(serviceData);
-
-        // Prepare notification data
-        notificationData.push({
-          serviceName: service.sName || "",
-          type,
-          nextNotificationValue:
-            type === "day" ? formattedDate : nextNotificationValue,
-          subServices: selectedSubServices[serviceId] || [],
-        });
-
-        // Update vehicle services
-        if (existingServiceIndex >= 0) {
-          updatedVehicleServices[existingServiceIndex] = {
-            ...updatedVehicleServices[existingServiceIndex],
-            nextNotificationValue:
-              type === "day" ? formattedDate : nextNotificationValue,
-          };
-        } else {
-          updatedVehicleServices.push({
-            ...serviceData,
-            nextNotificationValue:
-              type === "day" ? formattedDate : nextNotificationValue,
-          });
-        }
-      }
-
-      // Process "Other Service" if selected and specified
-      if (hasOtherService) {
-        const customName = otherServiceName.trim();
-        const customId = `custom_${customName
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, "_")}`;
-        const otherServiceData = {
-          serviceId: customId,
-          serviceName: customName,
-          type: "reading",
-          defaultNotificationValue: 0,
-          nextNotificationValue: 0,
-          subServices: [],
-        };
-        servicesData.push(otherServiceData);
-        notificationData.push({
-          serviceName: customName,
-          type: "reading",
-          nextNotificationValue: 0,
-          subServices: [],
-        });
-      }
-
-      // Prepare record data
-      const baseDate = parseCustomDate(date) || new Date();
-      const formattedDate = format(baseDate, "yyyy-MM-dd");
-
-      const selectedVehicleObj = vehicles.find((v) => v.id === selectedVehicle);
-      const myCompany =
-        selectedVehicleObj?.myCompany || vehicleData?.myCompany || "";
-      const mycomId = selectedVehicleObj?.mycomId || vehicleData?.mycomId || "";
-
-      const recordData = {
-        userId: effectiveUserId,
-        vehicleId: selectedVehicle,
-        imageUrl: primaryImageUrl,
-        documentName: primaryDocName,
-        fileType: primaryFileType,
-        uploadedDocuments: uploadedDocsList,
-        myCompany: myCompany,
-        mycomId: mycomId,
-        vehicleDetails: {
-          ...vehicleData,
-          myCompany: myCompany,
-          mycomId: mycomId,
-          currentMiles: currentMiles.toString(),
-          nextNotificationMiles: notificationData,
-        },
-        services: servicesData,
-        currentMilesArray:
-          vehicleData.vehicleType === "Truck" && currentMiles > 0
-            ? [{ miles: currentMiles, date: formattedDate }]
-            : [],
-        miles: vehicleData.vehicleType === "Truck" ? currentMiles : 0,
-        hours: vehicleData.vehicleType === "Trailer" ? currentHours : 0,
-        totalMiles: currentMiles,
-        date: formattedDate,
-        workshopName,
-        invoice,
-        invoiceAmount,
-        description,
-        createdAt:
-          isEditing && editingRecordId
-            ? records.find((r) => r.id === editingRecordId)?.createdAt ||
-              new Date().toISOString()
-            : new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        active: true,
-        addedFrom: "Web",
-      };
-
-      const batch = writeBatch(db);
-
-      // 1. Handle record in owner's collection
-      const recordId =
-        isEditing && editingRecordId
-          ? editingRecordId
-          : doc(collection(db, "temp")).id;
-      const ownerRecordRef = doc(
-        db,
-        "Users",
-        ownerId,
-        "DataServices",
-        recordId
-      );
-
-      if (isEditing && editingRecordId) {
-        batch.update(ownerRecordRef, recordData);
-      } else {
-        batch.set(ownerRecordRef, recordData);
-      }
-
-      // Save Workshop Name to recordWorkshopName collection non-blocking if new
-      const trimmedWorkshop = (workshopName || "").trim();
-      if (trimmedWorkshop) {
-        const alreadyExists = workshopList.some(
-          (w) => w.toLowerCase() === trimmedWorkshop.toLowerCase()
-        );
-        if (!alreadyExists) {
-          const wsColRef = collection(
-            db,
-            "Users",
-            effectiveUserId,
-            "recordWorkshopName"
-          );
-          addDoc(wsColRef, {
-            workshopName: trimmedWorkshop,
-            createdAt: serverTimestamp(),
-          }).catch((wsError) => {
-            console.error("Error adding workshop name:", wsError);
-          });
-          setWorkshopList((prev) => {
-            const updated = [...prev, trimmedWorkshop];
-            updated.sort((a, b) => a.localeCompare(b));
-            return updated;
-          });
-        }
-      }
-
-      // 2. Handle global record
-      const globalRecordRef = doc(db, "DataServicesRecords", recordId);
-      batch.set(globalRecordRef, { ...recordData, id: recordId });
-
-      // 3. Update owner's vehicle
-      const ownerVehicleRef = doc(
-        db,
-        "Users",
-        ownerId,
-        "Vehicles",
-        selectedVehicle
-      );
-      const vehicleHistoryUpdate = {
-        services: updatedVehicleServices,
-        nextNotificationMiles: notificationData,
-        ...(!isDryVan && vehicleData.vehicleType === "Truck" && currentMiles > 0
-          ? {
-              currentMiles: currentMiles.toString(),
-              currentMilesArray: arrayUnion({
-                miles: currentMiles,
-                date: formattedDate,
-              }),
-            }
-          : {}),
-        ...(!isDryVan && vehicleData.vehicleType === "Trailer" && currentHours > 0
-          ? {
-              hoursReading: currentHours.toString(),
-              hoursReadingArray: arrayUnion({
-                hours: currentHours,
-                date: formattedDate,
-              }),
-            }
-          : {}),
-      };
-      batch.update(ownerVehicleRef, vehicleHistoryUpdate);
-
-      // 4. Fetch all team member vehicle refs concurrently instead of sequential loop
-      const teamMembersSnapshot = await teamMembersSnapPromise;
-      const memberIds = teamMembersSnapshot.docs
-        .map((d) => d.id)
-        .filter((id) => id !== ownerId);
-
-      const memberVehicleSnaps = await Promise.all(
-        memberIds.map((memberId) =>
-          getDoc(doc(db, "Users", memberId, "Vehicles", selectedVehicle))
-        )
-      );
-
-      memberIds.forEach((memberId, idx) => {
-        if (memberVehicleSnaps[idx]?.exists()) {
-          const memberVehicleRef = doc(
-            db,
-            "Users",
-            memberId,
-            "Vehicles",
-            selectedVehicle
-          );
-          batch.update(memberVehicleRef, vehicleHistoryUpdate);
-
-          const memberRecordRef = doc(
-            db,
-            "Users",
-            memberId,
-            "DataServices",
-            recordId
-          );
-          batch.set(memberRecordRef, recordData);
-        }
+      const outcome = await persistServiceRecordEntry({
+        targetVehicleId: selectedVehicle,
+        selectedServiceIds: selectedServices,
+        subServicesMap: selectedSubServices,
+        defaultValuesMap: serviceDefaultValues,
+        customServiceName: hasOtherService ? otherServiceName.trim() : "",
+        milesValue: miles,
+        hoursValue: hours,
+        dateValue: date,
+        workshopValue: workshopName,
+        invoiceValue: invoice,
+        invoiceAmountValue: invoiceAmount,
+        descriptionValue: description,
+        uploadedDocsList,
+        fallbackImageUrl: existingImageUrl || "",
+        editRecordId: isEditing ? editingRecordId : null,
       });
 
-      // 5. If current user is team member, ensure their record exists
-      if (isTeamMemberUser && effectiveUserId !== ownerId) {
-        const currentUserRecordRef = doc(
-          db,
-          "Users",
-          effectiveUserId,
-          "DataServices",
-          recordId
+      if (vehicleScope === "carrier") {
+        toast.success(
+          outcome.isCarrierLender
+            ? "Carrier service record logged! Notification skipped as vehicle is currently assigned out."
+            : "Carrier service record logged! Owner notified."
         );
-        batch.set(currentUserRecordRef, recordData);
+      } else {
+        toast.success(
+          isEditing
+            ? "Record updated successfully!"
+            : "Record added successfully!"
+        );
       }
-
-      await batch.commit();
-
-      // Temporarily commented out Cloud Function call for /records
-      // // Invoke cloud function to evaluate service intervals and record audit to TrackDataNotifications
-      // try {
-      //   const checkDataServices = httpsCallable(
-      //     functions,
-      //     "checkDataServicesAndNotify"
-      //   );
-      //   await checkDataServices({
-      //     userId: effectiveUserId,
-      //     ownerId: ownerId || effectiveUserId,
-      //     vehicleId: selectedVehicle,
-      //     actionType: "record",
-      //     source: "Web",
-      //     recordId: recordId,
-      //     invoice: invoice.trim(),
-      //     invoiceAmount: invoiceAmount.trim(),
-      //     workshopName: workshopName.trim(),
-      //     recordDate: formattedDate,
-      //     enteredMiles: currentMiles,
-      //     previousMiles: vehicleDoc.data()?.currentMiles || currentMiles,
-      //     enteredHours: currentHours,
-      //     previousHours: vehicleDoc.data()?.hoursReading || currentHours,
-      //     servicesSelected: Array.from(selectedServices),
-      //     previousServices: currentVehicleServices.map((vs: any) => ({
-      //       serviceId: vs.serviceId,
-      //       serviceName: vs.serviceName,
-      //       type: vs.type,
-      //       nextNotificationValue: vs.nextNotificationValue,
-      //       defaultValue: vs.defaultNotificationValue,
-      //     })),
-      //   });
-      //   console.log("checkDataServicesAndNotify record audit logged successfully");
-      // } catch (cfErr) {
-      //   console.error("Error triggering checkDataServicesAndNotify for record:", cfErr);
-      // }
-
-      // Audit Log
-      if (user?.uid) {
-        const vNum =
-          vehicleData.vehicleNumber ||
-          selectedVehicleObj?.vehicleNumber ||
-          "Vehicle";
-        logActivity({
-          ownerId: ownerId || effectiveUserId,
-          userId: user.uid,
-          action: isEditing ? "RECORD_UPDATE" : "RECORD_CREATE",
-          category: "Records",
-          title: isEditing
-            ? "Updated Service Record"
-            : "Created Service Record",
-          description: `${vNum} - ${
-            workshopName || "Service"
-          } ($${invoiceAmount})`,
-          targetId: recordId,
-          targetName: `${vNum} (${workshopName || "Service"})`,
-          metadata: {
-            vehicleNumber: vNum,
-            workshopName: workshopName,
-            invoiceAmount: invoiceAmount,
-            date: recordData.date,
-          },
-          path: "/records",
-        });
-      }
-
-      toast.success(
-        isEditing
-          ? "Record updated successfully!"
-          : "Record added successfully!"
-      );
       resetForm();
     } catch (error) {
       console.error("Error saving record:", error);
@@ -5271,17 +5314,151 @@ export default function RecordsPage() {
     setShowAddRecords(true);
   };
 
-  const handleApplyAiExtractedRecord = (
-    extracted: ExtractedRecordPayload,
-    uploadedFile: File,
-    previewUrl: string
+  const handleBulkSaveAiRecords = async (
+    selectedDrafts: AiReviewedRecordDraft[]
   ) => {
+    if (!effectiveUserId || isAiBulkSaving || selectedDrafts.length === 0) {
+      return;
+    }
+
+    setIsAiBulkSaving(true);
+    setAiBulkSaveProgress(`Preparing ${selectedDrafts.length} record(s)...`);
+
+    try {
+      // Pre-fetch team context & workshop deduplication set once per batch
+      let sharedTeamContext:
+        | { ownerId: string; isTeamMemberUser: boolean; memberIds: string[] }
+        | undefined;
+      if (vehicleScope !== "carrier") {
+        const cUserDoc = await getDoc(doc(db, "Users", effectiveUserId));
+        const isTeamMemberUser = Boolean(cUserDoc.data()?.isTeamMember);
+        const ownerId = isTeamMemberUser
+          ? cUserDoc.data()?.createdBy
+          : effectiveUserId;
+        const teamSnap = await getDocs(
+          query(
+            collection(db, "Users"),
+            where("createdBy", "==", ownerId),
+            where("isTeamMember", "==", true)
+          )
+        );
+        sharedTeamContext = {
+          ownerId,
+          isTeamMemberUser,
+          memberIds: teamSnap.docs
+            .map((d) => d.id)
+            .filter((memberId) => memberId !== ownerId),
+        };
+      }
+
+      const knownWorkshops = new Set(
+        workshopList.map((w) => w.toLowerCase().trim()).filter(Boolean)
+      );
+
+      let savedCount = 0;
+      const failedNames: string[] = [];
+
+      for (let i = 0; i < selectedDrafts.length; i++) {
+        const draft = selectedDrafts[i];
+        setAiBulkSaveProgress(
+          `Uploading & saving ${i + 1} of ${selectedDrafts.length}...`
+        );
+
+        try {
+          const docLabel = draft.invoice
+            ? `Invoice #${draft.invoice}`
+            : draft.file.name.replace(/\.[^/.]+$/, "") || "AI Invoice";
+          const uploadedDoc = await uploadSingleRecordFile(draft.file, docLabel);
+
+          const serviceIdsSet = new Set(
+            draft.matchedServices.map((s) => s.sId)
+          );
+          const subServicesMap: Record<string, string[]> = {};
+          draft.matchedServices.forEach((s) => {
+            if (Array.isArray(s.subServices) && s.subServices.length > 0) {
+              subServicesMap[s.sId] = s.subServices;
+            }
+          });
+
+          const parsedInvoiceNum =
+            parseFloat(
+              String(draft.invoiceAmount || "0").replace(/[^0-9.-]+/g, "")
+            ) || 0;
+          const parsedPaidNum =
+            draft.paymentStatus === "Paid"
+              ? parseFloat(
+                  String(draft.paidAmount || "").replace(/[^0-9.-]+/g, "")
+                ) || parsedInvoiceNum
+              : draft.paymentStatus === "Partially Paid"
+              ? parseFloat(
+                  String(draft.paidAmount || "0").replace(/[^0-9.-]+/g, "")
+                ) || 0
+              : 0;
+
+          await persistServiceRecordEntry({
+            targetVehicleId: draft.vehicleId,
+            selectedServiceIds: serviceIdsSet,
+            subServicesMap,
+            defaultValuesMap: {},
+            customServiceName: draft.otherServiceName.trim(),
+            milesValue: draft.miles,
+            hoursValue: draft.hours,
+            dateValue: draft.date || format(new Date(), "MM-dd-yyyy"),
+            workshopValue: draft.workshopName.trim(),
+            invoiceValue: draft.invoice.trim(),
+            invoiceAmountValue: draft.invoiceAmount.trim(),
+            descriptionValue: draft.description.trim(),
+            uploadedDocsList: [uploadedDoc],
+            paymentOverride: {
+              paymentStatus: draft.paymentStatus,
+              paidAmount: parsedPaidNum,
+              paymentMethod: draft.paymentMethod,
+            },
+            teamContext: sharedTeamContext,
+            knownWorkshops,
+          });
+
+          savedCount++;
+        } catch (itemErr) {
+          console.error(`Failed saving AI draft (${draft.file.name}):`, itemErr);
+          failedNames.push(draft.file.name);
+        }
+      }
+
+      if (savedCount > 0 && failedNames.length === 0) {
+        toast.success(
+          savedCount === 1
+            ? "Record saved successfully!"
+            : `${savedCount} records saved successfully!`
+        );
+        setShowAiUploadModal(false);
+      } else if (savedCount > 0) {
+        toast.success(`Saved ${savedCount} record(s).`);
+        toast.error(`Failed to save: ${failedNames.join(", ")}`);
+        setShowAiUploadModal(false);
+      } else {
+        toast.error("Failed to save uploaded records. Please try again.");
+      }
+    } catch (error) {
+      console.error("Error bulk saving AI records:", error);
+      toast.error(
+        `Failed to save AI records: ${
+          error instanceof Error ? error.message : "Unknown error"
+        }`
+      );
+    } finally {
+      setIsAiBulkSaving(false);
+      setAiBulkSaveProgress("");
+    }
+  };
+
+  const handleOpenAiDraftInManualForm = (draft: AiReviewedRecordDraft) => {
     setShowAiUploadModal(false);
     resetForm();
 
-    const matchedVehicleObj = extracted.matchedVehicleId
-      ? selectableVehicles.find((v) => v.id === extracted.matchedVehicleId) ||
-        vehicles.find((v) => v.id === extracted.matchedVehicleId) ||
+    const matchedVehicleObj = draft.vehicleId
+      ? selectableVehicles.find((v) => v.id === draft.vehicleId) ||
+        vehicles.find((v) => v.id === draft.vehicleId) ||
         null
       : null;
 
@@ -5291,95 +5468,60 @@ export default function RecordsPage() {
       if (matchedVehicleObj.vehicleType) {
         setSelectedVehicleType(matchedVehicleObj.vehicleType);
       }
-
-      if (isDryVanVehicle(matchedVehicleObj)) {
-        setMiles("");
-        setHours("");
-      } else if (matchedVehicleObj.vehicleType === "Truck") {
-        setMiles(
-          extracted.miles ||
-            (matchedVehicleObj.currentMiles &&
-            String(matchedVehicleObj.currentMiles) !== "0"
-              ? String(matchedVehicleObj.currentMiles)
-              : "")
-        );
-      } else if (matchedVehicleObj.vehicleType === "Trailer") {
-        setHours(
-          extracted.hours ||
-            (matchedVehicleObj.hoursReading &&
-            String(matchedVehicleObj.hoursReading) !== "0"
-              ? String(matchedVehicleObj.hoursReading)
-              : "")
-        );
-      }
-    } else {
-      if (extracted.miles) setMiles(extracted.miles);
-      if (extracted.hours) setHours(extracted.hours);
     }
 
-    const isDryVan = matchedVehicleObj ? isDryVanVehicle(matchedVehicleObj) : false;
+    if (matchedVehicleObj && isDryVanVehicle(matchedVehicleObj)) {
+      setMiles("");
+      setHours("");
+    } else {
+      setMiles(draft.miles);
+      setHours(draft.hours);
+    }
+
     const nextServiceIds = new Set<string>();
     const nextSubServices: { [key: string]: string[] } = {};
-
-    extracted.matchedServices.forEach((m) => {
-      const catalogService = services.find((s) => s.sId === m.sId);
-      if (!catalogService) return;
-      if (
-        matchedVehicleObj &&
-        catalogService.vType &&
-        catalogService.vType.toLowerCase() !==
-          (matchedVehicleObj.vehicleType || "").toLowerCase()
-      ) {
-        return;
-      }
-      if (isDryVan && DRY_VAN_EXCLUDED_SERVICES.includes(catalogService.sName)) {
-        return;
-      }
-
-      nextServiceIds.add(catalogService.sId);
-      if (Array.isArray(m.subServices) && m.subServices.length > 0) {
-        nextSubServices[catalogService.sId] = m.subServices;
+    draft.matchedServices.forEach((m) => {
+      nextServiceIds.add(m.sId);
+      if (m.subServices.length > 0) {
+        nextSubServices[m.sId] = m.subServices;
       }
     });
 
     setSelectedServices(nextServiceIds);
     setSelectedSubServices(nextSubServices);
 
-    if (extracted.otherServiceName) {
+    if (draft.otherServiceName.trim()) {
       setIsOtherServiceSelected(true);
-      setOtherServiceName(extracted.otherServiceName);
+      setOtherServiceName(draft.otherServiceName.trim());
     }
 
-    setDate(extracted.date || format(new Date(), "MM-dd-yyyy"));
-    setWorkshopName(extracted.workshopName || "");
-    setInvoice((extracted.invoice || "").slice(0, 10));
-    setInvoiceAmount(extracted.invoiceAmount || "");
-    setDescription(extracted.description || "");
+    setDate(draft.date || format(new Date(), "MM-dd-yyyy"));
+    setWorkshopName(draft.workshopName || "");
+    setInvoice((draft.invoice || "").slice(0, 15));
+    setInvoiceAmount(draft.invoiceAmount || "");
+    setDescription(draft.description || "");
 
-    const isPdf =
-      uploadedFile.type.toLowerCase().includes("pdf") ||
-      uploadedFile.name.toLowerCase().endsWith(".pdf");
-
+    const freshPreviewUrl = URL.createObjectURL(draft.file);
     setRecordDocuments([
       {
         id: `ai_doc_${Date.now()}`,
-        file: uploadedFile,
-        previewUrl,
-        customText: extracted.invoice
-          ? `Invoice #${extracted.invoice}`
-          : uploadedFile.name.replace(/\.[^/.]+$/, "") || "AI Invoice",
-        fileType: isPdf ? "pdf" : "image",
+        file: draft.file,
+        previewUrl: freshPreviewUrl,
+        customText: draft.invoice
+          ? `Invoice #${draft.invoice}`
+          : draft.file.name.replace(/\.[^/.]+$/, "") || "AI Invoice",
+        fileType: draft.fileType,
         isExisting: false,
       },
     ]);
 
     setAiExtractedPreview({
-      warnings: extracted.warnings || [],
-      confidence: extracted.confidence || "medium",
-      extractedVehicleNumber: extracted.extractedVehicleNumber,
-      fileName: uploadedFile.name,
-      fileType: isPdf ? "pdf" : "image",
-      previewUrl,
+      warnings: draft.warnings || [],
+      confidence: draft.confidence || "medium",
+      extractedVehicleNumber: draft.extractedVehicleNumber,
+      fileName: draft.file.name,
+      fileType: draft.fileType,
+      previewUrl: freshPreviewUrl,
       showSourceDoc: true,
     });
 
@@ -7900,7 +8042,7 @@ export default function RecordsPage() {
         }}
       />
 
-      {/* AI Photo / PDF Upload & Extraction Modal */}
+      {/* AI Photo / PDF Upload & Quick Review Modal */}
       <AiRecordUploadModal
         isOpen={showAiUploadModal}
         onClose={() => setShowAiUploadModal(false)}
@@ -7911,6 +8053,9 @@ export default function RecordsPage() {
           vehicleType: v.vehicleType || "",
           companyName: v.companyName || "",
           engineName: v.engineName || "",
+          vin: (v as unknown as { vin?: string }).vin || "",
+          currentMiles: v.currentMiles,
+          hoursReading: v.hoursReading,
         }))}
         services={services.map((s) => ({
           sId: s.sId,
@@ -7919,7 +8064,13 @@ export default function RecordsPage() {
           subServices: extractSubServices(s.subServices),
         }))}
         workshops={workshopList}
-        onContinueToReview={handleApplyAiExtractedRecord}
+        existingInvoices={records
+          .map((r) => (r.invoice || "").trim())
+          .filter(Boolean)}
+        isSaving={isAiBulkSaving}
+        saveProgressText={aiBulkSaveProgress}
+        onConfirmSaveAll={handleBulkSaveAiRecords}
+        onOpenInManualForm={handleOpenAiDraftInManualForm}
       />
 
       {/* Add Other Expense Modal */}

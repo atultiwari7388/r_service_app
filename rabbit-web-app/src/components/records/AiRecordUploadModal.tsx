@@ -1,34 +1,79 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import {
   FiAlertTriangle,
-  FiArrowRight,
+  FiArrowLeft,
   FiCamera,
+  FiCheck,
   FiCheckCircle,
+  FiEdit2,
+  FiEye,
   FiFileText,
+  FiPlus,
   FiRefreshCw,
+  FiTrash2,
   FiUploadCloud,
   FiX,
   FiZap,
 } from "react-icons/fi";
 import type { ExtractedRecordPayload } from "@/app/api/records/extract-from-document/route";
 
-interface VehicleHint {
+export interface VehicleHint {
   id: string;
   vehicleNumber: string;
   vehicleType?: string;
   companyName?: string;
   engineName?: string;
+  vin?: string;
+  currentMiles?: string | number;
+  hoursReading?: string | number;
 }
 
-interface ServiceHint {
+export interface ServiceHint {
   sId: string;
   sName: string;
   vType?: string;
   subServices?: string[];
+}
+
+export interface AiReviewedRecordDraft {
+  id: string;
+  file: File;
+  fileType: "pdf" | "image";
+  previewUrl: string;
+  included: boolean;
+  confidence: "high" | "medium" | "low";
+  warnings: string[];
+  vehicleId: string;
+  extractedVehicleNumber: string;
+  date: string;
+  miles: string;
+  hours: string;
+  workshopName: string;
+  invoice: string;
+  invoiceAmount: string;
+  paymentStatus: "Unpaid" | "Partially Paid" | "Paid";
+  paidAmount: string;
+  paymentMethod: string;
+  matchedServices: Array<{
+    sId: string;
+    sName: string;
+    subServices: string[];
+  }>;
+  otherServiceName: string;
+  description: string;
+}
+
+interface QueuedFileItem {
+  id: string;
+  file: File;
+  fileType: "pdf" | "image";
+  previewUrl: string;
+  status: "pending" | "extracting" | "ready" | "error";
+  error?: string;
 }
 
 interface AiRecordUploadModalProps {
@@ -38,11 +83,45 @@ interface AiRecordUploadModalProps {
   vehicles: VehicleHint[];
   services: ServiceHint[];
   workshops: string[];
-  onContinueToReview: (
-    extracted: ExtractedRecordPayload,
-    file: File,
-    previewUrl: string
-  ) => void;
+  existingInvoices?: string[];
+  isSaving?: boolean;
+  saveProgressText?: string;
+  onConfirmSaveAll: (drafts: AiReviewedRecordDraft[]) => Promise<void>;
+  onOpenInManualForm?: (draft: AiReviewedRecordDraft) => void;
+}
+
+const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
+const EXTRACTION_CONCURRENCY = 2;
+const DRY_VAN_EXCLUDED_SERVICES = [
+  "Engine Oil Filter",
+  "Steer Tires",
+  "Drive Tires",
+  "Oil Filter",
+  "DPF Filter",
+  "Engine Oil",
+  "Trailer Reefer Oil Filter",
+];
+
+function isDryVan(v?: VehicleHint | null): boolean {
+  if (!v) return false;
+  const c = (v.companyName || "").trim().toUpperCase();
+  const e = (v.engineName || "").trim().toUpperCase();
+  return c === "DRY VAN" || e === "DRY VAN";
+}
+
+function isSupportedFile(file: File): { ok: boolean; type: "pdf" | "image" } {
+  const mime = (file.type || "").toLowerCase();
+  const name = (file.name || "").toLowerCase();
+  if (mime === "application/pdf" || name.endsWith(".pdf")) {
+    return { ok: true, type: "pdf" };
+  }
+  if (
+    mime.startsWith("image/") ||
+    /\.(jpe?g|png|webp|gif)$/i.test(name)
+  ) {
+    return { ok: true, type: "image" };
+  }
+  return { ok: false, type: "image" };
 }
 
 export default function AiRecordUploadModal({
@@ -52,302 +131,864 @@ export default function AiRecordUploadModal({
   vehicles,
   services,
   workshops,
-  onContinueToReview,
+  existingInvoices = [],
+  isSaving = false,
+  saveProgressText = "",
+  onConfirmSaveAll,
+  onOpenInManualForm,
 }: AiRecordUploadModalProps) {
-  const [selectedMode, setSelectedMode] = useState<"photo" | "pdf" | null>(
-    null
-  );
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string>("");
+  const [step, setStep] = useState<"upload" | "review">("upload");
+  const [queue, setQueue] = useState<QueuedFileItem[]>([]);
+  const [drafts, setDrafts] = useState<AiReviewedRecordDraft[]>([]);
   const [isExtracting, setIsExtracting] = useState(false);
-  const [extractError, setExtractError] = useState<string>("");
-  const [extractedData, setExtractedData] =
-    useState<ExtractedRecordPayload | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<{
+    name: string;
+    url: string;
+    fileType: "pdf" | "image";
+  } | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
+  const urlsRef = useRef<Set<string>>(new Set());
 
+  const existingInvoiceSet = useMemo(
+    () =>
+      new Set(
+        existingInvoices
+          .map((inv) => inv.trim().toLowerCase())
+          .filter(Boolean)
+      ),
+    [existingInvoices]
+  );
+
+  // Cleanup all created object URLs on unmount
   useEffect(() => {
+    const trackedUrls = urlsRef.current;
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      trackedUrls.forEach((u) => URL.revokeObjectURL(u));
+      trackedUrls.clear();
     };
-  }, [previewUrl]);
+  }, []);
 
   if (!isOpen) return null;
 
-  const resetModalState = () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setSelectedMode(null);
-    setSelectedFile(null);
-    setPreviewUrl("");
-    setExtractError("");
-    setExtractedData(null);
+  const createTrackedUrl = (file: File) => {
+    const u = URL.createObjectURL(file);
+    urlsRef.current.add(u);
+    return u;
+  };
+
+  const revokeTrackedUrl = (url: string) => {
+    if (!url) return;
+    URL.revokeObjectURL(url);
+    urlsRef.current.delete(url);
+  };
+
+  const resetAll = () => {
+    urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    urlsRef.current.clear();
+    setStep("upload");
+    setQueue([]);
+    setDrafts([]);
     setIsExtracting(false);
+    setPreviewDoc(null);
   };
 
   const handleClose = () => {
-    if (isExtracting) return;
-    resetModalState();
+    if (isExtracting || isSaving) return;
+    resetAll();
     onClose();
   };
 
-  const handleFilePicked = (file: File, mode: "photo" | "pdf") => {
-    if (file.size > 15 * 1024 * 1024) {
-      toast.error("Maximum allowed file size is 15 MB.");
-      return;
+  const addFilesToQueue = (files: FileList | File[]) => {
+    const incoming = Array.from(files);
+    if (incoming.length === 0) return;
+
+    const accepted: QueuedFileItem[] = [];
+    for (const file of incoming) {
+      const check = isSupportedFile(file);
+      if (!check.ok) {
+        toast.error(`Unsupported file skipped: ${file.name}`);
+        continue;
+      }
+      if (file.size === 0) {
+        toast.error(`Empty file skipped: ${file.name}`);
+        continue;
+      }
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        toast.error(`${file.name} exceeds the 15 MB limit.`);
+        continue;
+      }
+      const duplicate = queue.some(
+        (q) =>
+          q.file.name === file.name &&
+          q.file.size === file.size &&
+          q.file.lastModified === file.lastModified
+      );
+      if (duplicate) continue;
+
+      accepted.push({
+        id: `ai_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        fileType: check.type,
+        previewUrl: createTrackedUrl(file),
+        status: "pending",
+      });
     }
 
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    const objectUrl = URL.createObjectURL(file);
-    setSelectedMode(mode);
-    setSelectedFile(file);
-    setPreviewUrl(objectUrl);
-    setExtractedData(null);
-    setExtractError("");
+    if (accepted.length > 0) {
+      setQueue((prev) => [...prev, ...accepted]);
+    }
   };
 
-  const handleExtractWithAi = async () => {
-    if (!selectedFile) return;
+  const removeQueueItem = (itemId: string) => {
+    if (isExtracting || isSaving) return;
+    const target = queue.find((q) => q.id === itemId);
+    if (target) revokeTrackedUrl(target.previewUrl);
+    setQueue((prev) => prev.filter((q) => q.id !== itemId));
+    setDrafts((prev) => prev.filter((d) => d.id !== itemId));
+  };
 
-    setIsExtracting(true);
-    setExtractError("");
+  const buildDraftFromExtracted = (
+    item: QueuedFileItem,
+    extracted: ExtractedRecordPayload
+  ): AiReviewedRecordDraft => {
+    const matchedVeh = extracted.matchedVehicleId
+      ? vehicles.find((v) => v.id === extracted.matchedVehicleId) || null
+      : null;
+
+    const vehicleIsDryVan = isDryVan(matchedVeh);
+    const vehTypeLower = (matchedVeh?.vehicleType || "").toLowerCase();
+
+    const filteredServices = extracted.matchedServices
+      .map((m) => {
+        const cat = services.find((s) => s.sId === m.sId);
+        if (!cat) return null;
+        if (
+          matchedVeh &&
+          cat.vType &&
+          cat.vType.toLowerCase() !== vehTypeLower
+        ) {
+          return null;
+        }
+        if (vehicleIsDryVan && DRY_VAN_EXCLUDED_SERVICES.includes(cat.sName)) {
+          return null;
+        }
+        return {
+          sId: cat.sId,
+          sName: cat.sName,
+          subServices: Array.isArray(m.subServices) ? m.subServices : [],
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    let resolvedMiles = extracted.miles || "";
+    let resolvedHours = extracted.hours || "";
+    if (vehicleIsDryVan) {
+      resolvedMiles = "";
+      resolvedHours = "";
+    } else if (vehTypeLower === "truck" && !resolvedMiles && matchedVeh?.currentMiles) {
+      const val = String(matchedVeh.currentMiles);
+      if (val !== "0") resolvedMiles = val;
+    } else if (
+      vehTypeLower === "trailer" &&
+      !resolvedHours &&
+      matchedVeh?.hoursReading
+    ) {
+      const val = String(matchedVeh.hoursReading);
+      if (val !== "0") resolvedHours = val;
+    }
+
+    const payStatus =
+      extracted.paymentStatus === "Paid" ||
+      extracted.paymentStatus === "Partially Paid"
+        ? extracted.paymentStatus
+        : "Unpaid";
+
+    return {
+      id: item.id,
+      file: item.file,
+      fileType: item.fileType,
+      previewUrl: item.previewUrl,
+      included: true,
+      confidence: extracted.confidence || "medium",
+      warnings: Array.isArray(extracted.warnings) ? extracted.warnings : [],
+      vehicleId: matchedVeh?.id || "",
+      extractedVehicleNumber: extracted.extractedVehicleNumber || "",
+      date: extracted.date || "",
+      miles: resolvedMiles,
+      hours: resolvedHours,
+      workshopName: extracted.workshopName || "",
+      invoice: (extracted.invoice || "").slice(0, 15),
+      invoiceAmount: extracted.invoiceAmount || "",
+      paymentStatus: payStatus,
+      paidAmount:
+        payStatus === "Paid"
+          ? extracted.paidAmount || extracted.invoiceAmount || ""
+          : payStatus === "Partially Paid"
+          ? extracted.paidAmount || ""
+          : "",
+      paymentMethod: extracted.paymentMethod || "",
+      matchedServices: filteredServices,
+      otherServiceName: extracted.otherServiceName || "",
+      description: extracted.description || "",
+    };
+  };
+
+  const extractSingleItem = async (
+    item: QueuedFileItem,
+    idToken: string
+  ): Promise<{ ok: boolean; draft?: AiReviewedRecordDraft; error?: string }> => {
+    setQueue((prev) =>
+      prev.map((q) =>
+        q.id === item.id ? { ...q, status: "extracting", error: undefined } : q
+      )
+    );
 
     try {
-      const idToken = await getIdToken();
-      if (!idToken) {
-        throw new Error("Please sign in again to use AI record extraction.");
-      }
-
       const payload = new FormData();
-      payload.append("file", selectedFile);
+      payload.append("file", item.file);
       payload.append("vehicles", JSON.stringify(vehicles));
       payload.append("services", JSON.stringify(services));
       payload.append("workshops", JSON.stringify(workshops));
 
       const res = await fetch("/api/records/extract-from-document", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
+        headers: { Authorization: `Bearer ${idToken}` },
         body: payload,
       });
 
       const json = await res.json();
       if (!res.ok) {
         throw new Error(
-          json?.error || "Could not extract details from this file."
+          json?.error || `Failed to extract details from ${item.file.name}.`
         );
       }
 
-      setExtractedData(json.data as ExtractedRecordPayload);
-      toast.success("AI extracted invoice details! Review before saving.");
+      const draft = buildDraftFromExtracted(
+        item,
+        json.data as ExtractedRecordPayload
+      );
+
+      setQueue((prev) =>
+        prev.map((q) => (q.id === item.id ? { ...q, status: "ready" } : q))
+      );
+      setDrafts((prev) => {
+        const exists = prev.some((d) => d.id === draft.id);
+        return exists
+          ? prev.map((d) => (d.id === draft.id ? draft : d))
+          : [...prev, draft];
+      });
+
+      return { ok: true, draft };
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Failed to analyze document.";
-      setExtractError(msg);
+      setQueue((prev) =>
+        prev.map((q) =>
+          q.id === item.id ? { ...q, status: "error", error: msg } : q
+        )
+      );
+      return { ok: false, error: msg };
+    }
+  };
+
+  const handleExtractQueue = async () => {
+    const itemsToProcess = queue.filter(
+      (q) => q.status === "pending" || q.status === "error"
+    );
+    if (itemsToProcess.length === 0) {
+      if (drafts.length > 0) setStep("review");
+      return;
+    }
+
+    setIsExtracting(true);
+    try {
+      const idToken = await getIdToken();
+      if (!idToken) {
+        throw new Error("Please sign in again to use AI record extraction.");
+      }
+
+      let cursor = 0;
+      let successCount = drafts.length;
+      let failCount = 0;
+
+      const worker = async () => {
+        while (cursor < itemsToProcess.length) {
+          const nextIdx = cursor++;
+          const result = await extractSingleItem(
+            itemsToProcess[nextIdx],
+            idToken
+          );
+          if (result.ok) successCount++;
+          else failCount++;
+        }
+      };
+
+      const workerCount = Math.min(EXTRACTION_CONCURRENCY, itemsToProcess.length);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+      if (successCount > 0) {
+        if (failCount > 0) {
+          toast.success(
+            `Extracted ${successCount} document(s). ${failCount} failed.`
+          );
+        } else {
+          toast.success(
+            `Extracted ${itemsToProcess.length} document(s)! Review and confirm.`
+          );
+        }
+        setStep("review");
+      } else {
+        toast.error("Could not extract any uploaded documents. Check errors above.");
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to run AI extraction.";
       toast.error(msg);
     } finally {
       setIsExtracting(false);
     }
   };
 
-  const matchedVehicleObj = extractedData?.matchedVehicleId
-    ? vehicles.find((v) => v.id === extractedData.matchedVehicleId)
-    : null;
+  // Draft editing helpers
+  const updateDraft = (
+    draftId: string,
+    updater: (prev: AiReviewedRecordDraft) => AiReviewedRecordDraft
+  ) => {
+    setDrafts((prev) => prev.map((d) => (d.id === draftId ? updater(d) : d)));
+  };
+
+  const handleDraftVehicleChange = (draftId: string, nextVehicleId: string) => {
+    const nextVeh = vehicles.find((v) => v.id === nextVehicleId) || null;
+    const nextDryVan = isDryVan(nextVeh);
+    const nextTypeLower = (nextVeh?.vehicleType || "").toLowerCase();
+
+    updateDraft(draftId, (d) => ({
+      ...d,
+      vehicleId: nextVehicleId,
+      miles: nextDryVan ? "" : d.miles,
+      hours: nextDryVan ? "" : d.hours,
+      matchedServices: d.matchedServices.filter((ms) => {
+        const cat = services.find((s) => s.sId === ms.sId);
+        if (!cat) return false;
+        if (nextVeh && cat.vType && cat.vType.toLowerCase() !== nextTypeLower) {
+          return false;
+        }
+        if (nextDryVan && DRY_VAN_EXCLUDED_SERVICES.includes(cat.sName)) {
+          return false;
+        }
+        return true;
+      }),
+    }));
+  };
+
+  const handleToggleSubService = (
+    draftId: string,
+    serviceId: string,
+    subName: string
+  ) => {
+    updateDraft(draftId, (d) => ({
+      ...d,
+      matchedServices: d.matchedServices.map((ms) => {
+        if (ms.sId !== serviceId) return ms;
+        const exists = ms.subServices.includes(subName);
+        return {
+          ...ms,
+          subServices: exists
+            ? ms.subServices.filter((x) => x !== subName)
+            : [...ms.subServices, subName],
+        };
+      }),
+    }));
+  };
+
+  const handleAddServiceToDraft = (draftId: string, serviceId: string) => {
+    if (!serviceId) return;
+    const cat = services.find((s) => s.sId === serviceId);
+    if (!cat) return;
+
+    updateDraft(draftId, (d) => {
+      if (d.matchedServices.some((m) => m.sId === serviceId)) return d;
+      return {
+        ...d,
+        matchedServices: [
+          ...d.matchedServices,
+          { sId: cat.sId, sName: cat.sName, subServices: [] },
+        ],
+      };
+    });
+  };
+
+  const handleRemoveServiceFromDraft = (draftId: string, serviceId: string) => {
+    updateDraft(draftId, (d) => ({
+      ...d,
+      matchedServices: d.matchedServices.filter((m) => m.sId !== serviceId),
+    }));
+  };
+
+  const includedDrafts = drafts.filter((d) => d.included);
+
+  const handleConfirmSaveClick = async () => {
+    if (includedDrafts.length === 0) {
+      toast.error("Select at least one extracted record to save.");
+      return;
+    }
+
+    for (let i = 0; i < includedDrafts.length; i++) {
+      const d = includedDrafts[i];
+      const label = d.file.name;
+      if (!d.vehicleId) {
+        toast.error(`Please select a vehicle for "${label}".`);
+        return;
+      }
+      if (!d.date.trim()) {
+        toast.error(`Please enter a valid MM-DD-YYYY date for "${label}".`);
+        return;
+      }
+      if (
+        d.matchedServices.length === 0 &&
+        !d.otherServiceName.trim()
+      ) {
+        toast.error(
+          `Please select at least one service (or enter Other Service) for "${label}".`
+        );
+        return;
+      }
+    }
+
+    await onConfirmSaveAll(includedDrafts);
+  };
+
+  const pendingOrErrorCount = queue.filter(
+    (q) => q.status === "pending" || q.status === "error"
+  ).length;
+  const totalReviewAmount = includedDrafts.reduce(
+    (sum, d) => sum + (parseFloat(d.invoiceAmount) || 0),
+    0
+  );
+  const paidReviewCount = includedDrafts.filter(
+    (d) => d.paymentStatus === "Paid"
+  ).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div className="bg-white w-full max-w-4xl max-h-[92vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
+      <div className="bg-white w-full max-w-5xl max-h-[94vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 bg-[#58BB87] text-white flex items-center justify-between shrink-0">
+        <div className="px-5 sm:px-6 py-4 bg-[#58BB87] text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
               <FiZap className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h3 className="text-lg font-bold">Add Record Using AI</h3>
+              <h3 className="text-base sm:text-lg font-bold">
+                {step === "upload"
+                  ? "Add Records Using AI (Single or Multiple PDFs / Photos)"
+                  : `Quick Review & Save (${includedDrafts.length} Selected)`}
+              </h3>
               <p className="text-xs text-white/90">
-                Upload an invoice photo or PDF — review extracted fields and save
+                {step === "upload"
+                  ? "Upload one or multiple invoices — AI detects vehicles, services, and Paid status"
+                  : "Verify extracted records below and click Confirm & Save All — no manual form required"}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleClose}
-            disabled={isExtracting}
+            disabled={isExtracting || isSaving}
             className="p-2 text-white/80 hover:text-white hover:bg-white/20 rounded-xl transition cursor-pointer disabled:opacity-50"
           >
             <FiX className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Hidden file inputs */}
+        {/* Hidden multi-file inputs */}
         <input
           ref={photoInputRef}
           type="file"
+          multiple
           accept="image/jpeg,image/png,image/webp,image/gif"
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) handleFilePicked(f, "photo");
+            if (e.target.files) addFilesToQueue(e.target.files);
             e.target.value = "";
           }}
         />
         <input
           ref={pdfInputRef}
           type="file"
+          multiple
           accept="application/pdf,.pdf"
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) handleFilePicked(f, "pdf");
+            if (e.target.files) addFilesToQueue(e.target.files);
             e.target.value = "";
           }}
         />
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-5">
-          {!selectedFile ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 py-4">
-              {/* Photo Option */}
-              <button
-                type="button"
-                onClick={() => photoInputRef.current?.click()}
-                className="p-6 rounded-2xl border-2 border-dashed border-gray-300 hover:border-[#F96176] bg-gray-50/70 hover:bg-rose-50/40 transition-all flex flex-col items-center text-center gap-3 cursor-pointer group"
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-gray-50/40">
+          {step === "upload" ? (
+            <>
+              {/* Dropzone & Dual Picker Buttons */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  if (e.dataTransfer.files) {
+                    addFilesToQueue(e.dataTransfer.files);
+                  }
+                }}
+                className={`p-5 rounded-2xl border-2 border-dashed transition-all ${
+                  isDragging
+                    ? "border-[#58BB87] bg-emerald-50/60"
+                    : "border-gray-300 bg-white"
+                }`}
               >
-                <div className="w-14 h-14 rounded-2xl bg-rose-100 text-[#F96176] flex items-center justify-center group-hover:scale-105 transition-transform">
-                  <FiCamera className="w-7 h-7" />
-                </div>
-                <div>
-                  <h4 className="text-base font-bold text-gray-900">
-                    Add Record Using Photo
-                  </h4>
-                  <p className="text-xs text-gray-500 mt-1">
-                    Upload a receipt or shop invoice photo (JPG, PNG, WEBP)
-                  </p>
-                </div>
-                <span className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F96176] text-white text-xs font-bold shadow-xs">
-                  <FiUploadCloud className="w-4 h-4" />
-                  Select Photo
-                </span>
-              </button>
-
-              {/* PDF Option */}
-              <button
-                type="button"
-                onClick={() => pdfInputRef.current?.click()}
-                className="p-6 rounded-2xl border-2 border-dashed border-gray-300 hover:border-[#58BB87] bg-gray-50/70 hover:bg-emerald-50/40 transition-all flex flex-col items-center text-center gap-3 cursor-pointer group"
-              >
-                <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-[#20593b] flex items-center justify-center group-hover:scale-105 transition-transform">
-                  <FiFileText className="w-7 h-7" />
-                </div>
-                <div>
-                  <h4 className="text-base font-bold text-gray-900">
-                    Add Record Using PDF
-                  </h4>
-                  <p className="text-xs text-gray-500 mt-1">
-                    Upload a digital or scanned multi-page invoice PDF
-                  </p>
-                </div>
-                <span className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#58BB87] text-white text-xs font-bold shadow-xs">
-                  <FiUploadCloud className="w-4 h-4" />
-                  Select PDF
-                </span>
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* Left: File Preview */}
-              <div className="border border-gray-200 rounded-2xl bg-gray-50 p-3 flex flex-col">
-                <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-gray-200">
-                  <span className="text-xs font-bold text-gray-700 truncate">
-                    {selectedFile.name}
-                  </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <button
                     type="button"
-                    onClick={resetModalState}
                     disabled={isExtracting}
-                    className="text-xs font-semibold text-gray-500 hover:text-gray-800 inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="p-5 rounded-2xl border border-gray-200 hover:border-[#F96176] bg-gray-50/70 hover:bg-rose-50/40 transition-all flex flex-col items-center text-center gap-2.5 cursor-pointer group disabled:opacity-50"
                   >
-                    <FiRefreshCw className="w-3.5 h-3.5" /> Change File
+                    <div className="w-12 h-12 rounded-2xl bg-rose-100 text-[#F96176] flex items-center justify-center group-hover:scale-105 transition-transform">
+                      <FiCamera className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-gray-900">
+                        Select Invoice Photos
+                      </h4>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Pick single or multiple photos (JPG, PNG, WEBP)
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#F96176] text-white text-xs font-bold shadow-xs">
+                      <FiUploadCloud className="w-3.5 h-3.5" />
+                      Browse Photos
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isExtracting}
+                    onClick={() => pdfInputRef.current?.click()}
+                    className="p-5 rounded-2xl border border-gray-200 hover:border-[#58BB87] bg-gray-50/70 hover:bg-emerald-50/40 transition-all flex flex-col items-center text-center gap-2.5 cursor-pointer group disabled:opacity-50"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-[#20593b] flex items-center justify-center group-hover:scale-105 transition-transform">
+                      <FiFileText className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-gray-900">
+                        Select Invoice PDFs
+                      </h4>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Pick single or multiple multi-page PDFs (up to 15 MB each)
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#58BB87] text-white text-xs font-bold shadow-xs">
+                      <FiUploadCloud className="w-3.5 h-3.5" />
+                      Browse PDFs
+                    </span>
                   </button>
                 </div>
 
-                <div className="flex-1 min-h-[280px] max-h-[380px] rounded-xl overflow-hidden bg-white border border-gray-200 flex items-center justify-center">
-                  {selectedMode === "pdf" ? (
-                    <iframe
-                      src={previewUrl}
-                      title="Uploaded PDF Preview"
-                      className="w-full h-[360px] border-0"
-                    />
-                  ) : (
-                    <img
-                      src={previewUrl}
-                      alt="Uploaded invoice preview"
-                      className="max-h-[360px] w-auto object-contain"
-                    />
+                <p className="text-[11px] text-center text-gray-400 mt-3">
+                  Tip: You can also drag and drop multiple PDFs or invoice images directly here.
+                </p>
+              </div>
+
+              {/* Queued Files List */}
+              {queue.length > 0 && (
+                <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden">
+                  <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
+                    <span className="text-xs font-bold text-gray-700">
+                      Selected Files ({queue.length})
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isExtracting}
+                      onClick={resetAll}
+                      className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      Clear All
+                    </button>
+                  </div>
+
+                  <div className="divide-y divide-gray-100 max-h-64 overflow-y-auto">
+                    {queue.map((item) => (
+                      <div
+                        key={item.id}
+                        className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                              item.fileType === "pdf"
+                                ? "bg-rose-50 text-[#F96176]"
+                                : "bg-blue-50 text-blue-600"
+                            }`}
+                          >
+                            {item.fileType === "pdf" ? (
+                              <FiFileText className="w-4 h-4" />
+                            ) : (
+                              <FiCamera className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-gray-900 truncate">
+                              {item.file.name}
+                            </p>
+                            <p className="text-[11px] text-gray-400">
+                              {(item.file.size / 1024 / 1024).toFixed(2)} MB •{" "}
+                              {item.fileType.toUpperCase()}
+                            </p>
+                            {item.error && (
+                              <p className="text-[11px] text-rose-600 mt-0.5">
+                                {item.error}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {item.status === "pending" && (
+                            <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-semibold text-[11px]">
+                              Ready
+                            </span>
+                          )}
+                          {item.status === "extracting" && (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-[11px]">
+                              <span className="w-3 h-3 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+                              Extracting...
+                            </span>
+                          )}
+                          {item.status === "ready" && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-[11px]">
+                              <FiCheckCircle className="w-3 h-3" />
+                              Extracted
+                            </span>
+                          )}
+                          {item.status === "error" && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 font-semibold text-[11px]">
+                              <FiAlertTriangle className="w-3 h-3" />
+                              Failed
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewDoc({
+                                name: item.file.name,
+                                url: item.previewUrl,
+                                fileType: item.fileType,
+                              })
+                            }
+                            className="p-1.5 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-lg transition cursor-pointer"
+                            title="Preview document"
+                          >
+                            <FiEye className="w-4 h-4" />
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isExtracting}
+                            onClick={() => removeQueueItem(item.id)}
+                            className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer disabled:opacity-40"
+                            title="Remove file"
+                          >
+                            <FiTrash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            /* Step 2: Quick Review & Direct Bulk Save */
+            <div className="space-y-4">
+              {/* Top Summary Bar */}
+              <div className="bg-white border border-gray-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold border border-emerald-200">
+                    {includedDrafts.length} of {drafts.length} Selected
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 font-bold border border-blue-200">
+                    Total: ${totalReviewAmount.toFixed(2)}
+                  </span>
+                  {paidReviewCount > 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-green-100 text-green-800 font-bold border border-green-200">
+                      {paidReviewCount} Marked Paid
+                    </span>
                   )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => {
+                      const allSelected = drafts.every((d) => d.included);
+                      setDrafts((prev) =>
+                        prev.map((d) => ({ ...d, included: !allSelected }))
+                      );
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition cursor-pointer disabled:opacity-50"
+                  >
+                    {drafts.every((d) => d.included)
+                      ? "Deselect All"
+                      : "Select All"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => setStep("upload")}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#20593b] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition cursor-pointer disabled:opacity-50"
+                  >
+                    <FiPlus className="w-3.5 h-3.5" /> Add More Files
+                  </button>
                 </div>
               </div>
 
-              {/* Right: Extraction Action / Preview Summary */}
-              <div className="flex flex-col justify-between space-y-4">
-                {!extractedData ? (
-                  <div className="border border-gray-200 rounded-2xl p-5 bg-white space-y-4">
-                    <div>
-                      <h4 className="text-base font-bold text-gray-900">
-                        Ready to Extract
-                      </h4>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Claude AI will scan your{" "}
-                        {selectedMode === "pdf" ? "PDF" : "photo"} to extract
-                        vehicle unit, date, workshop, invoice total, mileage/hours,
-                        and matching services.
-                      </p>
-                    </div>
+              {/* Extracted Draft Cards */}
+              {drafts.map((draft, idx) => {
+                const selectedVeh = vehicles.find(
+                  (v) => v.id === draft.vehicleId
+                );
+                const vehIsDryVan = isDryVan(selectedVeh);
+                const vehTypeLower = (
+                  selectedVeh?.vehicleType || ""
+                ).toLowerCase();
 
-                    {extractError && (
-                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-start gap-2">
-                        <FiAlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                        <span>{extractError}</span>
+                const availableServicesForVeh = services.filter((s) => {
+                  if (
+                    selectedVeh &&
+                    s.vType &&
+                    s.vType.toLowerCase() !== vehTypeLower
+                  ) {
+                    return false;
+                  }
+                  if (
+                    vehIsDryVan &&
+                    DRY_VAN_EXCLUDED_SERVICES.includes(s.sName)
+                  ) {
+                    return false;
+                  }
+                  return !draft.matchedServices.some((m) => m.sId === s.sId);
+                });
+
+                const isDuplicateInvoice =
+                  Boolean(draft.invoice.trim()) &&
+                  existingInvoiceSet.has(draft.invoice.trim().toLowerCase());
+
+                const missingVehicle = !draft.vehicleId;
+                const missingService =
+                  draft.matchedServices.length === 0 &&
+                  !draft.otherServiceName.trim();
+
+                return (
+                  <div
+                    key={draft.id}
+                    className={`bg-white rounded-2xl border p-4 space-y-3 transition ${
+                      !draft.included
+                        ? "border-gray-200 opacity-60"
+                        : missingVehicle || missingService
+                        ? "border-amber-400 shadow-xs"
+                        : "border-gray-200 shadow-xs"
+                    }`}
+                  >
+                    {/* Card Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-gray-100">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={draft.included}
+                          disabled={isSaving}
+                          onChange={(e) =>
+                            updateDraft(draft.id, (d) => ({
+                              ...d,
+                              included: e.target.checked,
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#58BB87] rounded cursor-pointer"
+                        />
+                        <span className="text-xs font-bold text-gray-500">
+                          #{idx + 1}
+                        </span>
+                        <span className="text-xs font-bold text-gray-900 truncate max-w-[220px] sm:max-w-[300px]">
+                          {draft.file.name}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-gray-100 text-gray-700">
+                          {draft.confidence}
+                        </span>
+                        {draft.paymentStatus === "Paid" && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-green-100 text-green-800 border border-green-200">
+                            Paid
+                          </span>
+                        )}
+                        {isDuplicateInvoice && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                            Duplicate Invoice #{draft.invoice}
+                          </span>
+                        )}
                       </div>
-                    )}
 
-                    <button
-                      type="button"
-                      onClick={handleExtractWithAi}
-                      disabled={isExtracting}
-                      className="w-full py-3 px-4 rounded-xl bg-[#58BB87] hover:bg-[#49a976] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition disabled:opacity-60 cursor-pointer"
-                    >
-                      {isExtracting ? (
-                        <>
-                          <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                          <span>Analyzing Document with AI...</span>
-                        </>
-                      ) : (
-                        <>
-                          <FiZap className="w-4 h-4" />
-                          <span>Extract Record Details</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="border border-emerald-200 rounded-2xl p-4 bg-emerald-50/40 space-y-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 font-bold text-emerald-800 text-sm">
-                        <FiCheckCircle className="w-4 h-4" />
-                        AI Extraction Preview
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white border border-emerald-200 text-emerald-700">
-                        {extractedData.confidence} confidence
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc({
+                              name: draft.file.name,
+                              url: draft.previewUrl,
+                              fileType: draft.fileType,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition cursor-pointer"
+                        >
+                          <FiEye className="w-3.5 h-3.5" /> View{" "}
+                          {draft.fileType === "pdf" ? "PDF" : "Photo"}
+                        </button>
+                        {onOpenInManualForm && (
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => {
+                              onOpenInManualForm(draft);
+                              resetAll();
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition cursor-pointer disabled:opacity-50"
+                            title="Open this item in the full manual form"
+                          >
+                            <FiEdit2 className="w-3 h-3" /> Full Form
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => removeQueueItem(draft.id)}
+                          className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer disabled:opacity-40"
+                          title="Remove record"
+                        >
+                          <FiTrash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
 
-                    {extractedData.warnings.length > 0 && (
-                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
-                        {extractedData.warnings.map((w, idx) => (
-                          <div key={idx} className="flex items-start gap-1.5">
+                    {/* Warnings if any */}
+                    {draft.warnings.length > 0 && (
+                      <div className="p-2 rounded-xl bg-amber-50/80 border border-amber-200 text-[11px] text-amber-900 space-y-0.5">
+                        {draft.warnings.map((w, wIdx) => (
+                          <div key={wIdx} className="flex items-start gap-1.5">
                             <FiAlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
                             <span>{w}</span>
                           </div>
@@ -355,115 +996,558 @@ export default function AiRecordUploadModal({
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2.5 bg-white p-3 rounded-xl border border-gray-100">
+                    {/* Compact Editable Fields Grid */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                      {/* Vehicle */}
                       <div>
-                        <span className="text-gray-400 block">Vehicle</span>
-                        <span className="font-bold text-gray-900">
-                          {matchedVehicleObj
-                            ? `${matchedVehicleObj.vehicleNumber} (${matchedVehicleObj.companyName})`
-                            : extractedData.extractedVehicleNumber ||
-                              "Not matched"}
-                        </span>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                          Vehicle *{" "}
+                          {draft.extractedVehicleNumber && !draft.vehicleId && (
+                            <span className="text-amber-600">
+                              (Detected: {draft.extractedVehicleNumber})
+                            </span>
+                          )}
+                        </label>
+                        <select
+                          value={draft.vehicleId}
+                          disabled={isSaving}
+                          onChange={(e) =>
+                            handleDraftVehicleChange(draft.id, e.target.value)
+                          }
+                          className={`w-full px-2.5 py-1.5 border rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87] ${
+                            missingVehicle
+                              ? "border-rose-400 bg-rose-50/40"
+                              : "border-gray-300"
+                          }`}
+                        >
+                          <option value="">-- Select Vehicle --</option>
+                          {vehicles.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.vehicleNumber}
+                              {v.companyName ? ` (${v.companyName})` : ""}
+                            </option>
+                          ))}
+                        </select>
                       </div>
+
+                      {/* Date */}
                       <div>
-                        <span className="text-gray-400 block">Date</span>
-                        <span className="font-bold text-gray-900">
-                          {extractedData.date || "Today (default)"}
-                        </span>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                          Date (MM-DD-YYYY) *
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.date}
+                          disabled={isSaving}
+                          placeholder="MM-DD-YYYY"
+                          onChange={(e) =>
+                            updateDraft(draft.id, (d) => ({
+                              ...d,
+                              date: e.target.value,
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                        />
                       </div>
+
+                      {/* Miles or Hours (hidden for Dry Van) */}
                       <div>
-                        <span className="text-gray-400 block">Workshop</span>
-                        <span className="font-bold text-gray-900">
-                          {extractedData.workshopName || "—"}
-                        </span>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                          {vehIsDryVan
+                            ? "Miles / Hours (Dry Van)"
+                            : vehTypeLower === "trailer"
+                            ? "Hours"
+                            : "Miles"}
+                        </label>
+                        {vehIsDryVan ? (
+                          <div className="px-2.5 py-1.5 border border-gray-200 rounded-lg bg-gray-100 text-gray-400">
+                            N/A for Dry Van
+                          </div>
+                        ) : vehTypeLower === "trailer" ? (
+                          <input
+                            type="number"
+                            value={draft.hours}
+                            disabled={isSaving}
+                            placeholder="0"
+                            onChange={(e) =>
+                              updateDraft(draft.id, (d) => ({
+                                ...d,
+                                hours: e.target.value,
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                          />
+                        ) : (
+                          <input
+                            type="number"
+                            value={draft.miles}
+                            disabled={isSaving}
+                            placeholder="0"
+                            onChange={(e) =>
+                              updateDraft(draft.id, (d) => ({
+                                ...d,
+                                miles: e.target.value,
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                          />
+                        )}
                       </div>
+
+                      {/* Workshop */}
                       <div>
-                        <span className="text-gray-400 block">
-                          Invoice # / Amount
-                        </span>
-                        <span className="font-bold text-gray-900">
-                          {extractedData.invoice || "—"}
-                          {extractedData.invoiceAmount
-                            ? ` • $${extractedData.invoiceAmount}`
-                            : ""}
-                        </span>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                          Workshop
+                        </label>
+                        <input
+                          type="text"
+                          list={`ai-workshops-${draft.id}`}
+                          value={draft.workshopName}
+                          disabled={isSaving}
+                          placeholder="Workshop name"
+                          onChange={(e) =>
+                            updateDraft(draft.id, (d) => ({
+                              ...d,
+                              workshopName: e.target.value,
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                        />
+                        <datalist id={`ai-workshops-${draft.id}`}>
+                          {workshops.map((w) => (
+                            <option key={w} value={w} />
+                          ))}
+                        </datalist>
                       </div>
+
+                      {/* Invoice # */}
                       <div>
-                        <span className="text-gray-400 block">
-                          Miles / Hours
-                        </span>
-                        <span className="font-bold text-gray-900">
-                          {extractedData.miles
-                            ? `${extractedData.miles} mi`
-                            : extractedData.hours
-                            ? `${extractedData.hours} hrs`
-                            : "—"}
-                        </span>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                          Invoice #
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.invoice}
+                          disabled={isSaving}
+                          maxLength={15}
+                          placeholder="Invoice #"
+                          onChange={(e) =>
+                            updateDraft(draft.id, (d) => ({
+                              ...d,
+                              invoice: e.target.value,
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                        />
                       </div>
+
+                      {/* Invoice Amount */}
                       <div>
-                        <span className="text-gray-400 block">
-                          Matched Services
-                        </span>
-                        <span className="font-bold text-gray-900">
-                          {extractedData.matchedServices.length > 0
-                            ? extractedData.matchedServices
-                                .map((s) => s.sName)
-                                .join(", ")
-                            : extractedData.otherServiceName || "None"}
-                        </span>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                          Invoice Amount ($)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={draft.invoiceAmount}
+                          disabled={isSaving}
+                          placeholder="0.00"
+                          onChange={(e) => {
+                            const nextAmt = e.target.value;
+                            updateDraft(draft.id, (d) => ({
+                              ...d,
+                              invoiceAmount: nextAmt,
+                              paidAmount:
+                                d.paymentStatus === "Paid"
+                                  ? nextAmt
+                                  : d.paidAmount,
+                            }));
+                          }}
+                          className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                        />
+                      </div>
+
+                      {/* Payment Status */}
+                      <div>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                          Payment Status{" "}
+                          {draft.paymentMethod && (
+                            <span className="text-gray-400">
+                              ({draft.paymentMethod})
+                            </span>
+                          )}
+                        </label>
+                        <select
+                          value={draft.paymentStatus}
+                          disabled={isSaving}
+                          onChange={(e) => {
+                            const nextStatus = e.target.value as
+                              | "Unpaid"
+                              | "Partially Paid"
+                              | "Paid";
+                            updateDraft(draft.id, (d) => ({
+                              ...d,
+                              paymentStatus: nextStatus,
+                              paidAmount:
+                                nextStatus === "Paid"
+                                  ? d.invoiceAmount
+                                  : nextStatus === "Unpaid"
+                                  ? ""
+                                  : d.paidAmount,
+                            }));
+                          }}
+                          className={`w-full px-2.5 py-1.5 border rounded-lg font-semibold focus:outline-none focus:ring-2 focus:ring-[#58BB87] ${
+                            draft.paymentStatus === "Paid"
+                              ? "border-green-300 bg-green-50 text-green-800"
+                              : draft.paymentStatus === "Partially Paid"
+                              ? "border-amber-300 bg-amber-50 text-amber-800"
+                              : "border-gray-300 bg-white text-gray-800"
+                          }`}
+                        >
+                          <option value="Unpaid">Unpaid</option>
+                          <option value="Paid">Paid</option>
+                          <option value="Partially Paid">Partially Paid</option>
+                        </select>
+                      </div>
+
+                      {/* Paid Amount (shown when Paid or Partially Paid) */}
+                      <div>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                          {draft.paymentStatus === "Unpaid"
+                            ? "Other Service (Optional)"
+                            : "Paid Amount ($)"}
+                        </label>
+                        {draft.paymentStatus === "Unpaid" ? (
+                          <input
+                            type="text"
+                            value={draft.otherServiceName}
+                            disabled={isSaving}
+                            placeholder="Custom service name"
+                            onChange={(e) =>
+                              updateDraft(draft.id, (d) => ({
+                                ...d,
+                                otherServiceName: e.target.value,
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                          />
+                        ) : (
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={draft.paidAmount}
+                            disabled={isSaving}
+                            placeholder="0.00"
+                            onChange={(e) =>
+                              updateDraft(draft.id, (d) => ({
+                                ...d,
+                                paidAmount: e.target.value,
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 border border-green-300 rounded-lg bg-green-50/40 text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                          />
+                        )}
                       </div>
                     </div>
 
-                    {extractedData.description && (
-                      <div className="bg-white p-2.5 rounded-xl border border-gray-100">
-                        <span className="text-gray-400 block mb-0.5">
-                          Summary Description
+                    {/* Services & Sub-Services Inline Selector */}
+                    <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-gray-700">
+                          Services *{" "}
+                          {missingService && (
+                            <span className="text-rose-600 font-semibold">
+                              (Select at least 1 service)
+                            </span>
+                          )}
                         </span>
-                        <p className="text-gray-700 leading-relaxed">
-                          {extractedData.description}
-                        </p>
-                      </div>
-                    )}
 
-                    <p className="text-[11px] text-gray-500">
-                      This document will be automatically attached. You can edit any field on the next screen before saving.
-                    </p>
+                        <div className="flex items-center gap-2">
+                          <select
+                            value=""
+                            disabled={isSaving}
+                            onChange={(e) =>
+                              handleAddServiceToDraft(draft.id, e.target.value)
+                            }
+                            className="px-2.5 py-1 border border-gray-300 rounded-lg bg-white text-xs text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                          >
+                            <option value="">+ Add Catalog Service</option>
+                            {availableServicesForVeh.map((s) => (
+                              <option key={s.sId} value={s.sId}>
+                                {s.sName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      {draft.matchedServices.length > 0 && (
+                        <div className="space-y-2">
+                          {draft.matchedServices.map((ms) => {
+                            const cat = services.find((s) => s.sId === ms.sId);
+                            const catalogSubs = cat?.subServices || [];
+                            const noSubInPdf =
+                              catalogSubs.length > 0 &&
+                              ms.subServices.length === 0;
+
+                            return (
+                              <div
+                                key={ms.sId}
+                                className="bg-white border border-gray-200 rounded-lg p-2.5 space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-bold text-gray-900">
+                                      {ms.sName}
+                                    </span>
+                                    {noSubInPdf && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                        Sub-service not listed in PDF — tap below if needed
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={() =>
+                                      handleRemoveServiceFromDraft(
+                                        draft.id,
+                                        ms.sId
+                                      )
+                                    }
+                                    className="text-gray-400 hover:text-rose-600 cursor-pointer"
+                                    title="Remove service"
+                                  >
+                                    <FiX className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+
+                                {catalogSubs.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                    {catalogSubs.map((sub) => {
+                                      const active =
+                                        ms.subServices.includes(sub);
+                                      return (
+                                        <button
+                                          key={sub}
+                                          type="button"
+                                          disabled={isSaving}
+                                          onClick={() =>
+                                            handleToggleSubService(
+                                              draft.id,
+                                              ms.sId,
+                                              sub
+                                            )
+                                          }
+                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                                            active
+                                              ? "bg-[#58BB87] text-white border-[#58BB87]"
+                                              : "bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100"
+                                          }`}
+                                        >
+                                          {active && (
+                                            <FiCheck className="w-3 h-3" />
+                                          )}
+                                          {sub}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {draft.paymentStatus !== "Unpaid" && (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                            Other Service (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={draft.otherServiceName}
+                            disabled={isSaving}
+                            placeholder="Custom service if not in catalog"
+                            onChange={(e) =>
+                              updateDraft(draft.id, (d) => ({
+                                ...d,
+                                otherServiceName: e.target.value,
+                              }))
+                            }
+                            className="w-full px-2.5 py-1.5 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Description */}
+                    <div>
+                      <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                        Description / Notes
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={draft.description}
+                        disabled={isSaving}
+                        onChange={(e) =>
+                          updateDraft(draft.id, (d) => ({
+                            ...d,
+                            description: e.target.value,
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs border border-gray-300 rounded-lg bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#58BB87]"
+                      />
+                    </div>
                   </div>
-                )}
-              </div>
+                );
+              })}
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex items-center justify-end gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={handleClose}
-            disabled={isExtracting}
-            className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-200 rounded-xl transition cursor-pointer disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          {extractedData && selectedFile && (
+        <div className="px-5 sm:px-6 py-3.5 border-t border-gray-200 bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div>
+            {step === "review" && (
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setStep("upload")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl transition cursor-pointer disabled:opacity-50"
+              >
+                <FiArrowLeft className="w-3.5 h-3.5" />
+                Back to Files
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => {
-                // Transfer ownership of previewUrl cleanly to parent
-                const urlToPass = URL.createObjectURL(selectedFile);
-                const fileToPass = selectedFile;
-                const dataToPass = extractedData;
-                resetModalState();
-                onContinueToReview(dataToPass, fileToPass, urlToPass);
-              }}
-              className="px-5 py-2.5 text-xs font-bold text-white bg-[#F96176] hover:bg-[#e14a60] rounded-xl shadow-md flex items-center gap-2 transition cursor-pointer"
+              onClick={handleClose}
+              disabled={isExtracting || isSaving}
+              className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl transition cursor-pointer disabled:opacity-50"
             >
-              <span>Review &amp; Save Record</span>
-              <FiArrowRight className="w-4 h-4" />
+              Cancel
             </button>
-          )}
+
+            {step === "upload" ? (
+              <>
+                {drafts.length > 0 && pendingOrErrorCount === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStep("review")}
+                    className="px-5 py-2.5 text-xs font-bold text-white bg-[#F96176] hover:bg-[#e14a60] rounded-xl shadow-md transition cursor-pointer"
+                  >
+                    Go to Quick Review ({drafts.length})
+                  </button>
+                )}
+
+                {queue.length > 0 && pendingOrErrorCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={isExtracting}
+                    onClick={handleExtractQueue}
+                    className="px-5 py-2.5 text-xs font-bold text-white bg-[#58BB87] hover:bg-[#48a374] rounded-xl shadow-md inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-60"
+                  >
+                    {isExtracting ? (
+                      <>
+                        <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <span>Extracting with AI...</span>
+                      </>
+                    ) : drafts.length > 0 ? (
+                      <>
+                        <FiRefreshCw className="w-3.5 h-3.5" />
+                        <span>
+                          Extract Remaining ({pendingOrErrorCount})
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <FiZap className="w-3.5 h-3.5" />
+                        <span>
+                          Extract {pendingOrErrorCount}{" "}
+                          {pendingOrErrorCount === 1 ? "File" : "Files"} with AI
+                        </span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={isSaving || includedDrafts.length === 0}
+                onClick={handleConfirmSaveClick}
+                className="px-5 py-2.5 text-xs font-bold text-white bg-[#F96176] hover:bg-[#e14a60] rounded-xl shadow-md inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-60"
+              >
+                {isSaving ? (
+                  <>
+                    <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>
+                      {saveProgressText ||
+                        `Saving ${includedDrafts.length} record(s)...`}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <FiCheckCircle className="w-4 h-4" />
+                    <span>
+                      Confirm &amp; Save{" "}
+                      {includedDrafts.length === 1
+                        ? "Record"
+                        : `All (${includedDrafts.length})`}
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Document Lightbox Preview */}
+      {previewDoc && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            className="bg-white rounded-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
+              <span className="text-xs font-bold text-gray-800 truncate">
+                {previewDoc.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                className="p-1.5 text-gray-500 hover:text-gray-900 rounded-lg hover:bg-gray-100 cursor-pointer"
+              >
+                <FiX className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 bg-gray-100 flex items-center justify-center overflow-auto p-3">
+              {previewDoc.fileType === "pdf" ? (
+                <iframe
+                  src={previewDoc.url}
+                  title={previewDoc.name}
+                  className="w-full h-[72vh] border-0 rounded-lg bg-white"
+                />
+              ) : (
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.name}
+                  className="max-h-[72vh] w-auto object-contain rounded-lg"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

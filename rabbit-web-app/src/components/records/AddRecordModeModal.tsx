@@ -77,7 +77,7 @@ export default function AddRecordModeModal({
                 </span>
               </div>
               <p className="text-xs text-gray-600 mt-1">
-                Upload an invoice photo or PDF and let AI auto-fill vehicle, repairs, workshop, date, and amount for quick review.
+                Upload single or multiple invoice photos or PDFs — AI detects vehicles, services, and Paid status for 1-click saving.
               </p>
             </div>
           </button>
