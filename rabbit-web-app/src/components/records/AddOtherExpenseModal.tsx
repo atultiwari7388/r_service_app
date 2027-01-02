@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   setDoc,
   query,
@@ -157,6 +158,18 @@ const sortServicesAlphabetical = (
 
 const parseCustomDate = (dateStr?: string | null): Date | null => {
   if (!dateStr) return null;
+  if (typeof (dateStr as any)?.toDate === "function") {
+    const d = (dateStr as any).toDate();
+    return d instanceof Date && !isNaN(d.getTime()) ? d : null;
+  }
+  if (
+    typeof dateStr === "object" &&
+    dateStr !== null &&
+    typeof (dateStr as any).seconds === "number"
+  ) {
+    const d = new Date((dateStr as any).seconds * 1000);
+    return !isNaN(d.getTime()) ? d : null;
+  }
   const trimmed = String(dateStr).trim();
   if (!trimmed) return null;
 
@@ -184,6 +197,22 @@ const parseCustomDate = (dateStr?: string | null): Date | null => {
 const formatDateSafe = (dateStr?: string | null): string => {
   if (!dateStr) return "";
   try {
+    if (typeof (dateStr as any)?.toDate === "function") {
+      const d = (dateStr as any).toDate();
+      if (d instanceof Date && !isNaN(d.getTime())) {
+        return format(d, "MM-dd-yyyy");
+      }
+    }
+    if (
+      typeof dateStr === "object" &&
+      dateStr !== null &&
+      typeof (dateStr as any).seconds === "number"
+    ) {
+      const d = new Date((dateStr as any).seconds * 1000);
+      if (!isNaN(d.getTime())) {
+        return format(d, "MM-dd-yyyy");
+      }
+    }
     const trimmed = String(dateStr).trim();
     if (!trimmed) return "";
 
@@ -557,9 +586,22 @@ export default function AddOtherExpenseModal({
     );
   }, [vehiclesList, selectedCompanyId, companiesList]);
 
-  // 3. Initialize or reset form based on editingRecord
+  // Track which modal session (new vs editingRecord.id) has already initialized form state
+  // so async companiesList/teamList fetches don't overwrite user edits in progress
+  const initializedSessionKeyRef = useRef<string | null>(null);
+
+  // 3. Initialize or reset form based on editingRecord (once per modal open/record)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      initializedSessionKeyRef.current = null;
+      return;
+    }
+
+    const sessionKey = editingRecord ? `edit:${editingRecord.id}` : "new";
+    if (initializedSessionKeyRef.current === sessionKey) {
+      return;
+    }
+    initializedSessionKeyRef.current = sessionKey;
 
     if (editingRecord) {
       setFormDate(formatDateSafe(editingRecord.date));
@@ -784,22 +826,40 @@ export default function AddOtherExpenseModal({
 
       await setDoc(docRef, recordPayload, { merge: true });
 
-      // If a carrier vehicle was selected, also save to carriersOtherExpenses
-      const matchingVeh = vehiclesList.find(
+      // If a carrier vehicle is selected (check carrier entry explicitly since lender's own vehicle shares the same id)
+      // or the record already exists in carriersOtherExpenses, sync carriersOtherExpenses as well
+      const matchingCarrierVeh = vehiclesList.find(
         (v) =>
-          v.id === selectedVehicleId ||
-          (v as any).carrierVehicleDocId === selectedVehicleId
+          (v as any).isCarrierVehicle &&
+          (v.id === selectedVehicleId ||
+            (v as any).carrierVehicleDocId === selectedVehicleId)
       );
-      if ((matchingVeh as any)?.isCarrierVehicle) {
+      const carrierDocRef = doc(db, "carriersOtherExpenses", recordId);
+      const existingCarrierSnap = editingRecord?.id
+        ? await getDoc(carrierDocRef).catch(() => null)
+        : null;
+
+      if (
+        (matchingCarrierVeh as any)?.isCarrierVehicle ||
+        existingCarrierSnap?.exists()
+      ) {
         try {
           await setDoc(
-            doc(db, "carriersOtherExpenses", recordId),
+            carrierDocRef,
             {
               ...recordPayload,
               carrierVehicleDocId:
-                (matchingVeh as any).carrierVehicleDocId || "",
-              fromId: (matchingVeh as any).fromId || effectiveUserId,
-              toId: (matchingVeh as any).toId || effectiveUserId,
+                (matchingCarrierVeh as any)?.carrierVehicleDocId ||
+                existingCarrierSnap?.data()?.carrierVehicleDocId ||
+                "",
+              fromId:
+                (matchingCarrierVeh as any)?.fromId ||
+                existingCarrierSnap?.data()?.fromId ||
+                effectiveUserId,
+              toId:
+                (matchingCarrierVeh as any)?.toId ||
+                existingCarrierSnap?.data()?.toId ||
+                effectiveUserId,
             },
             { merge: true }
           );

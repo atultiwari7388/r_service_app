@@ -187,98 +187,6 @@ const alphanumericSort = (
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 };
 
-const getVehicleLastReadingDate = (
-  vehicle: VehicleTypes | null | undefined
-): string | null => {
-  if (!vehicle) return null;
-  const isTruck = (vehicle.vehicleType || "").toLowerCase() === "truck";
-  let dateVal: any = null;
-
-  if (
-    isTruck &&
-    Array.isArray(vehicle.currentMilesArray) &&
-    vehicle.currentMilesArray.length > 0
-  ) {
-    for (let i = vehicle.currentMilesArray.length - 1; i >= 0; i--) {
-      const item: any = vehicle.currentMilesArray[i];
-      if (item && (item.date || item.createdAt || item.dateTime)) {
-        dateVal = item.date || item.createdAt || item.dateTime;
-        break;
-      }
-    }
-  } else if (
-    !isTruck &&
-    Array.isArray(vehicle.hoursReadingArray) &&
-    vehicle.hoursReadingArray.length > 0
-  ) {
-    for (let i = vehicle.hoursReadingArray.length - 1; i >= 0; i--) {
-      const item: any = vehicle.hoursReadingArray[i];
-      if (item && (item.date || item.createdAt || item.dateTime)) {
-        dateVal = item.date || item.createdAt || item.dateTime;
-        break;
-      }
-    }
-  }
-
-  if (!dateVal) {
-    dateVal =
-      (vehicle as any).currentMilesDate ||
-      (vehicle as any).milesUpdatedAt ||
-      vehicle.updatedAt ||
-      vehicle.createdAt;
-  }
-
-  if (!dateVal) return null;
-
-  if (dateVal && typeof dateVal.toDate === "function") {
-    try {
-      return format(dateVal.toDate(), "MM-dd-yyyy");
-    } catch {
-      // fallback
-    }
-  }
-
-  const formatted = formatDateSafe(String(dateVal));
-  return formatted && formatted.trim() !== "" ? formatted : null;
-};
-
-const getVehiclePreviousReading = (
-  vehicle: VehicleTypes | null | undefined,
-  vehicleType?: string
-): number => {
-  if (!vehicle) return 0;
-  const resolvedType = (vehicleType || vehicle.vehicleType || "").toLowerCase();
-  const isTruck = resolvedType === "truck" || resolvedType.includes("truck");
-
-  if (isTruck) {
-    const direct = Number(vehicle.currentMiles || 0);
-    if (!isNaN(direct) && direct > 0) return direct;
-    if (
-      Array.isArray(vehicle.currentMilesArray) &&
-      vehicle.currentMilesArray.length > 0
-    ) {
-      for (let i = vehicle.currentMilesArray.length - 1; i >= 0; i--) {
-        const val = Number((vehicle.currentMilesArray[i] as any)?.miles || 0);
-        if (!isNaN(val) && val > 0) return val;
-      }
-    }
-    return 0;
-  }
-
-  const directHours = Number(vehicle.hoursReading || vehicle.currentMiles || 0);
-  if (!isNaN(directHours) && directHours > 0) return directHours;
-  if (
-    Array.isArray(vehicle.hoursReadingArray) &&
-    vehicle.hoursReadingArray.length > 0
-  ) {
-    for (let i = vehicle.hoursReadingArray.length - 1; i >= 0; i--) {
-      const val = Number((vehicle.hoursReadingArray[i] as any)?.hours || 0);
-      if (!isNaN(val) && val > 0) return val;
-    }
-  }
-  return 0;
-};
-
 interface Vehicle {
   brand: string;
   type: string;
@@ -650,9 +558,11 @@ const getVehicleLatestHistoryEntry = (
   const candidates = nonZeroEntries.length > 0 ? nonZeroEntries : parsedEntries;
 
   if (candidates.length > 0) {
-    const sorted = [...candidates].sort((a, b) =>
-      b.ts !== a.ts ? b.ts - a.ts : b.idx - a.idx
-    );
+    const sorted = [...candidates].sort((a, b) => {
+      if (b.ts !== a.ts) return b.ts - a.ts;
+      if (b.val !== a.val) return b.val - a.val;
+      return b.idx - a.idx;
+    });
     return {
       dateVal:
         sorted[0].dVal ||
@@ -750,6 +660,103 @@ const getVehicleReadingNumericValue = (
   return !isNaN(directNum) && directNum > 0 ? directNum : 0;
 };
 
+const getVehicleLastReadingDate = (
+  vehicle: VehicleTypes | null | undefined,
+  adjoiningRecordEntries: Array<{ dateVal: any; value: number }> = []
+): string | null => {
+  if (!vehicle || isDryVanVehicle(vehicle)) return null;
+  let dateVal = getVehicleLatestHistoryEntry(
+    vehicle,
+    adjoiningRecordEntries
+  ).dateVal;
+
+  if (!dateVal) {
+    dateVal =
+      (vehicle as any).currentMilesDate ||
+      (vehicle as any).milesUpdatedAt ||
+      vehicle.updatedAt ||
+      vehicle.createdAt;
+  }
+
+  if (!dateVal) return null;
+
+  if (dateVal && typeof dateVal.toDate === "function") {
+    try {
+      return format(dateVal.toDate(), "MM-dd-yyyy");
+    } catch {
+      // fallback
+    }
+  }
+
+  const formatted = formatDateSafe(String(dateVal));
+  return formatted && formatted.trim() !== "" ? formatted : null;
+};
+
+const getVehiclePreviousReading = (
+  vehicle: VehicleTypes | null | undefined,
+  vehicleType?: string,
+  adjoiningRecordEntries: Array<{ dateVal: any; value: number }> = []
+): number => {
+  if (!vehicle || isDryVanVehicle(vehicle)) return 0;
+  const resolvedType = (vehicleType || vehicle.vehicleType || "").toLowerCase();
+  const isTruck = resolvedType === "truck" || resolvedType.includes("truck");
+
+  const latest = getVehicleLatestHistoryEntry(
+    {
+      ...vehicle,
+      vehicleType: isTruck ? "Truck" : "Trailer",
+    } as VehicleTypes,
+    adjoiningRecordEntries
+  ).value;
+  if (!isNaN(latest) && latest > 0) return latest;
+
+  const directVal = Number(
+    isTruck ? vehicle.currentMiles || 0 : vehicle.hoursReading || vehicle.currentMiles || 0
+  );
+  return !isNaN(directVal) && directVal > 0 ? directVal : 0;
+};
+
+const buildAdjoiningEntriesMap = (
+  recordsList: ServiceRecord[],
+  excludeRecordId?: string | null
+): Map<string, Array<{ dateVal: any; value: number }>> => {
+  const map = new Map<string, Array<{ dateVal: any; value: number }>>();
+  recordsList.forEach((rec) => {
+    if (!rec || (excludeRecordId && rec.id === excludeRecordId)) return;
+    const vDetails = rec.vehicleDetails as any;
+    if (isDryVanVehicle(vDetails)) return;
+    const isTruck =
+      (vDetails?.vehicleType || "").toString().toLowerCase() === "truck";
+    const val = Number(
+      isTruck ? rec.miles ?? rec.totalMiles ?? 0 : rec.hours ?? 0
+    );
+    if (isNaN(val) || val <= 0) return;
+
+    const dateVal = rec.date || rec.createdAt || null;
+    const keys = [
+      (rec.vehicleId || "").trim(),
+      (vDetails?.vehicleNumber || "").toString().trim().toLowerCase(),
+    ].filter(Boolean);
+
+    keys.forEach((k) => {
+      const list = map.get(k) || [];
+      list.push({ dateVal, value: val });
+      map.set(k, list);
+    });
+  });
+  return map;
+};
+
+const getAdjoiningEntriesFromMap = (
+  map: Map<string, Array<{ dateVal: any; value: number }>>,
+  vehicle: VehicleTypes | null | undefined
+): Array<{ dateVal: any; value: number }> => {
+  if (!vehicle) return [];
+  const idKey = (vehicle.id || "").trim();
+  const numKey = (vehicle.vehicleNumber || "").trim().toLowerCase();
+  return (idKey ? map.get(idKey) : undefined) || (numKey ? map.get(numKey) : undefined) || [];
+};
+
 const getVehicleDisplayReading = (
   vehicle: VehicleTypes,
   adjoiningRecordEntries: Array<{ dateVal: any; value: number }> = []
@@ -790,44 +797,14 @@ const MilesTab = ({
   sortOption,
   onSortChange,
 }: MilesTabProps) => {
-  const recordsByVehicleId = useMemo(() => {
-    const map = new Map<string, Array<{ dateVal: any; value: number }>>();
-    records.forEach((rec) => {
-      if (!rec) return;
-      const vDetails = rec.vehicleDetails as any;
-      if (isDryVanVehicle(vDetails)) return;
-      const isTruck =
-        (vDetails?.vehicleType || "").toString().toLowerCase() === "truck";
-      const val = Number(
-        isTruck ? rec.miles ?? rec.totalMiles ?? 0 : rec.hours ?? 0
-      );
-      if (isNaN(val) || val <= 0) return;
-
-      const dateVal = rec.date || rec.createdAt || null;
-      const keys = [
-        (rec.vehicleId || "").trim(),
-        (vDetails?.vehicleNumber || "").toString().trim().toLowerCase(),
-      ].filter(Boolean);
-
-      keys.forEach((k) => {
-        const list = map.get(k) || [];
-        list.push({ dateVal, value: val });
-        map.set(k, list);
-      });
-    });
-    return map;
-  }, [records]);
+  const recordsByVehicleId = useMemo(
+    () => buildAdjoiningEntriesMap(records),
+    [records]
+  );
 
   const getAdjoiningEntries = useCallback(
-    (vehicle: VehicleTypes) => {
-      const idKey = (vehicle.id || "").trim();
-      const numKey = (vehicle.vehicleNumber || "").trim().toLowerCase();
-      return (
-        recordsByVehicleId.get(idKey) ||
-        recordsByVehicleId.get(numKey) ||
-        []
-      );
-    },
+    (vehicle: VehicleTypes) =>
+      getAdjoiningEntriesFromMap(recordsByVehicleId, vehicle),
     [recordsByVehicleId]
   );
 
@@ -1023,6 +1000,15 @@ export default function RecordsPage() {
   const [assignedVehicles, setAssignedVehicles] = useState<VehicleTypes[]>([]);
   const [services, setServices] = useState<ServiceData[]>([]);
   const [records, setRecords] = useState<ServiceRecord[]>([]);
+  const recordsAdjoiningMap = useMemo(
+    () => buildAdjoiningEntriesMap(records),
+    [records]
+  );
+  const getVehicleAdjoining = useCallback(
+    (vehicle: VehicleTypes | null | undefined) =>
+      getAdjoiningEntriesFromMap(recordsAdjoiningMap, vehicle),
+    [recordsAdjoiningMap]
+  );
   const [highlightedRecordId, setHighlightedRecordId] = useState<string | null>(
     null
   );
@@ -1688,22 +1674,23 @@ export default function RecordsPage() {
         setMiles("");
         setHours("");
         setTodayMiles("");
-      } else if (vehicleData.vehicleType === "Truck") {
-        const vMiles =
-          vehicleData.currentMiles &&
-          String(vehicleData.currentMiles).trim() !== "" &&
-          String(vehicleData.currentMiles).trim() !== "0"
-            ? String(vehicleData.currentMiles)
-            : "25000";
-        setMiles(vMiles);
-      } else if (vehicleData.vehicleType === "Trailer") {
-        const vHours =
-          vehicleData.hoursReading &&
-          String(vehicleData.hoursReading).trim() !== "" &&
-          String(vehicleData.hoursReading).trim() !== "0"
-            ? String(vehicleData.hoursReading)
-            : "2500";
-        setHours(vHours);
+      } else {
+        const adjoining = getVehicleAdjoining(vehicleData);
+        if (vehicleData.vehicleType === "Truck") {
+          const latestMiles = getVehiclePreviousReading(
+            vehicleData,
+            "Truck",
+            adjoining
+          );
+          setMiles(latestMiles > 0 ? String(latestMiles) : "25000");
+        } else if (vehicleData.vehicleType === "Trailer") {
+          const latestHours = getVehiclePreviousReading(
+            vehicleData,
+            "Trailer",
+            adjoining
+          );
+          setHours(latestHours > 0 ? String(latestHours) : "2500");
+        }
       }
     }
 
@@ -1959,10 +1946,17 @@ export default function RecordsPage() {
       const readingValueField =
         selectedVehicleType === "Truck" ? "miles" : "hours";
 
-      const currentReading = parseInt(
+      const latestKnownReading = getVehiclePreviousReading(
+        vehicleData,
+        selectedVehicleType,
+        getVehicleAdjoining(vehicleData)
+      );
+      const rawDocReading = parseInt(
         vehicleDoc.data()[currentReadingField] || "0",
         10
       );
+      const currentReading =
+        latestKnownReading > 0 ? latestKnownReading : rawDocReading;
       const enteredValue = parseInt(todayMiles, 10);
 
       if (isNaN(enteredValue) || enteredValue < 0) {
@@ -4439,27 +4433,108 @@ export default function RecordsPage() {
       "Vehicles",
       targetVehicleId
     );
+    const otherRecordsMap = buildAdjoiningEntriesMap(
+      records,
+      isEditMode && editRecordId ? editRecordId : null
+    );
+    const otherAdjoining = getAdjoiningEntriesFromMap(
+      otherRecordsMap,
+      vehicleData
+    );
+    const prevEditedRecord =
+      isEditMode && editRecordId
+        ? records.find((r) => r.id === editRecordId)
+        : undefined;
+
+    let nextMilesUpdate: Record<string, unknown> = {};
+    if (!isDryVan && vehicleData.vehicleType === "Truck" && currentMiles > 0) {
+      const existingArr = Array.isArray(vehicleData.currentMilesArray)
+        ? [...vehicleData.currentMilesArray]
+        : [];
+      const prevRecMiles = Number(
+        prevEditedRecord?.miles ?? prevEditedRecord?.totalMiles ?? 0
+      );
+      const prevRecDateTs = parseAnyDateTimestamp(prevEditedRecord?.date);
+      let filteredArr = existingArr;
+      if (isEditMode && prevEditedRecord) {
+        let removedOne = false;
+        filteredArr = existingArr.filter((entry: any) => {
+          if (removedOne) return true;
+          const entryVal = Number(entry?.miles ?? entry?.value ?? 0);
+          const entryTs = parseAnyDateTimestamp(entry?.date);
+          if (entryVal === prevRecMiles && entryTs === prevRecDateTs) {
+            removedOne = true;
+            return false;
+          }
+          return true;
+        });
+      }
+      const nextArr = [...filteredArr, { miles: currentMiles, date: formattedDate }];
+      const latestEntry = getVehicleLatestHistoryEntry(
+        { ...vehicleData, currentMilesArray: nextArr } as VehicleTypes,
+        [...otherAdjoining, { dateVal: formattedDate, value: currentMiles }]
+      );
+      const latestMilesValue =
+        latestEntry.value > 0 ? latestEntry.value : currentMiles;
+      nextMilesUpdate = {
+        currentMiles: latestMilesValue.toString(),
+        ...(isEditMode
+          ? { currentMilesArray: nextArr }
+          : {
+              currentMilesArray: arrayUnion({
+                miles: currentMiles,
+                date: formattedDate,
+              }),
+            }),
+      };
+    }
+
+    let nextHoursUpdate: Record<string, unknown> = {};
+    if (!isDryVan && vehicleData.vehicleType === "Trailer" && currentHours > 0) {
+      const existingArr = Array.isArray(vehicleData.hoursReadingArray)
+        ? [...vehicleData.hoursReadingArray]
+        : [];
+      const prevRecHours = Number(prevEditedRecord?.hours ?? 0);
+      const prevRecDateTs = parseAnyDateTimestamp(prevEditedRecord?.date);
+      let filteredArr = existingArr;
+      if (isEditMode && prevEditedRecord) {
+        let removedOne = false;
+        filteredArr = existingArr.filter((entry: any) => {
+          if (removedOne) return true;
+          const entryVal = Number(entry?.hours ?? entry?.value ?? 0);
+          const entryTs = parseAnyDateTimestamp(entry?.date);
+          if (entryVal === prevRecHours && entryTs === prevRecDateTs) {
+            removedOne = true;
+            return false;
+          }
+          return true;
+        });
+      }
+      const nextArr = [...filteredArr, { hours: currentHours, date: formattedDate }];
+      const latestEntry = getVehicleLatestHistoryEntry(
+        { ...vehicleData, hoursReadingArray: nextArr } as VehicleTypes,
+        [...otherAdjoining, { dateVal: formattedDate, value: currentHours }]
+      );
+      const latestHoursValue =
+        latestEntry.value > 0 ? latestEntry.value : currentHours;
+      nextHoursUpdate = {
+        hoursReading: latestHoursValue.toString(),
+        ...(isEditMode
+          ? { hoursReadingArray: nextArr }
+          : {
+              hoursReadingArray: arrayUnion({
+                hours: currentHours,
+                date: formattedDate,
+              }),
+            }),
+      };
+    }
+
     const vehicleHistoryUpdate = {
       services: updatedVehicleServices,
       nextNotificationMiles: notificationData,
-      ...(!isDryVan && vehicleData.vehicleType === "Truck" && currentMiles > 0
-        ? {
-            currentMiles: currentMiles.toString(),
-            currentMilesArray: arrayUnion({
-              miles: currentMiles,
-              date: formattedDate,
-            }),
-          }
-        : {}),
-      ...(!isDryVan && vehicleData.vehicleType === "Trailer" && currentHours > 0
-        ? {
-            hoursReading: currentHours.toString(),
-            hoursReadingArray: arrayUnion({
-              hours: currentHours,
-              date: formattedDate,
-            }),
-          }
-        : {}),
+      ...nextMilesUpdate,
+      ...nextHoursUpdate,
     };
     batch.update(ownerVehicleRef, vehicleHistoryUpdate);
 
@@ -5249,9 +5324,8 @@ export default function RecordsPage() {
       }
     });
 
-    // Clamp negative balances (e.g., -0.01 or expenses > income) to 0.00
     const rawNet = Math.round((credit - debit) * 100) / 100;
-    return rawNet <= 0 ? 0 : rawNet;
+    return Math.abs(rawNet) < 0.005 ? 0 : rawNet;
   }, [
     otherExpensesRecords,
     summaryStartDate,
@@ -6885,11 +6959,16 @@ export default function RecordsPage() {
                   selectedVehicleType.toLowerCase() === "truck" ||
                   selectedVehicleType.toLowerCase().includes("truck");
                 const unit = isTruck ? "mi" : "hrs";
+                const adjoining = getVehicleAdjoining(selectedVehicleData);
                 const prevVal = getVehiclePreviousReading(
                   selectedVehicleData,
-                  selectedVehicleType
+                  selectedVehicleType,
+                  adjoining
                 );
-                const lastDate = getVehicleLastReadingDate(selectedVehicleData);
+                const lastDate = getVehicleLastReadingDate(
+                  selectedVehicleData,
+                  adjoining
+                );
                 const enteredVal = Number(todayMiles);
                 const isLowerReading =
                   todayMiles.trim() !== "" &&
@@ -7484,8 +7563,16 @@ export default function RecordsPage() {
                       className="rounded-lg"
                     />
                     {(() => {
-                      const lastDate = getVehicleLastReadingDate(selectedVehicleData);
-                      const prevMilesVal = getVehiclePreviousReading(selectedVehicleData, "Truck");
+                      const adjoining = getVehicleAdjoining(selectedVehicleData);
+                      const lastDate = getVehicleLastReadingDate(
+                        selectedVehicleData,
+                        adjoining
+                      );
+                      const prevMilesVal = getVehiclePreviousReading(
+                        selectedVehicleData,
+                        "Truck",
+                        adjoining
+                      );
                       if (prevMilesVal <= 0 && !lastDate) return null;
                       return (
                         <div className="flex items-center justify-between gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5 mt-1.5">
@@ -7521,8 +7608,16 @@ export default function RecordsPage() {
                           className="rounded-lg"
                         />
                         {(() => {
-                          const lastDate = getVehicleLastReadingDate(selectedVehicleData);
-                          const prevHoursVal = getVehiclePreviousReading(selectedVehicleData, "Trailer");
+                          const adjoining = getVehicleAdjoining(selectedVehicleData);
+                          const lastDate = getVehicleLastReadingDate(
+                            selectedVehicleData,
+                            adjoining
+                          );
+                          const prevHoursVal = getVehiclePreviousReading(
+                            selectedVehicleData,
+                            "Trailer",
+                            adjoining
+                          );
                           if (prevHoursVal <= 0 && !lastDate) return null;
                           return (
                             <div className="flex items-center justify-between gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2.5 py-1.5 mt-1.5">

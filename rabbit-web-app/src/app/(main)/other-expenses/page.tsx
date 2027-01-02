@@ -146,6 +146,18 @@ const formatEntryDate = (dateStr?: string | null): string => {
 
 const parseCustomDate = (dateStr?: string | null): Date | null => {
   if (!dateStr) return null;
+  if (typeof (dateStr as any)?.toDate === "function") {
+    const d = (dateStr as any).toDate();
+    return d instanceof Date && !isNaN(d.getTime()) ? d : null;
+  }
+  if (
+    typeof dateStr === "object" &&
+    dateStr !== null &&
+    typeof (dateStr as any).seconds === "number"
+  ) {
+    const d = new Date((dateStr as any).seconds * 1000);
+    return !isNaN(d.getTime()) ? d : null;
+  }
   const trimmed = String(dateStr).trim();
   if (!trimmed) return null;
 
@@ -187,6 +199,13 @@ const formatCurrency = (val: number): string => {
 
 const formatPdfAmount = (val: number): string => {
   return normalizeZero(val).toFixed(2);
+};
+
+const formatPdfCurrency = (val: number): string => {
+  const clean = normalizeZero(val);
+  return clean < 0
+    ? `-$${Math.abs(clean).toFixed(2)}`
+    : `$${clean.toFixed(2)}`;
 };
 
 export default function OtherExpensesPage() {
@@ -622,11 +641,15 @@ export default function OtherExpensesPage() {
     };
 
     const unsubExpL = onSnapshot(qExpL, (snap: any) => {
-      expL = snap.docs.map((d: any) => ({ id: d.id, ...d.data() })) as OtherExpenseRecord[];
+      expL = snap.docs
+        .map((d: any) => ({ ...d.data(), id: d.id }))
+        .filter((item: any) => item.active !== false) as OtherExpenseRecord[];
       syncCarrierExpenses();
     });
     const unsubExpB = onSnapshot(qExpB, (snap: any) => {
-      expB = snap.docs.map((d: any) => ({ id: d.id, ...d.data() })) as OtherExpenseRecord[];
+      expB = snap.docs
+        .map((d: any) => ({ ...d.data(), id: d.id }))
+        .filter((item: any) => item.active !== false) as OtherExpenseRecord[];
       syncCarrierExpenses();
     });
 
@@ -639,31 +662,50 @@ export default function OtherExpensesPage() {
     };
   }, [effectiveUserId]);
 
-  // Derived available companies for filter (from fetched companies + any companyName recorded in records)
+  // Derived available registered companies for filter (never Vehicle Makes)
   const availableCompanies = useMemo(() => {
     const map = new Map<string, string>();
+    const registeredByKey = new Map<string, string>();
+    const registeredById = new Map<string, string>();
+
+    companies.forEach((c) => {
+      if (c.isActive === false) return;
+      const name = (c.companyName || "").trim();
+      if (!name) return;
+      registeredByKey.set(name.toLowerCase(), name);
+      if (c.id) registeredById.set(c.id, name);
+    });
+
     if (vehicleScope === "carrier") {
       carrierVehicles.forEach((cv) => {
-        const comp = (cv.companyName || "").trim();
-        if (comp) {
-          map.set(comp.toLowerCase(), comp);
+        const myComp = ((cv as any).myCompany || "").trim();
+        if (myComp) {
+          map.set(myComp.toLowerCase(), myComp);
         }
       });
       carrierExpenses.forEach((r) => {
-        if (r.companyName?.trim()) {
-          const key = r.companyName.trim().toLowerCase();
-          if (!map.has(key)) {
-            map.set(key, r.companyName.trim());
-          }
+        const comp = (r.companyName || "").trim();
+        if (comp && registeredByKey.has(comp.toLowerCase())) {
+          map.set(comp.toLowerCase(), registeredByKey.get(comp.toLowerCase())!);
+        } else if (r.companyId && registeredById.has(r.companyId)) {
+          const name = registeredById.get(r.companyId)!;
+          map.set(name.toLowerCase(), name);
         }
       });
+      if (map.size === 0) {
+        registeredByKey.forEach((name, key) => map.set(key, name));
+      }
       return Array.from(map.values()).sort(alphanumericSort);
     }
+
     if (userRole === "SubOwner" || isTeamMember) {
       vehicles.forEach((v) => {
-        const comp = (v.companyName || v.myCompany || "").trim();
-        if (comp) {
-          map.set(comp.toLowerCase(), comp);
+        const comp = (v.myCompany || "").trim();
+        if (comp && registeredByKey.has(comp.toLowerCase())) {
+          map.set(comp.toLowerCase(), registeredByKey.get(comp.toLowerCase())!);
+        } else if (v.mycomId && registeredById.has(v.mycomId)) {
+          const name = registeredById.get(v.mycomId)!;
+          map.set(name.toLowerCase(), name);
         }
       });
       records.forEach((r) => {
@@ -676,25 +718,25 @@ export default function OtherExpensesPage() {
           (cleanNum && assignedVehicleNumbers.has(cleanNum)) ||
           (vId && assignedVehicleNumbers.has(vId.toLowerCase()));
 
-        if (isAssigned && r.companyName?.trim()) {
-          const key = r.companyName.trim().toLowerCase();
-          if (!map.has(key)) {
-            map.set(key, r.companyName.trim());
+        if (isAssigned) {
+          const comp = (r.companyName || "").trim();
+          if (comp && registeredByKey.has(comp.toLowerCase())) {
+            map.set(comp.toLowerCase(), registeredByKey.get(comp.toLowerCase())!);
+          } else if (r.companyId && registeredById.has(r.companyId)) {
+            const name = registeredById.get(r.companyId)!;
+            map.set(name.toLowerCase(), name);
           }
         }
       });
+      if (map.size === 0) {
+        registeredByKey.forEach((name, key) => map.set(key, name));
+      }
     } else {
-      companies.forEach((c) => {
-        if (c.companyName?.trim()) {
-          map.set(c.companyName.trim().toLowerCase(), c.companyName.trim());
-        }
-      });
+      registeredByKey.forEach((name, key) => map.set(key, name));
       records.forEach((r) => {
-        if (r.companyName?.trim()) {
-          const key = r.companyName.trim().toLowerCase();
-          if (!map.has(key)) {
-            map.set(key, r.companyName.trim());
-          }
+        const comp = (r.companyName || "").trim();
+        if (comp && registeredByKey.has(comp.toLowerCase())) {
+          map.set(comp.toLowerCase(), registeredByKey.get(comp.toLowerCase())!);
         }
       });
     }
@@ -807,7 +849,7 @@ export default function OtherExpensesPage() {
       vehicleNumber: cv.vehicleNumber,
       vehicleType: cv.vehicleType || "Truck",
       mycomId: "",
-      myCompany: cv.companyName,
+      myCompany: ((cv as any).myCompany || "").trim(),
       companyName: cv.companyName,
       isAssignedToOther: false,
     }));
@@ -817,7 +859,7 @@ export default function OtherExpensesPage() {
   const availableVehiclesForFilter = useMemo(() => {
     let list = vehicleScope === "carrier" ? carrierVehiclesForFilter : vehicles;
 
-    // 1. Filter by Company (Fleet Company)
+    // 1. Filter by Company (Registered Fleet Company only)
     if (companyFilter !== "All") {
       const targetCompanyLower = companyFilter.toLowerCase().trim();
       const matchedCompany = companies.find(
@@ -827,9 +869,7 @@ export default function OtherExpensesPage() {
       );
 
       list = list.filter((v) => {
-        const vCompName = (v.myCompany || v.companyName || "")
-          .toLowerCase()
-          .trim();
+        const vCompName = (v.myCompany || "").toLowerCase().trim();
         if (vCompName && vCompName === targetCompanyLower) return true;
         if (matchedCompany && v.mycomId && v.mycomId === matchedCompany.id)
           return true;
@@ -898,9 +938,7 @@ export default function OtherExpensesPage() {
         const isThisVehicle =
           v.vehicleNumber === vehicleFilter || v.id === vehicleFilter;
         if (!isThisVehicle) return false;
-        const vCompName = (v.companyName || v.myCompany || "")
-          .toLowerCase()
-          .trim();
+        const vCompName = (v.myCompany || "").toLowerCase().trim();
         if (vCompName && vCompName === targetCompanyLower) return true;
         if (matchedCompany && v.mycomId && v.mycomId === matchedCompany.id)
           return true;
@@ -1079,8 +1117,7 @@ export default function OtherExpensesPage() {
 
     const cleanCredit = normalizeZero(credit);
     const cleanDebit = normalizeZero(debit);
-    // Clamp negative balances (e.g. -0.01 or expenses > cash in) to 0.00
-    const net = Math.max(0, normalizeZero(cleanCredit - cleanDebit));
+    const net = normalizeZero(cleanCredit - cleanDebit);
     return {
       totalCredit: cleanCredit,
       totalDebit: cleanDebit,
@@ -1159,7 +1196,7 @@ export default function OtherExpensesPage() {
       if (isCredit) {
         currentBalance = normalizeZero(currentBalance + amount);
       } else {
-        currentBalance = Math.max(0, normalizeZero(currentBalance - amount));
+        currentBalance = normalizeZero(currentBalance - amount);
       }
 
       return {
@@ -1211,7 +1248,18 @@ export default function OtherExpensesPage() {
       await updateDoc(docRef, {
         active: false,
         updatedAt: new Date().toISOString(),
+      }).catch(async (err) => {
+        if (vehicleScope !== "carrier") throw err;
       });
+
+      const carrierDocRef = doc(db, "carriersOtherExpenses", deleteTarget.id);
+      const carrierSnap = await getDoc(carrierDocRef);
+      if (carrierSnap.exists()) {
+        await updateDoc(carrierDocRef, {
+          active: false,
+          updatedAt: new Date().toISOString(),
+        });
+      }
 
       // Audit Log
       if (user?.uid) {
@@ -2129,7 +2177,7 @@ export default function OtherExpensesPage() {
                 Final Balance
               </p>
               <p className="text-2xl font-bold text-gray-900">
-                ${formatPdfAmount(netBalance)}
+                {formatPdfCurrency(netBalance)}
               </p>
             </div>
           </div>
@@ -2243,7 +2291,7 @@ export default function OtherExpensesPage() {
                   <td className="py-3 px-3.5 border-r border-gray-200"></td>
                   <td className="py-3 px-3.5 border-r border-gray-200"></td>
                   <td className="py-3 px-3.5 font-extrabold text-sm text-gray-900">
-                    ${formatPdfAmount(netBalance)}
+                    {formatPdfCurrency(netBalance)}
                   </td>
                 </tr>
               </tbody>

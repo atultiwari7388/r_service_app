@@ -217,6 +217,30 @@ interface Calculations {
 
 const GOOGLE_LIBRARIES: "places"[] = ["places"];
 
+const stripUndefinedDeep = (value: unknown): unknown => {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== "object") return value;
+  if (value instanceof Date) return value;
+  // Preserve Firestore FieldValue sentinels (serverTimestamp, deleteField) and Timestamps
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && !Array.isArray(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => stripUndefinedDeep(item))
+      .filter((item) => item !== undefined);
+  }
+  const result: Record<string, unknown> = {};
+  Object.entries(value as Record<string, unknown>).forEach(([key, val]) => {
+    const cleaned = stripUndefinedDeep(val);
+    if (cleaned !== undefined) {
+      result[key] = cleaned;
+    }
+  });
+  return result;
+};
+
 const createEmptyStop = (id: number): Stop => ({
   id,
   company: "",
@@ -886,9 +910,15 @@ function CreateNewLoadPageContent() {
   const searchParams = useSearchParams();
   const editId = searchParams.get("editId");
   const duplicateId = searchParams.get("duplicateId");
-  const { user, userData: authUserData, isLoading } = useAuth() || {
+  const {
+    user,
+    userData: authUserData,
+    effectiveOwnerId: authEffectiveOwnerId,
+    isLoading,
+  } = useAuth() || {
     user: null,
     userData: null,
+    effectiveOwnerId: "",
     isLoading: false,
   };
   const [isCancelled, setIsCancelled] = useState(false);
@@ -1707,6 +1737,8 @@ function CreateNewLoadPageContent() {
         setFormData({
           ...createInitialFormData(),
           ...data,
+          customerSearch: data.customerSearch || data.customerName || "",
+          customerName: data.customerName || data.customerSearch || "",
           status: duplicateId ? "Draft" : data.status || "Draft",
           primaryFees: primaryFee,
           targetRate: Number(data.targetRate || 0),
@@ -1844,17 +1876,31 @@ function CreateNewLoadPageContent() {
       }));
 
       const primaryFeeNum = Number(formData.primaryFees || 0);
-      const lineHaulNum = Number(formData.lineHaul || primaryFeeNum);
+      const lineHaulNum = primaryFeeNum;
       const calculatedRevenue =
-        (primaryFeeNum || lineHaulNum) +
+        primaryFeeNum +
         Number(formData.fuelSurcharge || 0) +
         Number(formData.detention || 0) +
         Number(formData.layover || 0) +
         Number(formData.tonu || 0) +
         Number(formData.accessorials || 0);
 
-      const loadPayload: Record<string, unknown> = {
+      const resolvedCarrierName =
+        carrierOptionsFinal.find((opt) => opt.value === formData.carrierId)
+          ?.label ||
+        formData.carrierId ||
+        "";
+
+      const resolvedCustomerName = (
+        formData.customerName ||
+        formData.customerSearch ||
+        ""
+      ).trim();
+
+      const rawLoadPayload: Record<string, unknown> = {
         ...formData,
+        customerSearch: formData.customerSearch || resolvedCustomerName,
+        customerName: resolvedCustomerName,
         primaryFees: primaryFeeNum,
         lineHaul: lineHaulNum,
         totalCustomerRate: calculatedRevenue,
@@ -1871,24 +1917,24 @@ function CreateNewLoadPageContent() {
       };
 
       if (!formData.driverId) {
-        loadPayload.driverAcceptanceStatus = deleteField();
-        loadPayload.driverAcceptedAt = deleteField();
-        loadPayload.driverAcceptedById = deleteField();
+        rawLoadPayload.driverAcceptanceStatus = deleteField();
+        rawLoadPayload.driverAcceptedAt = deleteField();
+        rawLoadPayload.driverAcceptedById = deleteField();
       } else if (driverChanged || !editingLoadId) {
-        loadPayload.driverAcceptanceStatus = "pending";
-        loadPayload.driverAcceptedAt = deleteField();
-        loadPayload.driverAcceptedById = deleteField();
+        rawLoadPayload.driverAcceptanceStatus = "pending";
+        rawLoadPayload.driverAcceptedAt = deleteField();
+        rawLoadPayload.driverAcceptedById = deleteField();
       }
 
-      await setDoc(
-        loadRef,
-        loadPayload,
-        { merge: true }
-      );
+      const loadPayload = stripUndefinedDeep(
+        rawLoadPayload
+      ) as Record<string, unknown>;
+
+      await setDoc(loadRef, loadPayload, { merge: true });
 
       // Audit Log
       if (user?.uid) {
-        logActivity({
+        await logActivity({
           ownerId: effectiveUserId || user.uid,
           userId: user.uid,
           action: editingLoadId ? "LOAD_UPDATE" : "LOAD_CREATE",
@@ -1896,14 +1942,16 @@ function CreateNewLoadPageContent() {
           title: editingLoadId
             ? `Updated Load #${loadPayload.loadNumber || loadRef.id}`
             : `Created Load #${loadPayload.loadNumber || loadRef.id}`,
-          description: `Status: ${statusToSave}, Carrier: ${loadPayload.carrierName || "N/A"}, Fee: $${loadPayload.carrierFee || 0}`,
+          description: `Status: ${statusToSave}, Carrier: ${
+            resolvedCarrierName || "N/A"
+          }, Fee: $${Number(formData.totalCarrierPay || 0)}`,
           targetId: loadRef.id,
           targetName: `Load #${loadPayload.loadNumber || loadRef.id}`,
           metadata: {
-            loadNumber: loadPayload.loadNumber,
+            loadNumber: String(loadPayload.loadNumber || loadRef.id),
             status: statusToSave,
-            carrierName: loadPayload.carrierName,
-            carrierFee: loadPayload.carrierFee,
+            carrierName: resolvedCarrierName,
+            carrierFee: Number(formData.totalCarrierPay || 0),
           },
           path: "/create-new-load",
         });
@@ -1949,10 +1997,19 @@ function CreateNewLoadPageContent() {
         ...prev,
         [name]: checked,
       }));
-    } else {
+    } else if (name === "customerSearch") {
       setFormData((prev) => ({
         ...prev,
-        [name]: type === "number" ? (value === "" ? 0 : Number(value)) : value,
+        customerSearch: value,
+        customerName: value,
+      }));
+    } else {
+      const nextVal =
+        type === "number" ? (value === "" ? 0 : Number(value)) : value;
+      setFormData((prev) => ({
+        ...prev,
+        [name]: nextVal,
+        ...(name === "primaryFees" ? { lineHaul: Number(nextVal || 0) } : {}),
       }));
     }
   };
@@ -2251,8 +2308,45 @@ function CreateNewLoadPageContent() {
       return;
     }
 
+    if (authUserData) {
+      const role = authUserData.role || "";
+      setUserRole(role);
+      setDispatchPermission(resolveDispatchPermission(authUserData));
+      const targetUserId = authEffectiveOwnerId || user.uid;
+      setEffectiveUserId(targetUserId);
+      setCompanyOrUserName(
+        (
+          ((authUserData as unknown as Record<string, any>)
+            ?.companyName as string) ||
+          authUserData.userName ||
+          ""
+        ).trim()
+      );
+      setIsResolvingUser(false);
+
+      if (role !== "Owner" && authUserData.createdBy) {
+        getDoc(doc(db, "Users", authUserData.createdBy))
+          .then((ownerDoc) => {
+            if (ownerDoc.exists()) {
+              const ownerData = ownerDoc.data() as {
+                companyName?: string;
+                userName?: string;
+              };
+              const ownerName = (
+                ownerData.companyName ||
+                ownerData.userName ||
+                ""
+              ).trim();
+              if (ownerName) setCompanyOrUserName(ownerName);
+            }
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+
     resolveEffectiveUserId(user.uid);
-  }, [user?.uid]);
+  }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
   useEffect(() => {
     if (!effectiveUserId) return;

@@ -46,6 +46,7 @@ import { useAuth } from "@/contexts/AuthContexts";
 import { resolveDispatchPermission } from "@/lib/teamRoles";
 import { GlobalToastError } from "@/utils/globalErrorToast";
 import { sendLoadCompletionEmail } from "@/utils/sendLoadCompletionEmail";
+import { logActivity } from "@/lib/auditLogger";
 import toast from "react-hot-toast";
 
 import { LoadData, Stop, LoadDocument } from "../../interface/loaddata";
@@ -2050,6 +2051,24 @@ export default function LoadDetailsPage() {
         status: newStatus,
         updatedAt: serverTimestamp(),
       });
+
+      if (user?.uid) {
+        await logActivity({
+          ownerId: dbLoad?.effectiveUserId || user.uid,
+          userId: user.uid,
+          action: "LOAD_STATUS_UPDATE",
+          category: "Dispatch",
+          title: `Updated Load #${dbLoad?.loadNumber || loadDocId} Status to ${newStatus}`,
+          description: `Load status changed to ${newStatus}`,
+          targetId: loadDocId,
+          targetName: `Load #${dbLoad?.loadNumber || loadDocId}`,
+          metadata: {
+            loadNumber: dbLoad?.loadNumber || loadDocId,
+            status: newStatus,
+          },
+          path: `/view-load-info/${loadDocId}`,
+        });
+      }
 
       setDbLoad((prev) => (prev ? { ...prev, status: newStatus } : prev));
       toast.success(`Load status updated to ${newStatus}`, {

@@ -100,6 +100,22 @@ export interface LogActivityParams {
   path?: string;
 }
 
+const sanitizeAuditValue = (value: unknown): unknown => {
+  if (value === undefined) return null;
+  if (value === null || typeof value !== "object") return value;
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeAuditValue(item));
+  }
+  const cleanObj: Record<string, unknown> = {};
+  Object.entries(value as Record<string, unknown>).forEach(([k, v]) => {
+    if (v !== undefined) {
+      cleanObj[k] = sanitizeAuditValue(v);
+    }
+  });
+  return cleanObj;
+};
+
 /**
  * Non-blocking, fire-and-forget activity logger.
  * Stores audit logs in Users/{ownerId}/audit_logs.
@@ -169,6 +185,10 @@ export const logActivity = async (params: LogActivityParams): Promise<void> => {
       params.path ||
       (typeof window !== "undefined" ? window.location.pathname : "");
 
+    const safeMetadata = params.metadata
+      ? (sanitizeAuditValue(params.metadata) as Record<string, any>)
+      : {};
+
     const logPayload = {
       ownerId: resolvedOwnerId,
       performedBy: {
@@ -184,7 +204,7 @@ export const logActivity = async (params: LogActivityParams): Promise<void> => {
       description: params.description || "",
       targetId: params.targetId || "",
       targetName: params.targetName || "",
-      metadata: params.metadata || {},
+      metadata: safeMetadata,
       path: currentPath,
       timestamp: serverTimestamp(),
       createdAt: serverTimestamp(),
@@ -192,11 +212,12 @@ export const logActivity = async (params: LogActivityParams): Promise<void> => {
     };
 
     // Store in Users/{resolvedOwnerId}/audit_logs
-    addDoc(collection(db, "Users", resolvedOwnerId, "audit_logs"), logPayload).catch(
-      (err) => {
-        console.warn("[AuditLogger] Background write failed:", err);
-      }
-    );
+    await addDoc(
+      collection(db, "Users", resolvedOwnerId, "audit_logs"),
+      logPayload
+    ).catch((err) => {
+      console.warn("[AuditLogger] Background write failed:", err);
+    });
   } catch (error) {
     console.warn("[AuditLogger] Error executing logActivity:", error);
   }

@@ -2145,6 +2145,29 @@ function ManageCheckScreenContent() {
         await batch.commit();
       }
 
+      if (user?.uid) {
+        await logActivity({
+          ownerId: effectiveUserId,
+          userId: user.uid,
+          action: "CHECK_UPDATE",
+          category: "Checks",
+          title: `Updated Check #${memoNumber || editingCheckId}`,
+          description: `Updated ${selectedType} check #${memoNumber || editingCheckId} for ${
+            selectedUserName || "Payee"
+          } of amount $${totalAmount}`,
+          targetId: editingCheckId,
+          targetName: `Check #${memoNumber || editingCheckId} - $${totalAmount}`,
+          metadata: {
+            checkNumber: memoNumber || "",
+            type: selectedType,
+            amount: totalAmount,
+            payee: selectedUserName || "",
+            companyName: finalCompanyName || "",
+          },
+          path: "/account/manage-check",
+        });
+      }
+
       GlobalToastSuccess("Check updated successfully!");
       handleCancelEditCheck();
       fetchChecks();
