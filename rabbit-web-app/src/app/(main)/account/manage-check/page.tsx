@@ -484,9 +484,13 @@ function ManageCheckScreenContent() {
 
   // Handle prefilled query params when redirected from Pay Invoice screen
   useEffect(() => {
-    if (!effectiveUserId) return;
+    if (!effectiveUserId || isLoading) return;
     const action = searchParams.get("action");
     if (action === "writeCheck") {
+      if (!chequePermission.add) {
+        toast.error("You do not have Cheque Add permission to write checks.");
+        return;
+      }
       const payee = searchParams.get("payee") || "";
       const rawInvoices = searchParams.get("invoices");
       const paramTotal =
@@ -1492,6 +1496,22 @@ function ManageCheckScreenContent() {
 
   const saveCheck = async () => {
     if (isSavingCheck) return;
+    if (!chequePermission.add) {
+      GlobalToastError("You do not have Cheque Add permission to create checks.");
+      return;
+    }
+
+    if (user?.uid) {
+      try {
+        const uSnap = await getDoc(doc(db, "Users", user.uid));
+        if (uSnap.exists() && !resolveChequePermission(uSnap.data()).add) {
+          GlobalToastError("Permission denied: Cheque Add permission is required.");
+          return;
+        }
+      } catch {
+        // Proceed only if fallback check above passed
+      }
+    }
 
     if (!selectedUserId) {
       GlobalToastError(
@@ -1864,6 +1884,23 @@ function ManageCheckScreenContent() {
       return item;
     });
 
+    if (!chequePermission.edit) {
+      GlobalToastError("You do not have Cheque Edit permission to update checks.");
+      return;
+    }
+
+    if (user?.uid) {
+      try {
+        const uSnap = await getDoc(doc(db, "Users", user.uid));
+        if (uSnap.exists() && !resolveChequePermission(uSnap.data()).edit) {
+          GlobalToastError("Permission denied: Cheque Edit permission is required.");
+          return;
+        }
+      } catch {
+        // Fallback already verified
+      }
+    }
+
     setIsUpdatingCheck(true);
 
     try {
@@ -2180,6 +2217,24 @@ function ManageCheckScreenContent() {
   };
 
   const handlePrint = async (check: Check) => {
+    if (!hasAnyCrudPermission(chequePermission)) {
+      GlobalToastError("You do not have Cheque permission to print checks.");
+      return;
+    }
+    if (user?.uid) {
+      try {
+        const uSnap = await getDoc(doc(db, "Users", user.uid));
+        if (
+          uSnap.exists() &&
+          !hasAnyCrudPermission(resolveChequePermission(uSnap.data()))
+        ) {
+          GlobalToastError("Permission denied: Cheque access is required to print checks.");
+          return;
+        }
+      } catch {
+        // Fallback already verified
+      }
+    }
     // Fetch address if missing
     let printCheck = { ...check };
     if (!check.address || !check.city || !check.state) {

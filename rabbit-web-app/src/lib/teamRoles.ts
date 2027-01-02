@@ -60,10 +60,27 @@ export interface CrudPermissionFlags {
 interface PermissionSource {
   role?: string | null;
   isOwner?: boolean;
+  isTeamMember?: boolean;
+  createdBy?: string | null;
   isCheque?: boolean;
   chequePermission?: Partial<CrudPermissionFlags> | null;
   isDispatch?: boolean;
   dispatchPermission?: Partial<CrudPermissionFlags> | null;
+  expensesPermission?: Partial<CrudPermissionFlags> | null;
+  isView?: boolean;
+  isEdit?: boolean;
+  isAdd?: boolean;
+}
+
+export function isTeamMemberUserData(
+  userData?: PermissionSource | null,
+  uid?: string | null
+): boolean {
+  if (!userData) return false;
+  if (userData.role === "Owner" || userData.isOwner === true) return false;
+  if (userData.isTeamMember === true) return true;
+  const createdBy = (userData.createdBy || "").trim();
+  return Boolean(createdBy && (!uid || createdBy !== uid));
 }
 
 export function resolveChequePermission(
@@ -83,6 +100,38 @@ export function resolveChequePermission(
   }
   const legacyCheque = userData.isCheque === true;
   return { view: legacyCheque, edit: legacyCheque, add: legacyCheque };
+}
+
+export function resolveExpensesPermission(
+  userData?: PermissionSource | null
+): CrudPermissionFlags {
+  if (!userData) return { view: false, edit: false, add: false };
+  if (userData.role === "Owner" || userData.isOwner === true) {
+    return { view: true, edit: true, add: true };
+  }
+  const ep = userData.expensesPermission;
+  if (ep && typeof ep === "object") {
+    return {
+      view: ep.view === true,
+      edit: ep.edit === true,
+      add: ep.add === true,
+    };
+  }
+  return { view: false, edit: false, add: false };
+}
+
+export function resolveRecordsPermission(
+  userData?: PermissionSource | null
+): CrudPermissionFlags {
+  if (!userData) return { view: false, edit: false, add: false };
+  if (userData.role === "Owner" || userData.isOwner === true) {
+    return { view: true, edit: true, add: true };
+  }
+  return {
+    view: userData.isView === true,
+    edit: userData.isEdit === true,
+    add: userData.isAdd === true,
+  };
 }
 
 export function resolveDispatchPermission(
@@ -107,4 +156,31 @@ export function resolveDispatchPermission(
 
 export function hasAnyCrudPermission(perm: CrudPermissionFlags): boolean {
   return perm.view || perm.edit || perm.add;
+}
+
+/**
+ * Pay Invoice is part of the Financial suite and requires at least one Expenses or Cheques permission.
+ */
+export function canAccessPayInvoice(
+  userData?: PermissionSource | null
+): boolean {
+  if (!userData) return false;
+  if (userData.role === "Owner" || userData.isOwner === true) return true;
+  return (
+    hasAnyCrudPermission(resolveExpensesPermission(userData)) ||
+    hasAnyCrudPermission(resolveChequePermission(userData))
+  );
+}
+
+/**
+ * Standard non-check invoice payments require Financial write access (Add or Edit on Expenses or Cheques).
+ */
+export function canSubmitStandardPayment(
+  userData?: PermissionSource | null
+): boolean {
+  if (!userData) return false;
+  if (userData.role === "Owner" || userData.isOwner === true) return true;
+  const ep = resolveExpensesPermission(userData);
+  const cp = resolveChequePermission(userData);
+  return ep.add || ep.edit || cp.add || cp.edit;
 }

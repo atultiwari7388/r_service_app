@@ -29,6 +29,10 @@ import { HashLoader } from "react-spinners";
 import { format } from "date-fns";
 import { logActivity } from "@/lib/auditLogger";
 import {
+  isTeamMemberUserData,
+  resolveRecordsPermission,
+} from "@/lib/teamRoles";
+import {
   FaFileDownload,
   FaArrowLeft,
   FaCloudUploadAlt,
@@ -150,6 +154,8 @@ export default function ImportRecordsPage() {
   >([]);
   const [effectiveUserId, setEffectiveUserId] = useState<string>("");
   const [userRole, setUserRole] = useState<string>("");
+  const [canAddRecords, setCanAddRecords] = useState<boolean>(false);
+  const [isTeamMemberUser, setIsTeamMemberUser] = useState<boolean>(false);
 
   // Map of group index (number) -> { file: File, preview: string }
   const [rowImages, setRowImages] = useState<Record<number, RowImageData>>({});
@@ -168,44 +174,62 @@ export default function ImportRecordsPage() {
     servicesList: "/records/truck_trailer_services_list.xlsx",
   };
 
-  // 1. Fetch user data and determine effectiveUserId
+  // 1. Fetch user data and determine effectiveUserId & Record Add permission
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!user?.uid) {
+      setCanAddRecords(false);
+      setIsTeamMemberUser(false);
+      setIsLoading(false);
+      return;
+    }
 
     const fetchUserData = async () => {
       try {
         const userDoc = await getDoc(doc(db, "Users", user.uid));
         if (userDoc.exists()) {
           const userData = userDoc.data();
-          setUserRole(userData.role || "");
+          const role = userData.role || "";
+          setUserRole(role);
+          const recordsPerm = resolveRecordsPermission(userData);
+          setCanAddRecords(recordsPerm.add);
+          setIsTeamMemberUser(isTeamMemberUserData(userData, user.uid));
 
-          if (userData.role === "SubOwner" && userData.createdBy) {
+          if (role !== "Owner" && userData.createdBy) {
             setEffectiveUserId(userData.createdBy);
           } else {
             setEffectiveUserId(user.uid);
           }
+
+          if (!recordsPerm.add) {
+            setIsLoading(false);
+          }
         } else {
+          setCanAddRecords(false);
           setEffectiveUserId(user.uid);
+          setIsLoading(false);
         }
       } catch (error) {
         console.error("Error fetching user data:", error);
+        setCanAddRecords(false);
+        setIsLoading(false);
       }
     };
 
     fetchUserData();
   }, [user?.uid]);
 
-  // 2. Fetch vehicles & services metadata
+  // 2. Fetch vehicles & services metadata (only when Record Add permission is granted)
   useEffect(() => {
-    if (!effectiveUserId) return;
+    if (!effectiveUserId || !canAddRecords || !user?.uid) return;
 
     const fetchData = async () => {
       try {
-        // Fetch active vehicles
+        // Fetch active vehicles (scoped to team member's assigned vehicles when non-Owner)
+        const vehiclesTargetUid = isTeamMemberUser ? user.uid : effectiveUserId;
         const vehiclesRef = collection(
           db,
           "Users",
-          effectiveUserId,
+          vehiclesTargetUid,
           "Vehicles"
         );
         const q = query(vehiclesRef, where("active", "==", true));
@@ -245,7 +269,7 @@ export default function ImportRecordsPage() {
     };
 
     fetchData();
-  }, [effectiveUserId]);
+  }, [effectiveUserId, canAddRecords, isTeamMemberUser, user?.uid]);
 
   const convertExcelDate = (excelDate: number): string => {
     // Use pure UTC calendar arithmetic so Excel serial dates never shift by local timezone
@@ -428,6 +452,11 @@ export default function ImportRecordsPage() {
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canAddRecords) {
+      toast.error("You do not have Record Add permission to import records.");
+      e.target.value = "";
+      return;
+    }
     if (!e.target.files?.[0]) return;
 
     setIsParsing(true);
@@ -896,12 +925,23 @@ export default function ImportRecordsPage() {
 
   const handleUpload = async () => {
     if (!groupedRecords.length) return;
-    if (!effectiveUserId) {
+    if (!user?.uid || !effectiveUserId) {
       toast.error("User not authenticated");
+      return;
+    }
+    if (!canAddRecords) {
+      toast.error("You do not have Record Add permission to import records.");
       return;
     }
 
     try {
+      // Enforce authorization against latest Firestore user permissions before importing
+      const freshUserSnap = await getDoc(doc(db, "Users", user.uid));
+      if (!freshUserSnap.exists() || !resolveRecordsPermission(freshUserSnap.data()).add) {
+        toast.error("Permission denied: Record Add permission is required to import records.");
+        return;
+      }
+
       setIsCheckingDuplicates(true);
       // Fetch existing records for this user to check duplicate invoice numbers
       const recordsRef = collection(
@@ -1038,6 +1078,28 @@ export default function ImportRecordsPage() {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-gray-100 fixed top-0 left-0 z-50">
         <HashLoader color="#F96176" />
+      </div>
+    );
+  }
+
+  if (!user || !canAddRecords) {
+    return (
+      <div className="min-h-[70vh] bg-gray-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-gray-200 shadow-sm p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <FaExclamationTriangle className="text-xl" />
+          </div>
+          <h2 className="text-xl font-bold text-gray-900">Access Denied</h2>
+          <p className="text-sm text-gray-600">
+            You do not have Record Add permission to import service records.
+          </p>
+          <Link
+            href="/records"
+            className="inline-flex items-center justify-center px-5 py-2.5 bg-[#F96176] text-white text-sm font-semibold rounded-xl hover:bg-[#e04f63] transition-colors"
+          >
+            Back to Records
+          </Link>
+        </div>
       </div>
     );
   }

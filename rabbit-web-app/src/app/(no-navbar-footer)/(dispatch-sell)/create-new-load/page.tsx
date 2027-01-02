@@ -2587,7 +2587,9 @@ function CreateNewLoadPageContent() {
                   onChange={handleInputChange}
                   options={customerOptionsFinal}
                   placeholder="Type to search or select customer..."
-                  createActionLabel="Add Customer"
+                  createActionLabel={
+                    dispatchPermission.add ? "Add Customer" : undefined
+                  }
                   onCreateClick={() => navigateToDispatchSettings("customers")}
                 />
                 <SearchableSelectGroup
@@ -2639,7 +2641,9 @@ function CreateNewLoadPageContent() {
                   value={formData.bookingAuthority}
                   onChange={handleInputChange}
                   options={bookingAuthorityOptionsFinal}
-                  createActionLabel="Add Booking Authority"
+                  createActionLabel={
+                    dispatchPermission.add ? "Add Booking Authority" : undefined
+                  }
                   onCreateClick={() =>
                     navigateToDispatchSettings("bookingAuthority")
                   }
@@ -2686,7 +2690,9 @@ function CreateNewLoadPageContent() {
                           value={formData.carrierId}
                           onChange={handleInputChange}
                           options={carrierOptionsFinal}
-                          createActionLabel="Add Carrier"
+                          createActionLabel={
+                            dispatchPermission.add ? "Add Carrier" : undefined
+                          }
                           onCreateClick={() =>
                             navigateToDispatchSettings("carrier")
                           }
@@ -2929,7 +2935,9 @@ function CreateNewLoadPageContent() {
                       value={formData.salesAgent}
                       onChange={handleInputChange}
                       options={salesAgentOptionsFinal}
-                      createActionLabel="Add Sales Agent"
+                      createActionLabel={
+                        dispatchPermission.add ? "Add Sales Agent" : undefined
+                      }
                       onCreateClick={() =>
                         navigateToDispatchSettings("salesAgent")
                       }
@@ -2941,7 +2949,9 @@ function CreateNewLoadPageContent() {
                       value={formData.bookingTerminalOffice}
                       onChange={handleInputChange}
                       options={officeOptionsFinal}
-                      createActionLabel="Add Booking Office"
+                      createActionLabel={
+                        dispatchPermission.add ? "Add Booking Office" : undefined
+                      }
                       onCreateClick={() =>
                         navigateToDispatchSettings("bookingOffice")
                       }
@@ -3092,7 +3102,9 @@ function CreateNewLoadPageContent() {
                               )
                             }
                             options={shipperOptionsFinal}
-                            createActionLabel="Add Shipper"
+                            createActionLabel={
+                              dispatchPermission.add ? "Add Shipper" : undefined
+                            }
                             onCreateClick={() =>
                               navigateToDispatchSettings("shippers")
                             }
@@ -3518,7 +3530,11 @@ function CreateNewLoadPageContent() {
                               )
                             }
                             options={consigneeOptionsFinal}
-                            createActionLabel="Add Consignee"
+                            createActionLabel={
+                              dispatchPermission.add
+                                ? "Add Consignee"
+                                : undefined
+                            }
                             onCreateClick={() =>
                               navigateToDispatchSettings("shippers")
                             }

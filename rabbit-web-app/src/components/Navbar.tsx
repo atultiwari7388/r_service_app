@@ -23,7 +23,10 @@ import { useRouter } from "next/navigation";
 import { HashLoader } from "react-spinners";
 import { IoMdNotificationsOutline } from "react-icons/io";
 import {
+  canAccessPayInvoice,
+  resolveChequePermission,
   resolveDispatchPermission,
+  resolveRecordsPermission,
   hasAnyCrudPermission,
 } from "@/lib/teamRoles";
 
@@ -36,6 +39,21 @@ interface UserData {
   role: string; // Add role field
   createdBy?: string; // Add createdBy field for SubOwner
   isGuest?: boolean;
+  isTeamMember?: boolean;
+  isView?: boolean;
+  isEdit?: boolean;
+  isAdd?: boolean;
+  isCheque?: boolean;
+  chequePermission?: {
+    view?: boolean;
+    edit?: boolean;
+    add?: boolean;
+  };
+  expensesPermission?: {
+    view?: boolean;
+    edit?: boolean;
+    add?: boolean;
+  };
   isDispatch?: boolean;
   dispatchPermission?: {
     view?: boolean;
@@ -322,9 +340,11 @@ export default function NavBar() {
                     <div className="pl-3 py-2 text-base font-medium text-gray-900 font-semibold">
                       Maintenance
                     </div>
-                    <MobileNavLink href="/records" onClick={toggleMenu}>
-                      ↳ Records
-                    </MobileNavLink>
+                    {resolveRecordsPermission(userData).view && (
+                      <MobileNavLink href="/records" onClick={toggleMenu}>
+                        ↳ Records
+                      </MobileNavLink>
+                    )}
                     <MobileNavLink
                       href="/account/my-vehicles"
                       onClick={toggleMenu}
@@ -356,21 +376,30 @@ export default function NavBar() {
                     </MobileNavLink>
 
                     {/* Financial */}
-                    <div className="pl-3 py-2 text-base font-medium text-gray-900 font-semibold">
-                      Financial
-                    </div>
-                    <MobileNavLink
-                      href="/account/manage-check"
-                      onClick={toggleMenu}
-                    >
-                      ↳ Write Check
-                    </MobileNavLink>
-                    <MobileNavLink
-                      href="/account/pay-invoice"
-                      onClick={toggleMenu}
-                    >
-                      ↳ Pay Invoice
-                    </MobileNavLink>
+                    {(hasAnyCrudPermission(resolveChequePermission(userData)) ||
+                      canAccessPayInvoice(userData)) && (
+                      <>
+                        <div className="pl-3 py-2 text-base font-medium text-gray-900 font-semibold">
+                          Financial
+                        </div>
+                        {hasAnyCrudPermission(resolveChequePermission(userData)) && (
+                          <MobileNavLink
+                            href="/account/manage-check"
+                            onClick={toggleMenu}
+                          >
+                            ↳ Write Check
+                          </MobileNavLink>
+                        )}
+                        {canAccessPayInvoice(userData) && (
+                          <MobileNavLink
+                            href="/account/pay-invoice"
+                            onClick={toggleMenu}
+                          >
+                            ↳ Pay Invoice
+                          </MobileNavLink>
+                        )}
+                      </>
+                    )}
 
                     {/* Settings */}
                     <div className="pl-3 py-2 text-base font-medium text-gray-900 font-semibold">

@@ -3,8 +3,17 @@
 import { useAuth } from "@/contexts/AuthContexts";
 import { db } from "@/lib/firebase";
 import {
+  canAccessPayInvoice,
+  canSubmitStandardPayment,
+  hasAnyCrudPermission,
+  isTeamMemberUserData,
+  resolveChequePermission,
+  resolveRecordsPermission,
+} from "@/lib/teamRoles";
+import {
   collection,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -123,7 +132,11 @@ function PayInvoiceContent() {
 
   const [effectiveUserId, setEffectiveUserId] = useState<string>("");
   const [currentUserName, setCurrentUserName] = useState<string>("");
+  const [profileData, setProfileData] = useState<Record<string, any> | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [assignedVehicleIds, setAssignedVehicleIds] = useState<Set<string>>(new Set());
+  const [assignedVehicleNumbers, setAssignedVehicleNumbers] = useState<Set<string>>(new Set());
+  const [isLoadingAssignedVehicles, setIsLoadingAssignedVehicles] = useState<boolean>(false);
 
   const [records, setRecords] = useState<InvoiceRecord[]>([]);
   const [paymentHistory, setPaymentHistory] = useState<PaymentLedgerItem[]>([]);
@@ -148,14 +161,49 @@ function PayInvoiceContent() {
   // Receipt Modal State
   const [viewingReceipt, setViewingReceipt] = useState<PaymentLedgerItem | null>(null);
 
+  const hasPayInvoiceAccess = canAccessPayInvoice(profileData);
+  const chequePerm = resolveChequePermission(profileData);
+  const recordsPerm = resolveRecordsPermission(profileData);
+  const canWriteCheck = chequePerm.add;
+  const canViewChecks = hasAnyCrudPermission(chequePerm);
+  const canRecordStandardPayment = canSubmitStandardPayment(profileData);
+  const isTeamMember = isTeamMemberUserData(profileData, user?.uid);
+
+  const normalizeVehNum = (val: string) =>
+    val.toLowerCase().trim().replace(/[^a-z0-9]/g, "");
+
+  const isRecordInVehicleScope = React.useCallback(
+    (rec: { vehicleId?: string; vehicleDetails?: { vehicleNumber?: string } }) => {
+      if (!isTeamMember) return true;
+      const vId = (rec.vehicleId || "").trim();
+      const vNum = (rec.vehicleDetails?.vehicleNumber || "").trim().toLowerCase();
+      const cleanNum = normalizeVehNum(vNum);
+      if (vId && assignedVehicleIds.has(vId)) return true;
+      if (vId && assignedVehicleNumbers.has(vId.toLowerCase())) return true;
+      if (vNum && assignedVehicleNumbers.has(vNum)) return true;
+      if (cleanNum && assignedVehicleNumbers.has(cleanNum)) return true;
+      return false;
+    },
+    [isTeamMember, assignedVehicleIds, assignedVehicleNumbers]
+  );
+
+  // Ensure default paymentMethod never stays on "Check" when Cheque Add is disabled
+  useEffect(() => {
+    if (!canWriteCheck && paymentMethod === "Check") {
+      setPaymentMethod("Bank Transfer");
+    }
+  }, [canWriteCheck, paymentMethod]);
+
   // 1. Authenticate and resolve effectiveUserId immediately from AuthContext (fallback to snapshot if missing)
   useEffect(() => {
     if (!user?.uid) {
+      setProfileData(null);
       setIsAuthLoading(false);
       return;
     }
 
     if (authUserData) {
+      setProfileData(authUserData as unknown as Record<string, any>);
       setCurrentUserName(
         authUserData.userName || (authUserData as any).name || "User"
       );
@@ -170,6 +218,7 @@ function PayInvoiceContent() {
       (docSnap) => {
         if (docSnap.exists()) {
           const userData = docSnap.data();
+          setProfileData(userData);
           setCurrentUserName(userData.userName || userData.name || "User");
 
           if (userData.role !== "Owner" && userData.createdBy) {
@@ -177,6 +226,8 @@ function PayInvoiceContent() {
           } else {
             setEffectiveUserId(user.uid);
           }
+        } else {
+          setProfileData(null);
         }
         setIsAuthLoading(false);
       },
@@ -189,9 +240,62 @@ function PayInvoiceContent() {
     return () => unsubscribe();
   }, [user?.uid, authUserData, authEffectiveOwnerId]);
 
-  // 2. Fetch DataServices records
+  // 1b. Listen to assigned vehicles for non-Owner team members
   useEffect(() => {
-    if (!effectiveUserId) return;
+    if (!user?.uid || !isTeamMember) {
+      setAssignedVehicleIds(new Set());
+      setAssignedVehicleNumbers(new Set());
+      setIsLoadingAssignedVehicles(false);
+      return;
+    }
+
+    setIsLoadingAssignedVehicles(true);
+    const assignedRef = collection(db, "Users", user.uid, "Vehicles");
+    const unsubscribe = onSnapshot(
+      assignedRef,
+      (snapshot) => {
+        const ids = new Set<string>();
+        const nums = new Set<string>();
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (data.active !== false) {
+            ids.add(docSnap.id.trim());
+            const vNum = (
+              data.vehicleNumber ||
+              data.vehicle_number ||
+              data.number ||
+              docSnap.id ||
+              ""
+            )
+              .toString()
+              .trim();
+            if (vNum) {
+              nums.add(vNum.toLowerCase());
+              const clean = normalizeVehNum(vNum);
+              if (clean) nums.add(clean);
+            }
+          }
+        });
+        setAssignedVehicleIds(ids);
+        setAssignedVehicleNumbers(nums);
+        setIsLoadingAssignedVehicles(false);
+      },
+      (error) => {
+        console.error("Error loading assigned vehicles:", error);
+        setIsLoadingAssignedVehicles(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [user?.uid, isTeamMember]);
+
+  // 2. Fetch DataServices records (gated by Pay Invoice access)
+  useEffect(() => {
+    if (!effectiveUserId || !hasPayInvoiceAccess) {
+      setRecords([]);
+      setIsLoadingRecords(false);
+      return;
+    }
 
     setIsLoadingRecords(true);
     const dataServicesRef = collection(db, "Users", effectiveUserId, "DataServices");
@@ -243,10 +347,15 @@ function PayInvoiceContent() {
         setRecords(items);
         setIsLoadingRecords(false);
 
-        // Pre-select record if navigated with ?recordId=...
+        // Pre-select record only if it is within the user's vehicle scope
         if (preselectedRecordId && !selectedInvoices[preselectedRecordId]) {
           const target = items.find((r) => r.id === preselectedRecordId);
-          if (target && target.paymentStatus !== "Paid" && (target.balanceAmount || 0) > 0) {
+          if (
+            target &&
+            target.paymentStatus !== "Paid" &&
+            (target.balanceAmount || 0) > 0 &&
+            (!isTeamMember || (!isLoadingAssignedVehicles && isRecordInVehicleScope(target)))
+          ) {
             setSelectedInvoices({ [target.id]: target.balanceAmount || 0 });
           }
         }
@@ -259,11 +368,14 @@ function PayInvoiceContent() {
     );
 
     return () => unsubscribe();
-  }, [effectiveUserId, preselectedRecordId]);
+  }, [effectiveUserId, preselectedRecordId, hasPayInvoiceAccess, isTeamMember, isLoadingAssignedVehicles, isRecordInVehicleScope]);
 
-  // 3. Fetch Master Payment History Ledger
+  // 3. Fetch Master Payment History Ledger (gated by Pay Invoice access)
   useEffect(() => {
-    if (!effectiveUserId || activeTab !== "history") return;
+    if (!effectiveUserId || activeTab !== "history" || !hasPayInvoiceAccess) {
+      if (!hasPayInvoiceAccess) setPaymentHistory([]);
+      return;
+    }
 
     setIsLoadingHistory(true);
     const historyRef = collection(db, "Users", effectiveUserId, "InvoicePayments");
@@ -302,27 +414,66 @@ function PayInvoiceContent() {
     );
 
     return () => unsubscribe();
-  }, [effectiveUserId, activeTab]);
+  }, [effectiveUserId, activeTab, hasPayInvoiceAccess]);
 
-  // Unique list of Vendors for dropdown filter
+  // Scope records to assigned vehicles for non-Owner team members
+  const scopedRecords = useMemo(() => {
+    if (!isTeamMember) return records;
+    if (isLoadingAssignedVehicles) return [];
+    return records.filter((rec) => isRecordInVehicleScope(rec));
+  }, [records, isTeamMember, isLoadingAssignedVehicles, isRecordInVehicleScope]);
+
+  const scopedPaymentHistory = useMemo(() => {
+    if (!isTeamMember) return paymentHistory;
+    if (isLoadingAssignedVehicles) return [];
+    return paymentHistory.filter((item) =>
+      (item.invoices || []).some((inv) => {
+        const vNum = (inv.vehicleNumber || "").trim().toLowerCase();
+        const clean = normalizeVehNum(vNum);
+        const recMatch = scopedRecords.some((r) => r.id === inv.recordId);
+        return (
+          recMatch ||
+          (vNum && assignedVehicleNumbers.has(vNum)) ||
+          (clean && assignedVehicleNumbers.has(clean))
+        );
+      })
+    );
+  }, [paymentHistory, isTeamMember, isLoadingAssignedVehicles, scopedRecords, assignedVehicleNumbers]);
+
+  // Automatically strip out-of-scope selections if assigned vehicles change
+  useEffect(() => {
+    if (!isTeamMember || isLoadingAssignedVehicles) return;
+    const allowedIds = new Set(scopedRecords.map((r) => r.id));
+    setSelectedInvoices((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.every((id) => allowedIds.has(id))) return prev;
+      const filtered: { [recordId: string]: number } = {};
+      keys.forEach((id) => {
+        if (allowedIds.has(id)) filtered[id] = prev[id];
+      });
+      return filtered;
+    });
+  }, [isTeamMember, isLoadingAssignedVehicles, scopedRecords]);
+
+  // Unique list of Vendors for dropdown filter (within authorized scope)
   const uniqueVendors = useMemo(() => {
     const set = new Set<string>();
-    records.forEach((r) => {
+    scopedRecords.forEach((r) => {
       if (r.workshopName && r.workshopName.trim()) {
         set.add(r.workshopName.trim());
       }
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [records]);
+  }, [scopedRecords]);
 
-  // KPIs
+  // KPIs (within authorized vehicle scope)
   const kpis = useMemo(() => {
     let totalOutstanding = 0;
     let partialCount = 0;
     let paidCount = 0;
     let totalPaidSum = 0;
 
-    records.forEach((r) => {
+    scopedRecords.forEach((r) => {
       const balance = r.balanceAmount ?? (Number(r.invoiceAmount) - (r.paidAmount || 0));
       const paid = r.paidAmount || 0;
       totalPaidSum += paid;
@@ -338,11 +489,11 @@ function PayInvoiceContent() {
     });
 
     return { totalOutstanding, partialCount, paidCount, totalPaidSum };
-  }, [records]);
+  }, [scopedRecords]);
 
   // Filtered Invoices according to tab, vendor, and search
   const filteredRecords = useMemo(() => {
-    return records
+    return scopedRecords
       .filter((rec) => {
         // Tab filter
         if (activeTab === "unpaid") {
@@ -395,12 +546,12 @@ function PayInvoiceContent() {
         // For paid invoices: Newest (top) to Oldest (bottom)
         return timeB - timeA;
       });
-  }, [records, activeTab, selectedVendorFilter, searchQuery]);
+  }, [scopedRecords, activeTab, selectedVendorFilter, searchQuery]);
 
-  // Calculate Active Selection Totals and Target Vendor
+  // Calculate Active Selection Totals and Target Vendor (scoped only)
   const selectedRecordsList = useMemo(() => {
-    return records.filter((r) => selectedInvoices.hasOwnProperty(r.id));
-  }, [records, selectedInvoices]);
+    return scopedRecords.filter((r) => selectedInvoices.hasOwnProperty(r.id));
+  }, [scopedRecords, selectedInvoices]);
 
   const selectedVendor = useMemo(() => {
     if (selectedRecordsList.length === 0) return null;
@@ -422,8 +573,13 @@ function PayInvoiceContent() {
     return Object.values(selectedInvoices).reduce((sum, val) => sum + (val || 0), 0);
   }, [selectedInvoices]);
 
-  // Toggle invoice selection
+  // Toggle invoice selection (reject unassigned vehicles)
   const handleToggleInvoice = (rec: InvoiceRecord) => {
+    if (!isRecordInVehicleScope(rec)) {
+      toast.error("You are not assigned to this vehicle.");
+      return;
+    }
+
     if (selectedInvoices.hasOwnProperty(rec.id)) {
       const next = { ...selectedInvoices };
       delete next[rec.id];
@@ -495,10 +651,93 @@ function PayInvoiceContent() {
     setSelectedInvoices({});
   };
 
+  // Verify fresh user permissions and vehicle assignments directly from Firestore before mutations
+  const verifyFreshPayInvoiceScope = async () => {
+    if (!user?.uid) {
+      throw new Error("Please log in to continue.");
+    }
+    const uSnap = await getDoc(doc(db, "Users", user.uid));
+    if (!uSnap.exists()) {
+      throw new Error("User profile not found.");
+    }
+    const freshData = uSnap.data();
+    const freshAccess = canAccessPayInvoice(freshData);
+    const freshCheque = resolveChequePermission(freshData);
+    const freshStandardPay = canSubmitStandardPayment(freshData);
+    const freshIsMember = isTeamMemberUserData(freshData, user.uid);
+
+    const freshVehIds = new Set<string>();
+    const freshVehNums = new Set<string>();
+    if (freshIsMember) {
+      const vSnap = await getDocs(collection(db, "Users", user.uid, "Vehicles"));
+      vSnap.forEach((d) => {
+        const vd = d.data();
+        if (vd.active !== false) {
+          freshVehIds.add(d.id.trim());
+          const vNum = (
+            vd.vehicleNumber ||
+            vd.vehicle_number ||
+            vd.number ||
+            d.id ||
+            ""
+          )
+            .toString()
+            .trim();
+          if (vNum) {
+            freshVehNums.add(vNum.toLowerCase());
+            const clean = normalizeVehNum(vNum);
+            if (clean) freshVehNums.add(clean);
+          }
+        }
+      });
+    }
+
+    const isAllowedVehicle = (rec: InvoiceRecord) => {
+      if (!freshIsMember) return true;
+      const vId = (rec.vehicleId || "").trim();
+      const vNum = (rec.vehicleDetails?.vehicleNumber || "").trim().toLowerCase();
+      const clean = normalizeVehNum(vNum);
+      return (
+        (Boolean(vId) &&
+          (freshVehIds.has(vId) || freshVehNums.has(vId.toLowerCase()))) ||
+        (Boolean(vNum) && freshVehNums.has(vNum)) ||
+        (Boolean(clean) && freshVehNums.has(clean))
+      );
+    };
+
+    return {
+      freshAccess,
+      freshCheque,
+      freshStandardPay,
+      isAllowedVehicle,
+    };
+  };
+
   // Handle Redirect to Write Check screen with pre-filled documents
-  const handleRedirectToWriteCheck = () => {
+  const handleRedirectToWriteCheck = async () => {
+    if (!canWriteCheck) {
+      toast.error("You do not have Cheque Add permission to write checks.");
+      return;
+    }
+
     if (selectedRecordsList.length === 0) {
       toast.error("Please select at least one invoice to write a check");
+      return;
+    }
+
+    try {
+      const { freshAccess, freshCheque, isAllowedVehicle } =
+        await verifyFreshPayInvoiceScope();
+      if (!freshAccess || !freshCheque.add) {
+        toast.error("You do not have Cheque Add permission to write checks.");
+        return;
+      }
+      if (selectedRecordsList.some((rec) => !isAllowedVehicle(rec))) {
+        toast.error("One or more selected invoices belong to an unassigned vehicle.");
+        return;
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Permission check failed.");
       return;
     }
 
@@ -522,6 +761,16 @@ function PayInvoiceContent() {
 
   // Process and record standard Payment (Credit Card, Debit Card, Bank Transfer, Cash, Zelle, Other)
   const handleProcessPayment = async () => {
+    if (!canRecordStandardPayment) {
+      toast.error("You do not have permission to record invoice payments.");
+      return;
+    }
+
+    if (paymentMethod === "Check" && !canWriteCheck) {
+      toast.error("You do not have Cheque Add permission.");
+      return;
+    }
+
     if (selectedRecordsList.length === 0) {
       toast.error("Please select at least one invoice to pay");
       return;
@@ -534,6 +783,21 @@ function PayInvoiceContent() {
 
     setIsSubmitting(true);
     try {
+      const { freshAccess, freshStandardPay, isAllowedVehicle } =
+        await verifyFreshPayInvoiceScope();
+      if (!freshAccess || !freshStandardPay) {
+        toast.error("Permission denied: financial Add/Edit permission is required.");
+        setShowConfirmModal(false);
+        setIsSubmitting(false);
+        return;
+      }
+      if (selectedRecordsList.some((rec) => !isAllowedVehicle(rec))) {
+        toast.error("Rejected: one or more selected invoices are outside your assigned vehicles.");
+        setShowConfirmModal(false);
+        setIsSubmitting(false);
+        return;
+      }
+
       const batch = writeBatch(db);
       const paymentId = `PAY-${Date.now().toString().slice(-6)}`;
       const nowIso = new Date().toISOString();
@@ -651,10 +915,32 @@ function PayInvoiceContent() {
     }
   };
 
-  if (isAuthLoading) {
+  if (isAuthLoading || (hasPayInvoiceAccess && isTeamMember && isLoadingAssignedVehicles)) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-[#F96176]"></div>
+      </div>
+    );
+  }
+
+  if (!user || !hasPayInvoiceAccess) {
+    return (
+      <div className="min-h-[70vh] bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-gray-200 shadow-sm p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <FiAlertCircle className="text-2xl" />
+          </div>
+          <h2 className="text-xl font-bold text-gray-900">Access Denied</h2>
+          <p className="text-sm text-gray-600">
+            You do not have Financial (Expenses or Cheques) permission to access Pay Invoices.
+          </p>
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center px-5 py-2.5 bg-[#F96176] text-white text-sm font-semibold rounded-xl hover:bg-[#e04f63] transition-colors"
+          >
+            Back to Dashboard
+          </Link>
+        </div>
       </div>
     );
   }
@@ -679,20 +965,24 @@ function PayInvoiceContent() {
           </div>
 
           <div className="flex items-center gap-3">
-            <Link
-              href="/account/manage-check"
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-200 text-gray-700 font-medium rounded-xl hover:bg-gray-50 hover:border-gray-300 transition-all text-sm shadow-sm"
-            >
-              <FiCheckCircle className="text-emerald-500" />
-              Manage Checks
-            </Link>
-            <Link
-              href="/records"
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-gray-900 text-white font-medium rounded-xl hover:bg-black transition-all text-sm shadow-sm"
-            >
-              <FiList />
-              View All Records
-            </Link>
+            {canViewChecks && (
+              <Link
+                href="/account/manage-check"
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-200 text-gray-700 font-medium rounded-xl hover:bg-gray-50 hover:border-gray-300 transition-all text-sm shadow-sm"
+              >
+                <FiCheckCircle className="text-emerald-500" />
+                Manage Checks
+              </Link>
+            )}
+            {recordsPerm.view && (
+              <Link
+                href="/records"
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-gray-900 text-white font-medium rounded-xl hover:bg-black transition-all text-sm shadow-sm"
+              >
+                <FiList />
+                View All Records
+              </Link>
+            )}
           </div>
         </div>
 
@@ -775,7 +1065,7 @@ function PayInvoiceContent() {
                 activeTab === "unpaid" ? "bg-[#F96176]/10 text-[#F96176]" : "bg-gray-100 text-gray-600"
               }`}
             >
-              {records.filter((r) => r.paymentStatus !== "Paid" && (r.balanceAmount || 0) > 0).length}
+              {scopedRecords.filter((r) => r.paymentStatus !== "Paid" && (r.balanceAmount || 0) > 0).length}
             </span>
           </button>
 
@@ -797,7 +1087,7 @@ function PayInvoiceContent() {
                 activeTab === "paid" ? "bg-[#F96176]/10 text-[#F96176]" : "bg-gray-100 text-gray-600"
               }`}
             >
-              {records.filter((r) => r.paymentStatus === "Paid" || (r.balanceAmount || 0) <= 0).length}
+              {scopedRecords.filter((r) => r.paymentStatus === "Paid" || (r.balanceAmount || 0) <= 0).length}
             </span>
           </button>
 
@@ -834,7 +1124,7 @@ function PayInvoiceContent() {
               <div className="py-12 flex justify-center items-center">
                 <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-[#F96176]"></div>
               </div>
-            ) : paymentHistory.length === 0 ? (
+            ) : scopedPaymentHistory.length === 0 ? (
               <div className="py-16 text-center text-gray-500 space-y-2">
                 <FiClock className="mx-auto text-4xl text-gray-300" />
                 <p className="text-base font-medium">No payment history recorded yet</p>
@@ -855,7 +1145,7 @@ function PayInvoiceContent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {paymentHistory.map((item) => {
+                    {scopedPaymentHistory.map((item) => {
                       const dateDisplay =
                         item.createdAt &&
                         typeof item.createdAt === "object" &&
@@ -1252,20 +1542,26 @@ function PayInvoiceContent() {
                       <select
                         value={paymentMethod}
                         onChange={(e) => setPaymentMethod(e.target.value as PaymentMethodType)}
-                        className="w-full p-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#F96176] focus:bg-white font-medium text-gray-800 transition cursor-pointer"
+                        disabled={!canRecordStandardPayment && !canWriteCheck}
+                        className="w-full p-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#F96176] focus:bg-white font-medium text-gray-800 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         <option value="Credit Card">Credit Card</option>
                         <option value="Debit Card">Debit Card</option>
-                        <option value="Check">Check</option>
+                        {canWriteCheck && <option value="Check">Check</option>}
                         <option value="Bank Transfer">Bank Transfer</option>
                         <option value="Cash">Cash</option>
                         <option value="Zelle">Zelle</option>
                         <option value="Other">Other</option>
                       </select>
+                      {!canWriteCheck && (
+                        <p className="text-[11px] text-amber-700 mt-1">
+                          Write Check is disabled because Cheque Add permission is turned off.
+                        </p>
+                      )}
                     </div>
 
                     {/* Conditional Fields based on Payment Method */}
-                    {paymentMethod === "Check" ? (
+                    {paymentMethod === "Check" && canWriteCheck ? (
                       <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-200 space-y-3">
                         <div className="flex items-start gap-2.5">
                           <FiCheckCircle className="text-emerald-600 text-lg mt-0.5 shrink-0" />
@@ -1287,6 +1583,10 @@ function PayInvoiceContent() {
                           Proceed to Write Check
                           <FiArrowRight />
                         </button>
+                      </div>
+                    ) : !canRecordStandardPayment ? (
+                      <div className="p-4 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-800 font-medium">
+                        Read-only view: Financial Add or Edit permission is required to record invoice payments.
                       </div>
                     ) : (
                       <div className="space-y-3">

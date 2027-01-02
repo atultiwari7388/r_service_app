@@ -33,8 +33,10 @@ import { useAuth } from "@/contexts/AuthContexts";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { isAllowedAdminEmail } from "@/lib/adminConfig";
 import {
+  canAccessPayInvoice,
   resolveChequePermission,
   resolveDispatchPermission,
+  resolveExpensesPermission,
   hasAnyCrudPermission,
 } from "@/lib/teamRoles";
 import { cn } from "@/lib/utils";
@@ -203,7 +205,9 @@ export default function AppSidebar() {
   const isOwnerRole =
     userData?.role === "Owner" || userData?.role === "owner";
   const chequePerm = resolveChequePermission(userData);
+  const expensesPerm = resolveExpensesPermission(userData);
   const dispatchPerm = resolveDispatchPermission(userData);
+  const hasPayInvoiceAccess = canAccessPayInvoice(userData);
 
   const guestSections: NavSection[] = [
     {
@@ -318,7 +322,7 @@ export default function AppSidebar() {
           icon: <DollarSign size={17} />,
           visible:
             isOwnerRole ||
-            userData?.expensesPermission?.view === true,
+            hasAnyCrudPermission(expensesPerm),
         },
         {
           label: "Write Check",
@@ -330,6 +334,7 @@ export default function AppSidebar() {
           label: "Pay Invoice",
           href: "/account/pay-invoice",
           icon: <CreditCard size={17} />,
+          visible: hasPayInvoiceAccess,
         },
       ],
     },
@@ -358,6 +363,7 @@ export default function AppSidebar() {
           label: "Dispatch Settings",
           href: "/dispatch-settings",
           icon: <Settings size={17} />,
+          visible: hasAnyCrudPermission(dispatchPerm),
         },
         {
           label: "Membership Plan",

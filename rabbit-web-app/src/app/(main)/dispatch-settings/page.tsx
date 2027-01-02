@@ -39,6 +39,11 @@ import {
 import toast from "react-hot-toast";
 import { GlobalToastError } from "@/utils/globalErrorToast";
 import { logActivity } from "@/lib/auditLogger";
+import {
+  CrudPermissionFlags,
+  hasAnyCrudPermission,
+  resolveDispatchPermission,
+} from "@/lib/teamRoles";
 
 type TabId =
   | "shippers"
@@ -783,6 +788,12 @@ export default function SettingPage() {
   const [formData, setFormData] = useState<Record<string, string>>({});
   const [effectiveUserId, setEffectiveUserId] = useState("");
   const [userRole, setUserRole] = useState("");
+  const [dispatchPermission, setDispatchPermission] =
+    useState<CrudPermissionFlags>({
+      view: false,
+      edit: false,
+      add: false,
+    });
   const [isResolvingUser, setIsResolvingUser] = useState(true);
   const [isFetching, setIsFetching] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -848,24 +859,34 @@ export default function SettingPage() {
         const userData = userDoc.data() as {
           role?: string;
           createdBy?: string;
+          isOwner?: boolean;
+          isDispatch?: boolean;
+          dispatchPermission?: Partial<CrudPermissionFlags>;
         };
 
-        setUserRole(userData.role || "");
-        if (userData.role === "SubOwner" && userData.createdBy) {
+        const role = userData.role || "";
+        setUserRole(role);
+        setDispatchPermission(resolveDispatchPermission(userData));
+
+        if (role !== "Owner" && userData.createdBy) {
           setEffectiveUserId(userData.createdBy);
         } else {
           setEffectiveUserId(userId);
         }
       } else {
+        setDispatchPermission({ view: false, edit: false, add: false });
         setEffectiveUserId(userId);
       }
     } catch (error) {
       GlobalToastError(error);
+      setDispatchPermission({ view: false, edit: false, add: false });
       setEffectiveUserId(userId);
     } finally {
       setIsResolvingUser(false);
     }
   };
+
+  const hasDispatchSettingsAccess = hasAnyCrudPermission(dispatchPermission);
 
   const fetchEntities = useCallback(
     async (targetPage = 1) => {
@@ -963,12 +984,22 @@ export default function SettingPage() {
   }, [activeTab]);
 
   useEffect(() => {
-    if (effectiveUserId) {
+    if (effectiveUserId && hasDispatchSettingsAccess) {
       fetchEntities(1);
+    } else if (!hasDispatchSettingsAccess) {
+      setEntities([]);
     }
-  }, [effectiveUserId, activeTab, fetchEntities]);
+  }, [effectiveUserId, activeTab, fetchEntities, hasDispatchSettingsAccess]);
 
   const openModal = (item: SettingsEntity | null = null) => {
+    if (item && !dispatchPermission.edit) {
+      toast.error("You do not have Dispatch Edit permission.");
+      return;
+    }
+    if (!item && !dispatchPermission.add) {
+      toast.error("You do not have Dispatch Add permission.");
+      return;
+    }
     setEditingItem(item);
     setFormData(buildFormData(item));
     setIsModalOpen(true);
@@ -1034,6 +1065,10 @@ export default function SettingPage() {
   };
 
   const openImportModal = () => {
+    if (!dispatchPermission.add) {
+      toast.error("You do not have Dispatch Add permission to import records.");
+      return;
+    }
     setIsImportModalOpen(true);
     setImportFile(null);
     setImportPreviewRows([]);
@@ -1094,6 +1129,22 @@ export default function SettingPage() {
   const handleBatchImportSubmit = async () => {
     if (!user?.uid || !effectiveUserId) {
       toast.error("Please log in to import data.");
+      return;
+    }
+
+    if (!dispatchPermission.add) {
+      toast.error("Permission denied: Dispatch Add permission is required.");
+      return;
+    }
+
+    try {
+      const uSnap = await getDoc(doc(db, "Users", user.uid));
+      if (!uSnap.exists() || !resolveDispatchPermission(uSnap.data()).add) {
+        toast.error("Permission denied: Dispatch Add permission is required.");
+        return;
+      }
+    } catch {
+      toast.error("Failed to verify permissions.");
       return;
     }
 
@@ -1158,9 +1209,28 @@ export default function SettingPage() {
       return;
     }
 
+    const requiresEdit = Boolean(editingItem);
+    if (requiresEdit ? !dispatchPermission.edit : !dispatchPermission.add) {
+      toast.error(
+        `Permission denied: Dispatch ${requiresEdit ? "Edit" : "Add"} permission is required.`
+      );
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
+      const uSnap = await getDoc(doc(db, "Users", user.uid));
+      const freshPerm = resolveDispatchPermission(
+        uSnap.exists() ? uSnap.data() : null
+      );
+      if (requiresEdit ? !freshPerm.edit : !freshPerm.add) {
+        toast.error(
+          `Permission denied: Dispatch ${requiresEdit ? "Edit" : "Add"} permission is required.`
+        );
+        setIsSubmitting(false);
+        return;
+      }
       const currentCollectionRef = collection(db, currentTab.collectionName);
       const trimmedValues = formFields.reduce<Record<string, string>>(
         (acc, field) => {
@@ -1226,7 +1296,12 @@ export default function SettingPage() {
   };
 
   const deleteItem = async (item: SettingsEntity) => {
-    if (!effectiveUserId) {
+    if (!user?.uid || !effectiveUserId) {
+      return;
+    }
+
+    if (!dispatchPermission.edit) {
+      toast.error("Permission denied: Dispatch Edit permission is required.");
       return;
     }
 
@@ -1239,6 +1314,11 @@ export default function SettingPage() {
     }
 
     try {
+      const uSnap = await getDoc(doc(db, "Users", user.uid));
+      if (!uSnap.exists() || !resolveDispatchPermission(uSnap.data()).edit) {
+        toast.error("Permission denied: Dispatch Edit permission is required.");
+        return;
+      }
       const currentCollectionRef = collection(db, currentTab.collectionName);
       await deleteDoc(doc(currentCollectionRef, item.id));
 
@@ -1304,19 +1384,24 @@ export default function SettingPage() {
         Create your first {currentTab.label.toLowerCase()} record and it will be
         stored in Firebase for this user.
       </p>
-      <button
-        type="button"
-        onClick={() => openModal()}
-        className="inline-flex items-center px-6 py-3 bg-gradient-to-r from-[#F96176] to-[#e8506a] text-white rounded-2xl shadow-lg hover:shadow-xl hover:from-[#F96176]/90 transition-all font-medium"
-      >
-        <FaPlus className="mr-2 w-5 h-5" />
-        {currentTab.buttonText}
-      </button>
+      {dispatchPermission.add && (
+        <button
+          type="button"
+          onClick={() => openModal()}
+          className="inline-flex items-center px-6 py-3 bg-gradient-to-r from-[#F96176] to-[#e8506a] text-white rounded-2xl shadow-lg hover:shadow-xl hover:from-[#F96176]/90 transition-all font-medium"
+        >
+          <FaPlus className="mr-2 w-5 h-5" />
+          {currentTab.buttonText}
+        </button>
+      )}
     </div>
   );
 
   const ActionMenu = ({ item }: { item: SettingsEntity }) => {
     const [isOpen, setIsOpen] = useState(false);
+    if (!dispatchPermission.edit) {
+      return null;
+    }
 
     return (
       <div className="relative inline-block text-left">
@@ -1383,6 +1468,22 @@ export default function SettingPage() {
     );
   }
 
+  if (!hasDispatchSettingsAccess) {
+    return (
+      <div className="min-h-[70vh] bg-gray-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-gray-200 shadow-sm p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <FaExclamationCircle className="text-2xl" />
+          </div>
+          <h2 className="text-xl font-bold text-gray-900">Access Denied</h2>
+          <p className="text-sm text-gray-600">
+            You do not have Dispatch permission to access Dispatch Settings.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50">
       {/* ─── FULL WIDTH CONTAINER ─── */}
@@ -1436,24 +1537,27 @@ export default function SettingPage() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                {["shippers", "carrier", "customers"].includes(activeTab) && (
+                {dispatchPermission.add &&
+                  ["shippers", "carrier", "customers"].includes(activeTab) && (
+                    <button
+                      type="button"
+                      onClick={openImportModal}
+                      className="self-start lg:self-center w-full sm:w-auto inline-flex items-center justify-center px-6 py-3.5 bg-[#58BB87] hover:bg-[#4aa975] text-white font-medium rounded-2xl shadow-lg transition-all"
+                    >
+                      <FaFileUpload className="mr-2.5 w-4 h-4" />
+                      Import {currentTab.label}
+                    </button>
+                  )}
+                {dispatchPermission.add && (
                   <button
                     type="button"
-                    onClick={openImportModal}
-                    className="self-start lg:self-center w-full sm:w-auto inline-flex items-center justify-center px-6 py-3.5 bg-[#58BB87] hover:bg-[#4aa975] text-white font-medium rounded-2xl shadow-lg transition-all"
+                    onClick={() => openModal()}
+                    className="self-start lg:self-center w-full sm:w-auto inline-flex items-center justify-center px-8 py-3.5 bg-[#F96176] hover:bg-[#F96176]/90 text-white font-medium rounded-2xl shadow-lg transition-all"
                   >
-                    <FaFileUpload className="mr-2.5 w-4 h-4" />
-                    Import {currentTab.label}
+                    <FaPlus className="mr-3 w-5 h-5" />
+                    {currentTab.buttonText}
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => openModal()}
-                  className="self-start lg:self-center w-full sm:w-auto inline-flex items-center justify-center px-8 py-3.5 bg-[#F96176] hover:bg-[#F96176]/90 text-white font-medium rounded-2xl shadow-lg transition-all"
-                >
-                  <FaPlus className="mr-3 w-5 h-5" />
-                  {currentTab.buttonText}
-                </button>
               </div>
             </div>
 

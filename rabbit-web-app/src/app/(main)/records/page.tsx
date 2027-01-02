@@ -90,6 +90,7 @@ import AiRecordUploadModal, {
   type AiReviewedRecordDraft,
 } from "@/components/records/AiRecordUploadModal";
 import { logActivity } from "@/lib/auditLogger";
+import { canAccessPayInvoice, resolveRecordsPermission } from "@/lib/teamRoles";
 import { utils, writeFile } from "xlsx";
 import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
@@ -1369,6 +1370,7 @@ export default function RecordsPage() {
   const canViewRecords = isOwnerAccount || userData?.isView === true;
   const canAddRecords = isOwnerAccount || userData?.isAdd === true;
   const canEditRecords = isOwnerAccount || userData?.isEdit === true;
+  const canPayInvoice = canAccessPayInvoice(userData as any);
 
   const canViewOtherExpenses =
     isOwnerAccount || (userData as any)?.expensesPermission?.view === true;
@@ -4000,6 +4002,24 @@ export default function RecordsPage() {
     const hasCustomService = trimmedCustomService.length > 0;
     const isEditMode = Boolean(editRecordId);
 
+    if (isEditMode ? !canEditRecords : !canAddRecords) {
+      throw new Error(
+        `Permission denied: Record ${isEditMode ? "Edit" : "Add"} permission is required.`
+      );
+    }
+
+    if (user?.uid) {
+      const freshUserSnap = await getDoc(doc(db, "Users", user.uid));
+      const freshPerm = resolveRecordsPermission(
+        freshUserSnap.exists() ? freshUserSnap.data() : null
+      );
+      if (isEditMode ? !freshPerm.edit : !freshPerm.add) {
+        throw new Error(
+          `Permission denied: Record ${isEditMode ? "Edit" : "Add"} permission is required.`
+        );
+      }
+    }
+
     const primaryImageUrl =
       uploadedDocsList.length > 0
         ? uploadedDocsList[0].imageUrl
@@ -4876,17 +4896,17 @@ export default function RecordsPage() {
 
       setShowAddRecords(true);
     },
-    [vehicles, services, canEditRecords, openPermissionModal]
+    [vehicles, services, canAddRecords, openPermissionModal]
   );
 
   const handleDuplicateRecord = useCallback(
     (record: ServiceRecord) => {
       if (!record) return;
 
-      if (!canEditRecords) {
+      if (!canAddRecords) {
         openPermissionModal(
           "duplicate records",
-          "You do not have permission to duplicate records. Duplicating records requires edit permission. Please contact your administrator or company owner to request edit access."
+          "You do not have permission to duplicate records. Duplicating records requires add permission. Please contact your administrator or company owner to request add access."
         );
         return;
       }
@@ -5077,7 +5097,7 @@ export default function RecordsPage() {
         "Record details loaded! Modify fields and save as new record."
       );
     },
-    [vehicles, services, canEditRecords, openPermissionModal]
+    [vehicles, services, canAddRecords, openPermissionModal]
   );
 
   const formatDateToMMDDYYYY = (date: Date | string): string => {
@@ -5736,7 +5756,7 @@ export default function RecordsPage() {
                   Unpaid
                 </span> */
               null}
-              {record.paymentStatus !== "Paid" && (
+              {record.paymentStatus !== "Paid" && canPayInvoice && (
                 <Link
                   href={`/account/pay-invoice?recordId=${record.id}`}
                   className="relative inline-flex items-center justify-center px-3.5 py-1 rounded-full text-xs font-bold text-white bg-gradient-to-r from-[#F96176] to-[#e03b52] shadow-[0_0_10px_rgba(249,97,118,0.5)] hover:shadow-[0_0_16px_rgba(249,97,118,0.85)] hover:scale-105 active:scale-95 transition-all duration-200 font-sans tracking-wide"
@@ -5853,38 +5873,24 @@ export default function RecordsPage() {
           const record = row.original;
           return (
             <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <button
-                onClick={() => {
-                  if (!canEditRecords) {
-                    openPermissionModal(
-                      "edit records",
-                      "You do not have permission to edit records. Please contact your company administrator or owner to request edit access."
-                    );
-                    return;
-                  }
-                  handleEditRecord(record);
-                }}
-                className="bg-[#58BB87] text-white px-2.5 py-1 text-xs rounded flex items-center gap-1 hover:bg-[#48a374] transition cursor-pointer"
-              >
-                Edit
-              </button>
+              {canEditRecords && (
+                <button
+                  onClick={() => handleEditRecord(record)}
+                  className="bg-[#58BB87] text-white px-2.5 py-1 text-xs rounded flex items-center gap-1 hover:bg-[#48a374] transition cursor-pointer"
+                >
+                  Edit
+                </button>
+              )}
 
-              <button
-                onClick={() => {
-                  if (!canEditRecords) {
-                    openPermissionModal(
-                      "duplicate records",
-                      "You do not have permission to duplicate records. Duplicating records requires edit permission. Please contact your company administrator or owner to request edit access."
-                    );
-                    return;
-                  }
-                  handleDuplicateRecord(record);
-                }}
-                className="bg-[#8B5CF6] text-white px-2.5 py-1 text-xs rounded flex items-center gap-1 hover:bg-[#7C3AED] transition shadow-xs cursor-pointer"
-                title="Duplicate record to create a new one"
-              >
-                <FaCopy className="text-[11px]" /> Duplicate
-              </button>
+              {canAddRecords && (
+                <button
+                  onClick={() => handleDuplicateRecord(record)}
+                  className="bg-[#8B5CF6] text-white px-2.5 py-1 text-xs rounded flex items-center gap-1 hover:bg-[#7C3AED] transition shadow-xs cursor-pointer"
+                  title="Duplicate record to create a new one"
+                >
+                  <FaCopy className="text-[11px]" /> Duplicate
+                </button>
+              )}
 
               <Link
                 href={`/records/${record.id}`}
@@ -5918,7 +5924,9 @@ export default function RecordsPage() {
       },
     ],
     [
+      canAddRecords,
       canEditRecords,
+      canPayInvoice,
       handleDuplicateRecord,
       handleEditRecord,
       downloadSingleRecord,
@@ -6065,40 +6073,44 @@ export default function RecordsPage() {
           <div className="h-6 w-px bg-gray-200 hidden sm:block mx-1" />
 
           {/** Add Record */}
-          <button
-            onClick={handleOpenAddRecord}
-            className="bg-[#F96176] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#e14a60] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap"
-          >
-            <IoMdAdd className="text-base" /> Add Record
-          </button>
+          {canAddRecords && (
+            <button
+              onClick={handleOpenAddRecord}
+              className="bg-[#F96176] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#e14a60] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap"
+            >
+              <IoMdAdd className="text-base" /> Add Record
+            </button>
+          )}
 
           {/** Add mile */}
-          <button
-            onClick={() => {
-              if (!(canViewRecords || canAddRecords)) {
-                toast.error("You don't have permission to add miles/hours.");
-                return;
-              }
-              setTodayMiles("");
-              setShowLowerMileageConfirm(false);
-              setLowerMileageInfo(null);
-              if (quickVehicleFilter !== "all") {
-                const matched = selectableVehicles.find(
-                  (v) =>
-                    v.id === quickVehicleFilter ||
-                    (v.vehicleNumber || "").toLowerCase().trim() ===
-                      quickVehicleFilter.toLowerCase().trim()
-                );
-                if (matched) {
-                  handleVehicleSelect(matched.id);
+          {(canAddRecords || canEditRecords) && (
+            <button
+              onClick={() => {
+                if (!(canAddRecords || canEditRecords)) {
+                  toast.error("You don't have permission to add miles/hours.");
+                  return;
                 }
-              }
-              setShowAddMiles(true);
-            }}
-            className="bg-[#8B5CF6] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#7C3AED] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap"
-          >
-            <IoMdAdd className="text-base" /> Update Miles/Hours
-          </button>
+                setTodayMiles("");
+                setShowLowerMileageConfirm(false);
+                setLowerMileageInfo(null);
+                if (quickVehicleFilter !== "all") {
+                  const matched = selectableVehicles.find(
+                    (v) =>
+                      v.id === quickVehicleFilter ||
+                      (v.vehicleNumber || "").toLowerCase().trim() ===
+                        quickVehicleFilter.toLowerCase().trim()
+                  );
+                  if (matched) {
+                    handleVehicleSelect(matched.id);
+                  }
+                }
+                setShowAddMiles(true);
+              }}
+              className="bg-[#8B5CF6] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#7C3AED] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap"
+            >
+              <IoMdAdd className="text-base" /> Update Miles/Hours
+            </button>
+          )}
 
           {/** Search Functionality */}
           <button
@@ -6118,11 +6130,13 @@ export default function RecordsPage() {
           */}
 
           {/** Import Record Excel */}
-          <Link href="/import-record" passHref>
-            <button className="bg-[#10B981] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#059669] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap">
-              <FaFileImport className="text-xs" /> Import Excel
-            </button>
-          </Link>
+          {canAddRecords && (
+            <Link href="/import-record" passHref>
+              <button className="bg-[#10B981] text-white px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg flex items-center gap-1.5 hover:bg-[#059669] transition shadow-xs cursor-pointer active:scale-95 whitespace-nowrap">
+                <FaFileImport className="text-xs" /> Import Excel
+              </button>
+            </Link>
+          )}
 
           {/** Download All Records */}
           <button
