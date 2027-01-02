@@ -5315,14 +5315,31 @@ export default function RecordsPage() {
   };
 
   const handleBulkSaveAiRecords = async (
-    selectedDrafts: AiReviewedRecordDraft[]
-  ) => {
+    selectedDrafts: AiReviewedRecordDraft[],
+    options?: { isAutoSave?: boolean }
+  ): Promise<{ savedIds: string[]; failedNames: string[] }> => {
     if (!effectiveUserId || isAiBulkSaving || selectedDrafts.length === 0) {
-      return;
+      return { savedIds: [], failedNames: [] };
     }
 
+    if (!canAddRecords) {
+      toast.error("You don't have permission to add records.");
+      return {
+        savedIds: [],
+        failedNames: selectedDrafts.map((d) => d.file.name),
+      };
+    }
+
+    const isAutoSave = options?.isAutoSave === true;
     setIsAiBulkSaving(true);
-    setAiBulkSaveProgress(`Preparing ${selectedDrafts.length} record(s)...`);
+    setAiBulkSaveProgress(
+      isAutoSave
+        ? `Auto-saving ${selectedDrafts.length} complete record(s)...`
+        : `Preparing ${selectedDrafts.length} record(s)...`
+    );
+
+    const savedIds: string[] = [];
+    const failedNames: string[] = [];
 
     try {
       // Pre-fetch team context & workshop deduplication set once per batch
@@ -5355,13 +5372,12 @@ export default function RecordsPage() {
         workshopList.map((w) => w.toLowerCase().trim()).filter(Boolean)
       );
 
-      let savedCount = 0;
-      const failedNames: string[] = [];
-
       for (let i = 0; i < selectedDrafts.length; i++) {
         const draft = selectedDrafts[i];
         setAiBulkSaveProgress(
-          `Uploading & saving ${i + 1} of ${selectedDrafts.length}...`
+          isAutoSave
+            ? `Auto-saving ${i + 1} of ${selectedDrafts.length}...`
+            : `Uploading & saving ${i + 1} of ${selectedDrafts.length}...`
         );
 
         try {
@@ -5418,27 +5434,35 @@ export default function RecordsPage() {
             knownWorkshops,
           });
 
-          savedCount++;
+          savedIds.push(draft.id);
         } catch (itemErr) {
           console.error(`Failed saving AI draft (${draft.file.name}):`, itemErr);
           failedNames.push(draft.file.name);
         }
       }
 
-      if (savedCount > 0 && failedNames.length === 0) {
+      if (savedIds.length > 0 && failedNames.length === 0) {
         toast.success(
-          savedCount === 1
+          isAutoSave
+            ? `${savedIds.length} complete ${
+                savedIds.length === 1 ? "record" : "records"
+              } auto-saved!`
+            : savedIds.length === 1
             ? "Record saved successfully!"
-            : `${savedCount} records saved successfully!`
+            : `${savedIds.length} records saved successfully!`
         );
-        setShowAiUploadModal(false);
-      } else if (savedCount > 0) {
-        toast.success(`Saved ${savedCount} record(s).`);
+      } else if (savedIds.length > 0) {
+        toast.success(
+          `${savedIds.length} record(s) ${
+            isAutoSave ? "auto-saved" : "saved"
+          }.`
+        );
         toast.error(`Failed to save: ${failedNames.join(", ")}`);
-        setShowAiUploadModal(false);
       } else {
         toast.error("Failed to save uploaded records. Please try again.");
       }
+
+      return { savedIds, failedNames };
     } catch (error) {
       console.error("Error bulk saving AI records:", error);
       toast.error(
@@ -5446,6 +5470,12 @@ export default function RecordsPage() {
           error instanceof Error ? error.message : "Unknown error"
         }`
       );
+      return {
+        savedIds,
+        failedNames: selectedDrafts
+          .filter((d) => !savedIds.includes(d.id))
+          .map((d) => d.file.name),
+      };
     } finally {
       setIsAiBulkSaving(false);
       setAiBulkSaveProgress("");

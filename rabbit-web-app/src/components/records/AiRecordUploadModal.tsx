@@ -47,9 +47,13 @@ export interface AiReviewedRecordDraft {
   included: boolean;
   confidence: "high" | "medium" | "low";
   warnings: string[];
+  reviewReasons: string[];
   vehicleId: string;
   extractedVehicleNumber: string;
   date: string;
+  aiHasValidDate: boolean;
+  aiExtractedMiles: string;
+  aiExtractedHours: string;
   miles: string;
   hours: string;
   workshopName: string;
@@ -65,6 +69,16 @@ export interface AiReviewedRecordDraft {
   }>;
   otherServiceName: string;
   description: string;
+}
+
+interface AutoSavedSummaryItem {
+  id: string;
+  fileName: string;
+  vehicleLabel: string;
+  date: string;
+  invoice: string;
+  invoiceAmount: string;
+  paymentStatus: "Unpaid" | "Partially Paid" | "Paid";
 }
 
 interface QueuedFileItem {
@@ -86,7 +100,10 @@ interface AiRecordUploadModalProps {
   existingInvoices?: string[];
   isSaving?: boolean;
   saveProgressText?: string;
-  onConfirmSaveAll: (drafts: AiReviewedRecordDraft[]) => Promise<void>;
+  onConfirmSaveAll: (
+    drafts: AiReviewedRecordDraft[],
+    options?: { isAutoSave?: boolean }
+  ) => Promise<{ savedIds: string[]; failedNames: string[] }>;
   onOpenInManualForm?: (draft: AiReviewedRecordDraft) => void;
 }
 
@@ -115,13 +132,125 @@ function isSupportedFile(file: File): { ok: boolean; type: "pdf" | "image" } {
   if (mime === "application/pdf" || name.endsWith(".pdf")) {
     return { ok: true, type: "pdf" };
   }
-  if (
-    mime.startsWith("image/") ||
-    /\.(jpe?g|png|webp|gif)$/i.test(name)
-  ) {
+  if (mime.startsWith("image/") || /\.(jpe?g|png|webp|gif)$/i.test(name)) {
     return { ok: true, type: "image" };
   }
   return { ok: false, type: "image" };
+}
+
+function isValidPastOrTodayMmDdYyyy(dateStr: string): boolean {
+  const m = dateStr.trim().match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (!m) return false;
+  const mm = Number(m[1]);
+  const dd = Number(m[2]);
+  const yyyy = Number(m[3]);
+  const dt = new Date(yyyy, mm - 1, dd);
+  if (
+    isNaN(dt.getTime()) ||
+    dt.getMonth() !== mm - 1 ||
+    dt.getDate() !== dd ||
+    dt.getFullYear() !== yyyy
+  ) {
+    return false;
+  }
+  const today = new Date();
+  today.setHours(23, 59, 59, 999);
+  return dt <= today;
+}
+
+function evaluateAutoSaveEligibility(
+  draft: AiReviewedRecordDraft,
+  ctx: {
+    vehicles: VehicleHint[];
+    services: ServiceHint[];
+    existingInvoiceSet: Set<string>;
+    batchInvoiceSet: Set<string>;
+  }
+): { eligible: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+
+  if (draft.confidence !== "high") {
+    reasons.push(`AI confidence is ${draft.confidence} (requires high)`);
+  }
+  if (draft.warnings.length > 0) {
+    reasons.push("Has extraction warnings to verify");
+  }
+
+  const matchedVeh = draft.vehicleId
+    ? ctx.vehicles.find((v) => v.id === draft.vehicleId)
+    : undefined;
+  if (!matchedVeh) {
+    reasons.push("Fleet vehicle could not be auto-matched");
+  }
+
+  if (!draft.aiHasValidDate || !isValidPastOrTodayMmDdYyyy(draft.date)) {
+    reasons.push("Valid service date (MM-DD-YYYY) missing in document");
+  }
+
+  if (!draft.workshopName.trim()) {
+    reasons.push("Workshop / shop name is missing");
+  }
+
+  const invClean = draft.invoice.trim();
+  if (!invClean) {
+    reasons.push("Invoice number is missing");
+  } else {
+    const invLower = invClean.toLowerCase();
+    if (
+      ctx.existingInvoiceSet.has(invLower) ||
+      ctx.batchInvoiceSet.has(invLower)
+    ) {
+      reasons.push(`Duplicate invoice #${invClean}`);
+    }
+  }
+
+  const amtNum = parseFloat(
+    String(draft.invoiceAmount || "").replace(/[^0-9.-]+/g, "")
+  );
+  if (!Number.isFinite(amtNum) || amtNum <= 0) {
+    reasons.push("Invoice amount is missing or $0");
+  }
+
+  const hasCatalogService = draft.matchedServices.length > 0;
+  const hasOtherService = draft.otherServiceName.trim().length > 0;
+  if (!hasCatalogService && !hasOtherService) {
+    reasons.push("No service matched from catalog");
+  }
+
+  // Sub-service completeness check
+  draft.matchedServices.forEach((ms) => {
+    const cat = ctx.services.find((s) => s.sId === ms.sId);
+    if ((cat?.subServices?.length || 0) > 0 && ms.subServices.length === 0) {
+      reasons.push(`Sub-service missing for "${ms.sName}"`);
+    }
+  });
+
+  // Lower reading check on non-Dry Van vehicles
+  if (matchedVeh && !isDryVan(matchedVeh)) {
+    const vehTypeLower = (matchedVeh.vehicleType || "").toLowerCase();
+    if (vehTypeLower === "truck" && draft.aiExtractedMiles) {
+      const prevMiles = Number(matchedVeh.currentMiles || 0);
+      const nextMiles = Number(draft.miles || 0);
+      if (prevMiles > 0 && nextMiles > 0 && nextMiles < prevMiles) {
+        reasons.push(
+          `Detected miles (${nextMiles}) is lower than current vehicle miles (${prevMiles})`
+        );
+      }
+    } else if (vehTypeLower === "trailer" && draft.aiExtractedHours) {
+      const prevHours = Number(matchedVeh.hoursReading || 0);
+      const nextHours = Number(draft.hours || 0);
+      if (prevHours > 0 && nextHours > 0 && nextHours < prevHours) {
+        reasons.push(
+          `Detected hours (${nextHours}) is lower than current vehicle hours (${prevHours})`
+        );
+      }
+    }
+  }
+
+  return {
+    eligible: reasons.length === 0,
+    reasons,
+  };
 }
 
 export default function AiRecordUploadModal({
@@ -137,9 +266,13 @@ export default function AiRecordUploadModal({
   onConfirmSaveAll,
   onOpenInManualForm,
 }: AiRecordUploadModalProps) {
-  const [step, setStep] = useState<"upload" | "review">("upload");
+  const [step, setStep] = useState<"upload" | "review" | "done">("upload");
+  const [autoSaveComplete, setAutoSaveComplete] = useState(true);
   const [queue, setQueue] = useState<QueuedFileItem[]>([]);
   const [drafts, setDrafts] = useState<AiReviewedRecordDraft[]>([]);
+  const [autoSavedItems, setAutoSavedItems] = useState<AutoSavedSummaryItem[]>(
+    []
+  );
   const [isExtracting, setIsExtracting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<{
@@ -162,7 +295,6 @@ export default function AiRecordUploadModal({
     [existingInvoices]
   );
 
-  // Cleanup all created object URLs on unmount
   useEffect(() => {
     const trackedUrls = urlsRef.current;
     return () => {
@@ -191,6 +323,7 @@ export default function AiRecordUploadModal({
     setStep("upload");
     setQueue([]);
     setDrafts([]);
+    setAutoSavedItems([]);
     setIsExtracting(false);
     setPreviewDoc(null);
   };
@@ -288,7 +421,11 @@ export default function AiRecordUploadModal({
     if (vehicleIsDryVan) {
       resolvedMiles = "";
       resolvedHours = "";
-    } else if (vehTypeLower === "truck" && !resolvedMiles && matchedVeh?.currentMiles) {
+    } else if (
+      vehTypeLower === "truck" &&
+      !resolvedMiles &&
+      matchedVeh?.currentMiles
+    ) {
       const val = String(matchedVeh.currentMiles);
       if (val !== "0") resolvedMiles = val;
     } else if (
@@ -314,9 +451,13 @@ export default function AiRecordUploadModal({
       included: true,
       confidence: extracted.confidence || "medium",
       warnings: Array.isArray(extracted.warnings) ? extracted.warnings : [],
+      reviewReasons: [],
       vehicleId: matchedVeh?.id || "",
       extractedVehicleNumber: extracted.extractedVehicleNumber || "",
       date: extracted.date || "",
+      aiHasValidDate: Boolean(extracted.date),
+      aiExtractedMiles: extracted.miles || "",
+      aiExtractedHours: extracted.hours || "",
       miles: resolvedMiles,
       hours: resolvedHours,
       workshopName: extracted.workshopName || "",
@@ -374,12 +515,6 @@ export default function AiRecordUploadModal({
       setQueue((prev) =>
         prev.map((q) => (q.id === item.id ? { ...q, status: "ready" } : q))
       );
-      setDrafts((prev) => {
-        const exists = prev.some((d) => d.id === draft.id);
-        return exists
-          ? prev.map((d) => (d.id === draft.id ? draft : d))
-          : [...prev, draft];
-      });
 
       return { ok: true, draft };
     } catch (err) {
@@ -404,15 +539,17 @@ export default function AiRecordUploadModal({
     }
 
     setIsExtracting(true);
+    let newlyExtracted: AiReviewedRecordDraft[] = [];
+    let failCount = 0;
+
     try {
       const idToken = await getIdToken();
       if (!idToken) {
         throw new Error("Please sign in again to use AI record extraction.");
       }
 
+      const collected: AiReviewedRecordDraft[] = [];
       let cursor = 0;
-      let successCount = drafts.length;
-      let failCount = 0;
 
       const worker = async () => {
         while (cursor < itemsToProcess.length) {
@@ -421,34 +558,129 @@ export default function AiRecordUploadModal({
             itemsToProcess[nextIdx],
             idToken
           );
-          if (result.ok) successCount++;
-          else failCount++;
+          if (result.ok && result.draft) {
+            collected.push(result.draft);
+          } else {
+            failCount++;
+          }
         }
       };
 
       const workerCount = Math.min(EXTRACTION_CONCURRENCY, itemsToProcess.length);
       await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-      if (successCount > 0) {
-        if (failCount > 0) {
-          toast.success(
-            `Extracted ${successCount} document(s). ${failCount} failed.`
-          );
-        } else {
-          toast.success(
-            `Extracted ${itemsToProcess.length} document(s)! Review and confirm.`
-          );
-        }
-        setStep("review");
-      } else {
-        toast.error("Could not extract any uploaded documents. Check errors above.");
-      }
+      // Preserve queue ordering
+      const byId = new Map(collected.map((d) => [d.id, d]));
+      newlyExtracted = itemsToProcess
+        .map((item) => byId.get(item.id))
+        .filter((d): d is AiReviewedRecordDraft => Boolean(d));
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Failed to run AI extraction.";
       toast.error(msg);
-    } finally {
       setIsExtracting(false);
+      return;
+    }
+
+    setIsExtracting(false);
+
+    const combinedDrafts = [...drafts, ...newlyExtracted];
+    if (combinedDrafts.length === 0) {
+      toast.error("Could not extract any uploaded documents. Check errors above.");
+      return;
+    }
+
+    if (!autoSaveComplete) {
+      setDrafts(combinedDrafts);
+      if (failCount > 0) {
+        toast.success(
+          `Extracted ${newlyExtracted.length} document(s). ${failCount} failed.`
+        );
+      } else {
+        toast.success(
+          `Extracted ${newlyExtracted.length} document(s)! Review and confirm.`
+        );
+      }
+      setStep("review");
+      return;
+    }
+
+    // Confidence-Gated Auto-Save Partitioning
+    const batchInvoiceSet = new Set<string>(
+      autoSavedItems
+        .map((item) => item.invoice.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const autoSaveCandidates: AiReviewedRecordDraft[] = [];
+    const heldForReview: AiReviewedRecordDraft[] = [];
+
+    for (const draft of combinedDrafts) {
+      const check = evaluateAutoSaveEligibility(draft, {
+        vehicles,
+        services,
+        existingInvoiceSet,
+        batchInvoiceSet,
+      });
+
+      if (check.eligible) {
+        const invKey = draft.invoice.trim().toLowerCase();
+        if (invKey) batchInvoiceSet.add(invKey);
+        autoSaveCandidates.push(draft);
+      } else {
+        heldForReview.push({
+          ...draft,
+          reviewReasons: check.reasons,
+        });
+      }
+    }
+
+    let newlySavedSummaries: AutoSavedSummaryItem[] = [];
+    const failedAutoSaveDrafts: AiReviewedRecordDraft[] = [];
+
+    if (autoSaveCandidates.length > 0) {
+      const res = await onConfirmSaveAll(autoSaveCandidates, {
+        isAutoSave: true,
+      });
+      const savedSet = new Set(res.savedIds);
+
+      for (const candidate of autoSaveCandidates) {
+        if (savedSet.has(candidate.id)) {
+          const matchedVeh = vehicles.find((v) => v.id === candidate.vehicleId);
+          newlySavedSummaries.push({
+            id: candidate.id,
+            fileName: candidate.file.name,
+            vehicleLabel: matchedVeh
+              ? `${matchedVeh.vehicleNumber}${
+                  matchedVeh.companyName ? ` (${matchedVeh.companyName})` : ""
+                }`
+              : candidate.extractedVehicleNumber || "Vehicle",
+            date: candidate.date,
+            invoice: candidate.invoice,
+            invoiceAmount: candidate.invoiceAmount,
+            paymentStatus: candidate.paymentStatus,
+          });
+          revokeTrackedUrl(candidate.previewUrl);
+        } else {
+          failedAutoSaveDrafts.push({
+            ...candidate,
+            reviewReasons: ["Auto-save failed — please review and retry"],
+          });
+        }
+      }
+
+      if (savedSet.size > 0) {
+        setQueue((prev) => prev.filter((q) => !savedSet.has(q.id)));
+        setAutoSavedItems((prev) => [...prev, ...newlySavedSummaries]);
+      }
+    }
+
+    const remainingDrafts = [...failedAutoSaveDrafts, ...heldForReview];
+    setDrafts(remainingDrafts);
+
+    if (remainingDrafts.length === 0 && failCount === 0) {
+      setStep("done");
+    } else if (remainingDrafts.length > 0) {
+      setStep("review");
     }
   };
 
@@ -547,10 +779,7 @@ export default function AiRecordUploadModal({
         toast.error(`Please enter a valid MM-DD-YYYY date for "${label}".`);
         return;
       }
-      if (
-        d.matchedServices.length === 0 &&
-        !d.otherServiceName.trim()
-      ) {
+      if (d.matchedServices.length === 0 && !d.otherServiceName.trim()) {
         toast.error(
           `Please select at least one service (or enter Other Service) for "${label}".`
         );
@@ -558,7 +787,16 @@ export default function AiRecordUploadModal({
       }
     }
 
-    await onConfirmSaveAll(includedDrafts);
+    const res = await onConfirmSaveAll(includedDrafts, { isAutoSave: false });
+    const savedSet = new Set(res.savedIds);
+    if (savedSet.size > 0) {
+      setQueue((prev) => prev.filter((q) => !savedSet.has(q.id)));
+      setDrafts((prev) => prev.filter((d) => !savedSet.has(d.id)));
+    }
+    if (res.failedNames.length === 0 && savedSet.size === includedDrafts.length) {
+      resetAll();
+      onClose();
+    }
   };
 
   const pendingOrErrorCount = queue.filter(
@@ -585,12 +823,18 @@ export default function AiRecordUploadModal({
               <h3 className="text-base sm:text-lg font-bold">
                 {step === "upload"
                   ? "Add Records Using AI (Single or Multiple PDFs / Photos)"
-                  : `Quick Review & Save (${includedDrafts.length} Selected)`}
+                  : step === "done"
+                  ? `Auto-Saved ${autoSavedItems.length} Record${
+                      autoSavedItems.length === 1 ? "" : "s"
+                    }`
+                  : `Quick Review & Save (${includedDrafts.length} Pending)`}
               </h3>
               <p className="text-xs text-white/90">
                 {step === "upload"
-                  ? "Upload one or multiple invoices — AI detects vehicles, services, and Paid status"
-                  : "Verify extracted records below and click Confirm & Save All — no manual form required"}
+                  ? "Complete & non-duplicate invoices auto-save directly; only incomplete or duplicate items stop for review"
+                  : step === "done"
+                  ? "All mandatory fields matched with high confidence and zero duplicates — saved directly to your records"
+                  : "Review any missing fields, sub-services, or duplicate warnings below and confirm to save"}
               </p>
             </div>
           </div>
@@ -632,6 +876,28 @@ export default function AiRecordUploadModal({
         <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-gray-50/40">
           {step === "upload" ? (
             <>
+              {/* Auto-Save Toggle Banner */}
+              <div className="bg-white border border-emerald-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-gray-900">
+                    Auto-save complete records (skip preview)
+                  </p>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    When enabled, PDFs with all valid fields, matched services/sub-services, and no duplicate invoice save directly without showing preview.
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={autoSaveComplete}
+                    disabled={isExtracting || isSaving}
+                    onChange={(e) => setAutoSaveComplete(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#58BB87]" />
+                </label>
+              </div>
+
               {/* Dropzone & Dual Picker Buttons */}
               <div
                 onDragOver={(e) => {
@@ -655,7 +921,7 @@ export default function AiRecordUploadModal({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <button
                     type="button"
-                    disabled={isExtracting}
+                    disabled={isExtracting || isSaving}
                     onClick={() => photoInputRef.current?.click()}
                     className="p-5 rounded-2xl border border-gray-200 hover:border-[#F96176] bg-gray-50/70 hover:bg-rose-50/40 transition-all flex flex-col items-center text-center gap-2.5 cursor-pointer group disabled:opacity-50"
                   >
@@ -678,7 +944,7 @@ export default function AiRecordUploadModal({
 
                   <button
                     type="button"
-                    disabled={isExtracting}
+                    disabled={isExtracting || isSaving}
                     onClick={() => pdfInputRef.current?.click()}
                     className="p-5 rounded-2xl border border-gray-200 hover:border-[#58BB87] bg-gray-50/70 hover:bg-emerald-50/40 transition-all flex flex-col items-center text-center gap-2.5 cursor-pointer group disabled:opacity-50"
                   >
@@ -714,11 +980,15 @@ export default function AiRecordUploadModal({
                     </span>
                     <button
                       type="button"
-                      disabled={isExtracting}
-                      onClick={resetAll}
+                      disabled={isExtracting || isSaving}
+                      onClick={() => {
+                        queue.forEach((q) => revokeTrackedUrl(q.previewUrl));
+                        setQueue([]);
+                        setDrafts([]);
+                      }}
                       className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
                     >
-                      Clear All
+                      Clear Queue
                     </button>
                   </div>
 
@@ -800,7 +1070,7 @@ export default function AiRecordUploadModal({
 
                           <button
                             type="button"
-                            disabled={isExtracting}
+                            disabled={isExtracting || isSaving}
                             onClick={() => removeQueueItem(item.id)}
                             className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer disabled:opacity-40"
                             title="Remove file"
@@ -814,9 +1084,86 @@ export default function AiRecordUploadModal({
                 </div>
               )}
             </>
+          ) : step === "done" ? (
+            /* Step 3: Auto-Save Complete Summary */
+            <div className="bg-white border border-emerald-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <FiCheckCircle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="text-base font-bold text-gray-900">
+                    {autoSavedItems.length}{" "}
+                    {autoSavedItems.length === 1 ? "Record" : "Records"} Saved
+                    Automatically
+                  </h4>
+                  <p className="text-xs text-gray-500">
+                    All required fields, services/sub-services, and invoice numbers were verified with zero duplicates.
+                  </p>
+                </div>
+              </div>
+
+              <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
+                {autoSavedItems.map((saved) => (
+                  <div
+                    key={saved.id}
+                    className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs bg-emerald-50/20"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-gray-900">
+                        {saved.vehicleLabel} • #{saved.invoice}
+                      </p>
+                      <p className="text-[11px] text-gray-500 truncate">
+                        {saved.fileName} • {saved.date}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-gray-900">
+                        ${saved.invoiceAmount}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          saved.paymentStatus === "Paid"
+                            ? "bg-green-100 text-green-800"
+                            : saved.paymentStatus === "Partially Paid"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-gray-100 text-gray-700"
+                        }`}
+                      >
+                        {saved.paymentStatus}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           ) : (
-            /* Step 2: Quick Review & Direct Bulk Save */
+            /* Step 2: Quick Review for Incomplete / Duplicate / Manual-Review Drafts */
             <div className="space-y-4">
+              {autoSavedItems.length > 0 && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 text-xs space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold text-emerald-900">
+                    <FiCheckCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>
+                      {autoSavedItems.length} complete record
+                      {autoSavedItems.length === 1 ? "" : "s"} already saved
+                      automatically:
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pl-6">
+                    {autoSavedItems.map((saved) => (
+                      <span
+                        key={saved.id}
+                        className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-[11px] font-semibold text-emerald-800"
+                      >
+                        {saved.vehicleLabel} (#{saved.invoice} • $
+                        {saved.invoiceAmount})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Top Summary Bar */}
               <div className="bg-white border border-gray-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -902,7 +1249,10 @@ export default function AiRecordUploadModal({
                     className={`bg-white rounded-2xl border p-4 space-y-3 transition ${
                       !draft.included
                         ? "border-gray-200 opacity-60"
-                        : missingVehicle || missingService
+                        : missingVehicle ||
+                          missingService ||
+                          isDuplicateInvoice ||
+                          draft.reviewReasons.length > 0
                         ? "border-amber-400 shadow-xs"
                         : "border-gray-200 shadow-xs"
                     }`}
@@ -984,9 +1334,18 @@ export default function AiRecordUploadModal({
                       </div>
                     </div>
 
-                    {/* Warnings if any */}
-                    {draft.warnings.length > 0 && (
-                      <div className="p-2 rounded-xl bg-amber-50/80 border border-amber-200 text-[11px] text-amber-900 space-y-0.5">
+                    {/* Auto-Save Hold Reasons + Warnings */}
+                    {(draft.reviewReasons.length > 0 ||
+                      draft.warnings.length > 0) && (
+                      <div className="p-2.5 rounded-xl bg-amber-50/90 border border-amber-200 text-[11px] text-amber-900 space-y-1">
+                        {draft.reviewReasons.length > 0 && (
+                          <div className="font-semibold flex items-start gap-1.5">
+                            <FiAlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                            <span>
+                              Needs review: {draft.reviewReasons.join(" • ")}
+                            </span>
+                          </div>
+                        )}
                         {draft.warnings.map((w, wIdx) => (
                           <div key={wIdx} className="flex items-start gap-1.5">
                             <FiAlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
@@ -1210,7 +1569,7 @@ export default function AiRecordUploadModal({
                         </select>
                       </div>
 
-                      {/* Paid Amount (shown when Paid or Partially Paid) */}
+                      {/* Paid Amount or Other Service */}
                       <div>
                         <label className="block text-[11px] font-semibold text-gray-600 mb-1">
                           {draft.paymentStatus === "Unpaid"
@@ -1424,85 +1783,110 @@ export default function AiRecordUploadModal({
           </div>
 
           <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleClose}
-              disabled={isExtracting || isSaving}
-              className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl transition cursor-pointer disabled:opacity-50"
-            >
-              Cancel
-            </button>
-
-            {step === "upload" ? (
+            {step === "done" ? (
               <>
-                {drafts.length > 0 && pendingOrErrorCount === 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setStep("review")}
-                    className="px-5 py-2.5 text-xs font-bold text-white bg-[#F96176] hover:bg-[#e14a60] rounded-xl shadow-md transition cursor-pointer"
-                  >
-                    Go to Quick Review ({drafts.length})
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={resetAll}
+                  className="px-4 py-2 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition cursor-pointer"
+                >
+                  Upload More
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="px-5 py-2.5 text-xs font-bold text-white bg-[#58BB87] hover:bg-[#48a374] rounded-xl shadow-md transition cursor-pointer"
+                >
+                  Done
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  disabled={isExtracting || isSaving}
+                  className="px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 rounded-xl transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
 
-                {queue.length > 0 && pendingOrErrorCount > 0 && (
+                {step === "upload" ? (
+                  <>
+                    {drafts.length > 0 && pendingOrErrorCount === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setStep("review")}
+                        className="px-5 py-2.5 text-xs font-bold text-white bg-[#F96176] hover:bg-[#e14a60] rounded-xl shadow-md transition cursor-pointer"
+                      >
+                        Go to Quick Review ({drafts.length})
+                      </button>
+                    )}
+
+                    {queue.length > 0 && pendingOrErrorCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={isExtracting || isSaving}
+                        onClick={handleExtractQueue}
+                        className="px-5 py-2.5 text-xs font-bold text-white bg-[#58BB87] hover:bg-[#48a374] rounded-xl shadow-md inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-60"
+                      >
+                        {isExtracting || isSaving ? (
+                          <>
+                            <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                            <span>
+                              {isSaving
+                                ? saveProgressText || "Auto-saving records..."
+                                : "Extracting with AI..."}
+                            </span>
+                          </>
+                        ) : drafts.length > 0 ? (
+                          <>
+                            <FiRefreshCw className="w-3.5 h-3.5" />
+                            <span>
+                              Extract Remaining ({pendingOrErrorCount})
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <FiZap className="w-3.5 h-3.5" />
+                            <span>
+                              Extract {pendingOrErrorCount}{" "}
+                              {pendingOrErrorCount === 1 ? "File" : "Files"} with AI
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </>
+                ) : (
                   <button
                     type="button"
-                    disabled={isExtracting}
-                    onClick={handleExtractQueue}
-                    className="px-5 py-2.5 text-xs font-bold text-white bg-[#58BB87] hover:bg-[#48a374] rounded-xl shadow-md inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-60"
+                    disabled={isSaving || includedDrafts.length === 0}
+                    onClick={handleConfirmSaveClick}
+                    className="px-5 py-2.5 text-xs font-bold text-white bg-[#F96176] hover:bg-[#e14a60] rounded-xl shadow-md inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-60"
                   >
-                    {isExtracting ? (
+                    {isSaving ? (
                       <>
                         <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        <span>Extracting with AI...</span>
-                      </>
-                    ) : drafts.length > 0 ? (
-                      <>
-                        <FiRefreshCw className="w-3.5 h-3.5" />
                         <span>
-                          Extract Remaining ({pendingOrErrorCount})
+                          {saveProgressText ||
+                            `Saving ${includedDrafts.length} record(s)...`}
                         </span>
                       </>
                     ) : (
                       <>
-                        <FiZap className="w-3.5 h-3.5" />
+                        <FiCheckCircle className="w-4 h-4" />
                         <span>
-                          Extract {pendingOrErrorCount}{" "}
-                          {pendingOrErrorCount === 1 ? "File" : "Files"} with AI
+                          Confirm &amp; Save{" "}
+                          {includedDrafts.length === 1
+                            ? "Record"
+                            : `All (${includedDrafts.length})`}
                         </span>
                       </>
                     )}
                   </button>
                 )}
               </>
-            ) : (
-              <button
-                type="button"
-                disabled={isSaving || includedDrafts.length === 0}
-                onClick={handleConfirmSaveClick}
-                className="px-5 py-2.5 text-xs font-bold text-white bg-[#F96176] hover:bg-[#e14a60] rounded-xl shadow-md inline-flex items-center gap-2 transition cursor-pointer disabled:opacity-60"
-              >
-                {isSaving ? (
-                  <>
-                    <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>
-                      {saveProgressText ||
-                        `Saving ${includedDrafts.length} record(s)...`}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <FiCheckCircle className="w-4 h-4" />
-                    <span>
-                      Confirm &amp; Save{" "}
-                      {includedDrafts.length === 1
-                        ? "Record"
-                        : `All (${includedDrafts.length})`}
-                    </span>
-                  </>
-                )}
-              </button>
             )}
           </div>
         </div>
